@@ -1,0 +1,7 @@
+[toolchain]
+# Project-pinned toolchain. The system default (`stable` = 1.84.1) predates
+# edition 2024, which current crate releases on crates.io require. Pinning
+# here keeps the upgrade project-scoped instead of changing the global default.
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

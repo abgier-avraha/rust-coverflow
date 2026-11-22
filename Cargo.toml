@@ -2,14 +2,19 @@
 name = "rust-coverflow"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.84"
+# Resolver v3 = MSRV-aware dependency resolution. `rust-version` is
+# intentionally omitted so Cargo assumes the MSRV is the active toolchain
+# (pinned in rust-toolchain.toml) and resolves compatible dependency versions.
+resolver = "3"
 description = "Cross-platform 3D emulation launcher (prototype: flat placeholder coverflow)"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-# Bevy 0.15.3 is the newest release whose MSRV (1.82) is satisfied by the
-# local Rust 1.84.1 toolchain. Newer Bevy releases require Rust >= 1.89.
-bevy = "0.15.3"
+# Bevy 0.15.3: a stable, well-documented Bevy release (MSRV 1.82). The toolchain
+# is pinned in rust-toolchain.toml. `wayland` is added to the default feature
+# set so the binary can present a window on Wayland-only setups (e.g. WSLg),
+# where the X11 backend would otherwise need libxkbcommon-x11 installed.
+bevy = { version = "0.15.3", features = ["wayland"] }
 
 # Standard Bevy guidance: optimise dependencies even in dev builds, but keep
 # our own code compiling fast. Gives a large runtime FPS improvement.

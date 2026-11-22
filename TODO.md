@@ -54,9 +54,10 @@ code, or accept that throwaway spikes may be needed to answer them.
 
 ## Phase 1 — Project scaffolding & repo setup
 
-- [ ] **(B) (S)** Initialise git repo (`git init`) + `.gitignore` for Rust
-- [ ] **(S)** `cargo init --name rust-coverflow` (workspace-ready layout)
-- [ ] **(S)** Convert to a **Cargo workspace** mirroring the architecture:
+- [x] **(B) (S)** Initialise git repo (`git init`) + `.gitignore` for Rust
+- [x] **(S)** `cargo init` a single binary crate (`rust-coverflow`) — prototype first
+- [ ] **(S)** Convert to a **Cargo workspace** mirroring the architecture
+      (deferred until the prototype has proven the renderer choice):
       ```
       crates/
         app/             # binary: wiring, main loop, winit/app bootstrap
@@ -67,9 +68,9 @@ code, or accept that throwaway spikes may be needed to answer them.
         platform/        # filesystem, controllers, process launching
         persistence/     # SQLite (sqlx/rusqlite)
       ```
-- [ ] **(S)** Add `rust-toolchain.toml`; pin the toolchain
-- [ ] **(M)** Add **Bevy** (or chosen renderer) as a workspace dependency and
-      confirm the MSRV is satisfied by the pinned toolchain
+- [x] **(S)** Add `rust-toolchain.toml`; pin the toolchain (1.100.0, project-scoped)
+- [x] **(M)** Add **Bevy** as a dependency (0.15.3) and confirm the MSRV is
+      satisfied by the pinned toolchain
 - [ ] **(S)** `cargo fmt`, `cargo clippy` config; CI hook to run both
 - [ ] **(S)** `docs/decisions/` with ADR template + first ADRs from Phase 0
 - [ ] **(M)** CI pipeline (GitHub Actions): build + test + clippy on

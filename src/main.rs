@@ -96,10 +96,7 @@ fn setup(
             Mesh3d(case_mesh.clone()),
             MeshMaterial3d(material.clone()),
             Transform::from_xyz(i as f32 * SPACING, 0.0, 0.0),
-            CaseItem {
-                index: i,
-                material,
-            },
+            CaseItem { index: i, material },
         ));
     }
 
@@ -172,10 +169,27 @@ fn scroll_input(keys: Res<ButtonInput<KeyCode>>, mut selection: ResMut<Selection
     }
 
     if delta != 0 {
-        let last = CASE_COUNT.saturating_sub(1) as i32;
-        let next = (selection.index as i32 + delta).clamp(0, last);
-        selection.index = next as usize;
+        selection.index = stepped_index(selection.index, delta, CASE_COUNT);
     }
+}
+
+/// Pure step function for horizontal navigation: move `current` by `delta`,
+/// clamped to `0..CASE_COUNT`. Kept separate from the ECS system so it can be
+/// unit-tested without spinning up an App (or a GPU).
+fn stepped_index(current: usize, delta: i32, count: usize) -> usize {
+    let last = count.saturating_sub(1) as i32;
+    (current as i32 + delta).clamp(0, last) as usize
+}
+
+/// Target transform for a case `offset` whole steps away from the selection.
+/// Returns `(translation, rotation, scale)`. Pure, so the coverflow layout can
+/// be validated by tests rather than by eye.
+fn case_layout(offset: f32) -> (Vec3, Quat, Vec3) {
+    let dist = offset.abs().min(3.0);
+    let translation = Vec3::new(offset * SPACING, 0.0, -dist * DEPTH_PER_STEP);
+    let rotation = Quat::from_rotation_y(-offset.clamp(-1.0, 1.0) * MAX_TILT);
+    let scale = Vec3::splat((1.0 - dist * SCALE_FALLOFF).max(0.6));
+    (translation, rotation, scale)
 }
 
 /// Animate every case towards its fanned-out coverflow position.
@@ -190,11 +204,7 @@ fn layout_cases(
 
     for (case, mut transform) in &mut query {
         let offset = case.index as f32 - selection.index as f32;
-        let dist = offset.abs().min(3.0);
-
-        let target_pos = Vec3::new(offset * SPACING, 0.0, -dist * DEPTH_PER_STEP);
-        let target_rot = Quat::from_rotation_y(-offset.clamp(-1.0, 1.0) * MAX_TILT);
-        let target_scale = Vec3::splat((1.0 - dist * SCALE_FALLOFF).max(0.6));
+        let (target_pos, target_rot, target_scale) = case_layout(offset);
 
         transform.translation = transform.translation.lerp(target_pos, t);
         transform.rotation = transform.rotation.slerp(target_rot, t);
@@ -229,3 +239,67 @@ fn update_hud(selection: Res<Selection>, mut hud: Query<&mut Text, With<Hud>>) {
     );
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stepped_index_advances_and_clamps() {
+        assert_eq!(stepped_index(0, 1, 20), 1);
+        assert_eq!(stepped_index(5, -1, 20), 4);
+        // Clamped at the ends rather than wrapping or panicking.
+        assert_eq!(stepped_index(0, -1, 20), 0);
+        assert_eq!(stepped_index(19, 1, 20), 19);
+        assert_eq!(stepped_index(0, 100, 20), 19);
+        // Degenerate input must not underflow.
+        assert_eq!(stepped_index(0, 1, 0), 0);
+    }
+
+    #[test]
+    fn selected_case_faces_the_camera() {
+        let (pos, rot, scale) = case_layout(0.0);
+        assert_eq!(pos, Vec3::ZERO);
+        assert_eq!(rot, Quat::IDENTITY);
+        assert_eq!(scale, Vec3::ONE);
+    }
+
+    #[test]
+    fn neighbours_fan_out_symmetrically() {
+        let (left_pos, left_rot, left_scale) = case_layout(-1.0);
+        let (right_pos, right_rot, right_scale) = case_layout(1.0);
+
+        // Equal spacing either side, mirrored.
+        assert!((right_pos.x - SPACING).abs() < 1e-6);
+        assert!((left_pos.x + SPACING).abs() < 1e-6);
+        assert!((right_pos.z - left_pos.z).abs() < 1e-6);
+        assert!((right_pos.z + DEPTH_PER_STEP).abs() < 1e-6);
+
+        // Tilted away from the camera in opposite directions.
+        assert_eq!(right_rot, Quat::from_rotation_y(-MAX_TILT));
+        assert_eq!(left_rot, Quat::from_rotation_y(MAX_TILT));
+
+        assert_eq!(right_scale, left_scale);
+        assert!((right_scale.x - (1.0 - SCALE_FALLOFF)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn depth_and_scale_cap_out_but_tilt_clamps_first() {
+        // Rotation stops growing at +/- MAX_TILT.
+        assert_eq!(case_layout(5.0).1, Quat::from_rotation_y(-MAX_TILT));
+        assert_eq!(case_layout(50.0).1, Quat::from_rotation_y(-MAX_TILT));
+
+        // Depth and scale progress for 3 steps, then hold steady.
+        let (near_pos, _, near_scale) = case_layout(2.0);
+        let (cap_pos, _, cap_scale) = case_layout(3.0);
+        let (beyond_pos, _, beyond_scale) = case_layout(9.0);
+
+        assert!((near_pos.z + 2.0 * DEPTH_PER_STEP).abs() < 1e-6);
+        assert!((cap_pos.z + 3.0 * DEPTH_PER_STEP).abs() < 1e-6);
+        assert!((beyond_pos.z + 3.0 * DEPTH_PER_STEP).abs() < 1e-6);
+
+        assert_eq!(cap_scale, beyond_scale);
+        assert!(near_scale.x > cap_scale.x);
+        // Scale floor is respected however long the row is.
+        assert!(beyond_scale.x >= 0.6);
+    }
+}
