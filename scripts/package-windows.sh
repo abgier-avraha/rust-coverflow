@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+#
+# Build and package a self-contained Windows build.
+#
+# The executable looks for `assets/` next to itself, so this assembles a folder
+# holding the exe plus its artwork, then (by default) copies that folder to a
+# native Windows directory. Launching from a native folder avoids both the
+# missing-assets problem and the slow \\wsl.localhost\... share.
+#
+#   ./scripts/package-windows.sh
+#
+# Override the Windows destination with RC_WINDOWS_DEST; set it empty to skip
+# the copy and keep the result in ./dist/.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(dirname "$here")"
+name="rust-coverflow-win"
+dist="$root/dist/$name"
+windows_dest="${RC_WINDOWS_DEST-/mnt/c/Users/$USER/Downloads/$name}"
+
+echo "==> building: cargo build --release"
+# Cargo picks up .cargo/config.toml from the working directory, and that file is
+# what selects the Windows target - so build from the project root.
+cd "$root"
+cargo build --release
+
+exe="$root/target/x86_64-pc-windows-gnu/release/rust-coverflow.exe"
+if [ ! -f "$exe" ]; then
+    echo "error: expected a Windows binary at $exe" >&2
+    exit 1
+fi
+
+echo "==> assembling $dist"
+rm -rf "$dist"
+mkdir -p "$dist"
+cp "$exe" "$dist/"
+cp "$root/packaging/README.txt" "$dist/README.txt"
+
+art="$root/assets/textures/gamecube"
+if [ -d "$art" ]; then
+    mkdir -p "$dist/assets/textures"
+    cp -r "$art" "$dist/assets/textures/"
+else
+    echo "warning: no artwork at $art" >&2
+    echo "         run ./scripts/fetch_test_art.sh first, or the cases render blank" >&2
+fi
+
+if [ -n "$windows_dest" ] && [ -d "$(dirname "$windows_dest")" ]; then
+    echo "==> copying to $windows_dest"
+    rm -rf "$windows_dest"
+    mkdir -p "$windows_dest"
+    cp -r "$dist/." "$windows_dest/"
+
+    if command -v wslpath >/dev/null 2>&1; then
+        echo
+        echo "Ready to run: $(wslpath -w "$windows_dest")\\rust-coverflow.exe"
+    fi
+else
+    echo "==> not copying to Windows (destination unavailable)"
+    echo "    run: $dist/rust-coverflow.exe"
+fi

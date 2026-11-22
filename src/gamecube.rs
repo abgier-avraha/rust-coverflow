@@ -231,11 +231,14 @@ impl Builder {
             };
         }
 
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
-            .with_inserted_indices(Indices::U32(self.indices))
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
+        .with_inserted_indices(Indices::U32(self.indices))
     }
 }
 
@@ -258,8 +261,8 @@ fn build_shell() -> Mesh {
         (hd, b + (ab - b) * 0.30, 0.95, 0.35), // rising into the ridge
         (hd, b + (ab - b) * 0.62, 0.75, 1.0),  // crest of the grip ridge
         (hd, b + (ab - b) * 0.85, 0.45, 0.25),
-        (hd, ab, 0.20, 0.0),                   // inner edge of the border
-        (hd - POCKET, ab, 0.0, 0.0),           // floor of the cover pocket
+        (hd, ab, 0.20, 0.0),         // inner edge of the border
+        (hd - POCKET, ab, 0.0, 0.0), // floor of the cover pocket
     ];
 
     let mut builder = Builder::default();
@@ -500,7 +503,9 @@ impl CaseMeshes {
         Self {
             shell: meshes.add(build_shell()),
             front: meshes.add(build_panel(panel_w, panel_h, panel_r, panel_z, true, false)),
-            back: meshes.add(build_panel(panel_w, panel_h, panel_r, -panel_z, false, true)),
+            back: meshes.add(build_panel(
+                panel_w, panel_h, panel_r, -panel_z, false, true,
+            )),
             spine: meshes.add(build_spine()),
             wrap: meshes.add(build_wrap()),
         }

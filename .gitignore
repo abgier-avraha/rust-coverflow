@@ -1,6 +1,9 @@
 # Rust / Cargo
 /target
 
+# Assembled Windows build (see scripts/package-windows.sh)
+/dist/
+
 # Local test box art. Third-party copyrighted material used only for local
 # evaluation - fetch it with scripts/fetch_test_art.sh. Never commit it.
 /assets/textures/gamecube/

@@ -16,9 +16,7 @@ use std::path::{Path, PathBuf};
 use bevy::diagnostic::{
     DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin,
 };
-use bevy::image::{
-    ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor,
-};
+use bevy::image::{ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
@@ -84,15 +82,133 @@ struct Hud;
 #[derive(Component)]
 struct DebugOverlay;
 
-/// Reads `--capture [seconds]` (default 4) from the command line.
-fn capture_after_seconds() -> Option<f32> {
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--capture" {
-            return Some(args.next().and_then(|value| value.parse().ok()).unwrap_or(4.0));
+const USAGE: &str = "\
+rust-coverflow - GameCube case coverflow prototype
+
+USAGE:
+    rust-coverflow [--assets <dir>] [--capture [seconds]] [--help]
+
+OPTIONS:
+    --assets <dir>       Assets root: the directory holding `assets/`, or the
+                         `assets` directory itself. Without this, the app looks
+                         next to the executable, then up the directory tree,
+                         then CARGO_MANIFEST_DIR.
+    --capture [seconds]  Save a frame to shot.png after N seconds (default 4)
+                         and print the frame rate once a second.
+    -h, --help           Show this message.
+";
+
+/// Command-line options.
+#[derive(Debug, Default, PartialEq)]
+struct Args {
+    /// Overrides where `assets/` is looked for.
+    assets: Option<PathBuf>,
+    /// Seconds to wait before writing `shot.png`.
+    capture: Option<f32>,
+}
+
+impl Args {
+    fn parse(argv: impl IntoIterator<Item = String>) -> Self {
+        let mut args = Args::default();
+        let mut argv = argv.into_iter();
+
+        while let Some(arg) = argv.next() {
+            match arg.as_str() {
+                "--assets" => args.assets = argv.next().map(PathBuf::from).map(as_asset_root),
+                "--capture" => {
+                    args.capture = Some(
+                        argv.next()
+                            .and_then(|value| value.parse().ok())
+                            .unwrap_or(4.0),
+                    );
+                }
+                "-h" | "--help" => {
+                    println!("{USAGE}");
+                    std::process::exit(0);
+                }
+                other => warn!("ignoring unknown argument: {other}"),
+            }
+        }
+
+        args
+    }
+}
+
+/// Accept either the directory that holds `assets/` or the `assets` directory
+/// itself, since both are natural things to type.
+fn as_asset_root(path: PathBuf) -> PathBuf {
+    if path.join("assets").is_dir() {
+        return path;
+    }
+    if path.file_name().is_some_and(|name| name == "assets") {
+        if let Some(parent) = path.parent() {
+            return parent.to_path_buf();
         }
     }
-    None
+    path
+}
+
+/// The file whose presence proves a directory really is the assets root.
+fn artwork_marker(root: &Path) -> PathBuf {
+    root.join("assets").join(COVER_ASSET)
+}
+
+/// Find the directory that contains `assets/`.
+///
+/// Bevy resolves `assets/` against the executable's own directory, so an exe
+/// run straight out of `target/<triple>/release/` finds nothing. Probe the
+/// plausible locations instead, preferring one that actually holds the cover
+/// scan, and hand the winner to Bevy through `BEVY_ASSET_ROOT` — the one
+/// variable Bevy checks before anything else.
+fn locate_asset_root(
+    override_root: Option<&Path>,
+    exe_dir: Option<&Path>,
+    manifest_dir: Option<&Path>,
+    cwd: Option<&Path>,
+) -> Option<PathBuf> {
+    let mut candidates: Vec<&Path> = Vec::new();
+    candidates.extend(override_root);
+    candidates.extend(exe_dir);
+    // The dev layout, where the exe sits in target/<triple>/release.
+    if let Some(dir) = exe_dir {
+        candidates.extend(dir.ancestors().skip(1).take(5));
+    }
+    candidates.extend(manifest_dir);
+    candidates.extend(cwd);
+
+    let has_art = |root: &Path| artwork_marker(root).is_file();
+    let has_assets = |root: &Path| root.join("assets").is_dir();
+
+    candidates
+        .iter()
+        .copied()
+        .find(|root| has_art(root))
+        .or_else(|| candidates.iter().copied().find(|root| has_assets(root)))
+        .map(Path::to_path_buf)
+}
+
+/// Say where the artwork came from, and flag the common failure modes.
+fn report_asset_root(root: Option<&Path>) {
+    match root {
+        Some(root) if artwork_marker(root).is_file() => {
+            info!("assets: {}", root.display());
+            if root.to_string_lossy().starts_with(r"\\") {
+                warn!(
+                    "assets live on a WSL share, which Windows reads slowly - run \
+                     scripts/package-windows.sh to copy the build somewhere native"
+                );
+            }
+        }
+        Some(root) => warn!(
+            "found assets at {} but {} is missing - run scripts/fetch_test_art.sh",
+            root.display(),
+            COVER_ASSET
+        ),
+        None => warn!(
+            "could not find an assets folder - run scripts/fetch_test_art.sh, \
+             or point at one with --assets <dir>"
+        ),
+    }
 }
 
 /// Counts down, then a single frame is written to `shot.png`.
@@ -104,11 +220,21 @@ fn take_capture_screenshot(
     mut timer: ResMut<CaptureTimer>,
     mut commands: Commands,
 ) {
-    if timer.0.tick(time.delta()).just_finished() {
-        commands
-            .spawn(Screenshot::primary_window())
-            .observe(save_to_disk("shot.png"));
+    if !timer.0.tick(time.delta()).just_finished() {
+        return;
     }
+
+    // Write next to the executable rather than to the working directory, which
+    // may be a slow UNC path when the app is launched from WSL.
+    let path = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("shot.png")))
+        .unwrap_or_else(|| PathBuf::from("shot.png"));
+
+    info!("saving frame to {}", path.display());
+    commands
+        .spawn(Screenshot::primary_window())
+        .observe(save_to_disk(path));
 }
 
 /// Prints the frame rate once a second, so a checklist run has real numbers.
@@ -122,7 +248,11 @@ fn trace_perf(time: Res<Time>, mut timer: ResMut<PerfTrace>, mut frames: Local<u
     }
 
     // Ground truth: how many frames actually ran in the last window.
-    info!("perf: {} frames/s (last delta {:.2} ms)", *frames, time.delta_secs() * 1000.0);
+    info!(
+        "perf: {} frames/s (last delta {:.2} ms)",
+        *frames,
+        time.delta_secs() * 1000.0
+    );
     *frames = 0;
 }
 
@@ -131,6 +261,28 @@ fn trace_perf(time: Res<Time>, mut timer: ResMut<PerfTrace>, mut frames: Local<u
 struct DebugOverlayVisible(bool);
 
 fn main() {
+    let args = Args::parse(std::env::args().skip(1));
+
+    // Bevy resolves `assets/` against the executable's own directory, which is
+    // not where they live when the exe is run straight out of `target/`. Locate
+    // the real directory and tell Bevy via `BEVY_ASSET_ROOT`.
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+    let cwd = std::env::current_dir().ok();
+    let asset_root = locate_asset_root(
+        args.assets.as_deref(),
+        exe_dir.as_deref(),
+        manifest_dir.as_deref(),
+        cwd.as_deref(),
+    );
+
+    // Has to happen before `DefaultPlugins` builds the asset source.
+    if let Some(root) = &asset_root {
+        std::env::set_var("BEVY_ASSET_ROOT", root);
+    }
+
     let mut app = App::new();
 
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -161,9 +313,12 @@ fn main() {
             .chain(),
     );
 
+    // Logged after `DefaultPlugins`, so the logger is already installed.
+    report_asset_root(asset_root.as_deref());
+
     // `--capture [seconds]` saves a frame and prints the frame rate once a
     // second, so a build can be checked without a human at the keyboard.
-    if let Some(seconds) = capture_after_seconds() {
+    if let Some(seconds) = args.capture {
         app.insert_resource(CaptureTimer(Timer::from_seconds(seconds, TimerMode::Once)))
             .insert_resource(PerfTrace(Timer::from_seconds(1.0, TimerMode::Repeating)))
             .add_systems(Update, (take_capture_screenshot, trace_perf));
@@ -188,31 +343,6 @@ fn load_art(asset_server: &AssetServer, path: &str) -> Handle<Image> {
     })
 }
 
-/// Bevy resolves `assets/` against `CARGO_MANIFEST_DIR` when the app is started
-/// by cargo, and against the executable's directory otherwise. Check every
-/// candidate so a missing test scan is reported clearly instead of silently
-/// rendering a blank case.
-fn art_is_present(relative: &str) -> bool {
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(root) = std::env::var("BEVY_ASSET_ROOT") {
-        roots.push(PathBuf::from(root));
-    }
-    if let Ok(root) = std::env::var("CARGO_MANIFEST_DIR") {
-        roots.push(PathBuf::from(root));
-    }
-    if let Some(parent) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-    {
-        roots.push(parent);
-    }
-    roots.push(PathBuf::from("."));
-
-    roots
-        .iter()
-        .any(|root| root.join("assets").join(relative).exists())
-}
-
 /// Spawn the case row, lighting, a floor and the camera.
 fn setup(
     mut commands: Commands,
@@ -220,13 +350,6 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
 ) {
-    if !art_is_present(COVER_ASSET) {
-        warn!(
-            "box art missing: expected assets/{COVER_ASSET} - \
-             run scripts/fetch_test_art.sh to fetch the test scan"
-        );
-    }
-
     // One set of meshes, shared by every case; only the materials differ.
     let case = CaseMeshes::build(&mut meshes);
     commands.insert_resource(case.clone());
@@ -580,6 +703,98 @@ fn format_debug_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Throwaway tree containing `<root>/assets/textures/gamecube/cover.png`.
+    fn scratch_art_tree(tag: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("rust-coverflow-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let art = root.join("assets").join("textures").join("gamecube");
+        std::fs::create_dir_all(&art).expect("create scratch tree");
+        std::fs::write(art.join("cover.png"), b"stand-in for the scan").expect("write marker");
+        root
+    }
+
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rust-coverflow-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        dir
+    }
+
+    #[test]
+    fn asset_root_is_found_beside_the_executable() {
+        let root = scratch_art_tree("beside");
+        assert_eq!(
+            locate_asset_root(None, Some(&root), None, None).as_deref(),
+            Some(root.as_path())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn asset_root_is_found_by_walking_up_from_the_executable() {
+        let root = scratch_art_tree("walk");
+        // Mimics target/x86_64-pc-windows-gnu/release/rust-coverflow.exe, which
+        // is how the exe is reached during development.
+        let exe_dir = root
+            .join("target")
+            .join("x86_64-pc-windows-gnu")
+            .join("release");
+        std::fs::create_dir_all(&exe_dir).expect("create exe dir");
+
+        assert_eq!(
+            locate_asset_root(None, Some(&exe_dir), None, None).as_deref(),
+            Some(root.as_path())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_explicit_assets_path_wins() {
+        let root = scratch_art_tree("override");
+        let elsewhere = scratch_dir("override-elsewhere");
+
+        // Passing either the root or the `assets` directory itself is accepted.
+        for given in [root.clone(), root.join("assets")] {
+            let normalised = as_asset_root(given);
+            assert_eq!(
+                locate_asset_root(Some(&normalised), Some(&elsewhere), None, None).as_deref(),
+                Some(root.as_path())
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+
+    #[test]
+    fn a_directory_without_art_is_not_mistaken_for_the_root() {
+        let bare = scratch_dir("bare");
+        assert_eq!(locate_asset_root(None, Some(&bare), None, None), None);
+        let _ = std::fs::remove_dir_all(&bare);
+    }
+
+    #[test]
+    fn parses_the_command_line() {
+        assert_eq!(Args::parse(Vec::<String>::new()), Args::default());
+        assert_eq!(
+            Args::parse(["--capture".to_string()]),
+            Args {
+                assets: None,
+                capture: Some(4.0),
+            }
+        );
+        assert_eq!(
+            Args::parse(["--capture".to_string(), "2.5".to_string()]),
+            Args {
+                assets: None,
+                capture: Some(2.5),
+            }
+        );
+        // Unknown flags are ignored rather than fatal.
+        assert_eq!(Args::parse(["--nonsense".to_string()]), Args::default());
+    }
 
     #[test]
     fn stepped_index_advances_and_clamps() {

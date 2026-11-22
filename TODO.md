@@ -22,6 +22,10 @@ none of them can lock the others in.
   and the active present mode — extend it rather than adding ad-hoc logging.
 - **Tests run on the host.** `cargo test-host` executes the pure logic tests on
   Linux, since a Windows test binary cannot run as a harness from WSL.
+- **Ship a packaged folder, never a bare exe.** The executable looks for
+  `assets/` next to itself, so `scripts/package-windows.sh` assembles the exe,
+  its artwork and a readme into one folder, and copies it to a native Windows
+  path rather than leaving it on the slow `\\wsl.localhost\...` share.
 
 ---
 

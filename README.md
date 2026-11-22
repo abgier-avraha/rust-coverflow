@@ -48,6 +48,36 @@ first avoids the slow `\\wsl.localhost\...` round-trip:
 ```
 
 
+## Packaging a runnable folder
+
+`scripts/package-windows.sh` builds, assembles `dist/rust-coverflow-win/` (exe
+plus `assets/` plus a readme), and copies it to a native Windows folder:
+
+```bash
+./scripts/package-windows.sh
+# dist/rust-coverflow-win/  and  C:\Users\<you>\Downloads\rust-coverflow-win\
+```
+
+Set `RC_WINDOWS_DEST` to change the destination, or to an empty string to keep
+the result in `./dist` only.
+
+## Where the app looks for assets
+
+Bevy resolves `assets/` against the executable's own directory by default, which
+is why an exe run straight out of `target/<triple>/release/` finds nothing. At
+startup the app probes, in order:
+
+1. `--assets <dir>`
+2. the executable's directory (the packaged layout)
+3. its ancestors, up to five levels (the `target/<triple>/release` dev layout)
+4. `CARGO_MANIFEST_DIR` (set by `cargo run`)
+5. the working directory
+
+The first candidate that actually contains the cover scan wins, and it is handed
+to Bevy through `BEVY_ASSET_ROOT`. The chosen directory is logged at startup, and
+a `\\wsl.localhost\...` root is called out explicitly, because Windows reads
+those shares slowly.
+
 ## The case model
 
 `src/gamecube.rs` builds the case procedurally — no modelling tool needed, and
@@ -112,7 +142,9 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | `→` / `D` | Scroll right (next game) |
 | `←` / `A` | Scroll left (previous game) |
 | `F3` | Toggle the debug overlay |
-| `--capture [secs]` | CLI flag: save a frame to `shot.png` and print the frame rate once a second |
+| `--capture [secs]` | CLI flag: save a frame to `shot.png` (next to the exe) and print the frame rate once a second |
+| `--assets <dir>` | CLI flag: use a different assets root |
+| `--help` | CLI flag: print usage |
 
 ## Debug overlay & vsync
 
