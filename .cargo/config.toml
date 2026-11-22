@@ -1,0 +1,13 @@
+# Cargo configuration.
+#
+# Cross-compiling from Linux/WSL to Windows (x86_64-pc-windows-gnu) uses the
+# mingw-w64 toolchain that ships with this machine, so no Windows SDK, MSVC
+# toolchain or sudo is required. Rust provides the `rust-std` for the target:
+#
+#     rustup target add x86_64-pc-windows-gnu
+#     cargo build --release --target x86_64-pc-windows-gnu
+#
+# The resulting binary is target/x86_64-pc-windows-gnu/release/rust-coverflow.exe
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+ar = "x86_64-w64-mingw32-ar"

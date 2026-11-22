@@ -16,6 +16,32 @@ cargo run
 First build compiles the whole Bevy tree and takes a few minutes; later builds
 are incremental.
 
+## Building a Windows executable from WSL
+
+No Windows SDK, MSVC toolchain or `sudo` is needed: `.cargo/config.toml` points
+the `x86_64-pc-windows-gnu` target at the mingw-w64 toolchain, and Rust ships
+the `std` for the target.
+
+```bash
+rustup target add x86_64-pc-windows-gnu
+cargo build --release --target x86_64-pc-windows-gnu
+# -> target/x86_64-pc-windows-gnu/release/rust-coverflow.exe
+```
+
+The binary is self-contained: `x86_64-w64-mingw32-objdump -p` shows it imports
+only Windows system DLLs (no `libgcc_s_seh-1.dll` / `libwinpthread-1.dll`), so
+nothing has to be shipped alongside it.
+
+Run it by double-clicking it in Explorer, or from Windows via the UNC path
+(`\\wsl.localhost\Ubuntu\...` on Windows 11, `\\wsl$\Ubuntu\...` on Windows 10):
+
+```
+\\wsl.localhost\Ubuntu\home\rgba\projects\rust-coverflow\target\x86_64-pc-windows-gnu\release\rust-coverflow.exe
+```
+
+Running straight off the WSL filesystem works but loads slowly, so copying the
+exe to a native Windows folder (e.g. `Downloads`) is usually nicer.
+
 ## Controls
 
 | Key | Action |
