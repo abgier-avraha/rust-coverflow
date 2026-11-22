@@ -35,8 +35,9 @@ pub const CASE_D: f32 = 0.14;
 const CORNER_R: f32 = 0.045;
 /// Chamfer running around the front and back faces.
 const EDGE_BEVEL: f32 = 0.022;
-/// Width of the moulded plastic border around the printed cover.
-pub const ART_BORDER: f32 = 0.042;
+/// Width of the moulded plastic border around the printed sleeve. A GameCube
+/// sleeve panel is 130 mm on a 135 mm case, so this is 2.5 mm.
+pub const ART_BORDER: f32 = 0.025;
 /// The printed cover sits a hair proud of the plastic beneath it.
 const ART_LIFT: f32 = 0.002;
 /// Depth of the shallow recess the cover sits in.
@@ -48,11 +49,14 @@ const GRIP_RIDGE: f32 = 0.022;
 const GRIP_NOTCH: f32 = 0.040;
 
 /// How far the shrink-wrap film stands off the case.
-const WRAP_GAP: f32 = 0.0025;
+///
+/// This must stay **greater than** [`ART_LIFT`], or the film and the printed
+/// sleeve end up at the same depth on the spine and z-fight.
+const WRAP_GAP: f32 = 0.006;
 /// How far the film puffs out in the middle of each face.
-const WRAP_PILLOW: f32 = 0.007;
+const WRAP_PILLOW: f32 = 0.005;
 /// Amplitude of the wrinkle displacement.
-const WRAP_WRINKLE: f32 = 0.0028;
+const WRAP_WRINKLE: f32 = 0.0024;
 
 /// Points sampled around each rounded corner.
 const ARC_STEPS: usize = 6;
@@ -65,6 +69,42 @@ const PANEL_COLS: usize = 22;
 const PANEL_ROWS: usize = 30;
 const WRAP_COLS: usize = 30;
 const WRAP_ROWS: usize = 42;
+
+/// Where each face of the case samples the wrap-around artwork.
+///
+/// The texture is the printed sleeve laid flat as `back | spine | front`, so two
+/// normalised U boundaries describe every panel. `scripts/fetch_test_art.sh`
+/// writes them beside the image as `wrap.uv`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WrapUv {
+    /// The back panel runs from 0 to here.
+    pub spine_start: f32,
+    /// The spine runs from `spine_start` to here, and the front runs to 1.
+    pub front_start: f32,
+}
+
+impl WrapUv {
+    /// Used when the sidecar is missing: a plausible 5% spine, evenly split.
+    pub const FALLBACK: WrapUv = WrapUv {
+        spine_start: 0.475,
+        front_start: 0.525,
+    };
+
+    /// U range of the back panel.
+    pub fn back(&self) -> (f32, f32) {
+        (0.0, self.spine_start)
+    }
+
+    /// U range of the spine.
+    pub fn spine(&self) -> (f32, f32) {
+        (self.spine_start, self.front_start)
+    }
+
+    /// U range of the front panel.
+    pub fn front(&self) -> (f32, f32) {
+        (self.front_start, 1.0)
+    }
+}
 
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
@@ -293,13 +333,32 @@ fn build_shell() -> Mesh {
     builder.build()
 }
 
-/// A flat, subdivided artwork panel filling a rounded rectangle.
+/// U for a point `across` a panel, where 0 is the -X edge and 1 the +X edge.
 ///
-/// `front` picks which way the panel faces; `flip_u` mirrors the artwork
-/// horizontally, which is what the back cover needs to read correctly from
-/// behind the case.
-fn build_panel(w: f32, h: f32, r: f32, z: f32, front: bool, flip_u: bool) -> Mesh {
-    let mut builder = Builder::default();
+/// The back panel runs the other way, which is what stops its artwork from
+/// reading mirrored when the case is seen from behind — and it also puts the
+/// panel's spine edge next to the spine strip.
+fn panel_u((u0, u1): (f32, f32), front: bool, across: f32) -> f32 {
+    if front {
+        u0 + (u1 - u0) * across
+    } else {
+        u1 - (u1 - u0) * across
+    }
+}
+
+/// Add one printed panel: a grid clamped into a rounded rectangle, sampling the
+/// `u0..u1` slice of the wrap texture.
+///
+/// `front` chooses the winding as well as the U direction (see [`panel_u`]).
+fn panel_grid(
+    builder: &mut Builder,
+    w: f32,
+    h: f32,
+    r: f32,
+    z: f32,
+    front: bool,
+    (u0, u1): (f32, f32),
+) {
     let hw = w * 0.5;
     let hh = h * 0.5;
 
@@ -312,14 +371,11 @@ fn build_panel(w: f32, h: f32, r: f32, z: f32, front: bool, flip_u: bool) -> Mes
             let p = Vec2::new(-hw + ux * w, -hh + uy * h);
             let q = clamp_to_rounded_rect(p, w, h, r);
 
-            // UVs come from the clamped point, so the artwork edges line up
-            // with the panel edges and only the corners get trimmed. Texture
-            // V runs downwards, hence `hh - q.y`.
-            let mut uv = Vec2::new((q.x + hw) / w, (hh - q.y) / h);
-            if flip_u {
-                uv.x = 1.0 - uv.x;
-            }
-            line.push(builder.push(Vec3::new(q.x, q.y, z), uv));
+            // UVs come from the clamped point, so the artwork edges line up with
+            // the panel edges and only the corners get trimmed. Texture V runs
+            // downwards, hence `hh - q.y`.
+            let u = panel_u((u0, u1), front, (q.x + hw) / w);
+            line.push(builder.push(Vec3::new(q.x, q.y, z), Vec2::new(u, (hh - q.y) / h)));
         }
         grid.push(line);
     }
@@ -337,25 +393,65 @@ fn build_panel(w: f32, h: f32, r: f32, z: f32, front: bool, flip_u: bool) -> Mes
             }
         }
     }
-
-    builder.build()
 }
 
-/// The printed spine: a flat panel lying on the `-X` wall.
-fn build_spine() -> Mesh {
+/// Add the spine: a strip following the case's left-hand profile, out over the
+/// chamfers, so the sleeve reads as continuous around the opening edge.
+fn spine_panel(builder: &mut Builder, (u0, u1): (f32, f32)) {
+    let hd = CASE_D * 0.5;
+    let b = EDGE_BEVEL;
+    let hw = CASE_W * 0.5;
+
+    // Back edge, flat wall, front edge - each with the outward normal of the
+    // surface it sits on.
+    let profile = [
+        (Vec2::new(-hw + b, -hd), Vec2::new(-1.0, -1.0)),
+        (Vec2::new(-hw, -hd + b), Vec2::new(-1.0, 0.0)),
+        (Vec2::new(-hw, hd - b), Vec2::new(-1.0, 0.0)),
+        (Vec2::new(-hw + b, hd), Vec2::new(-1.0, 1.0)),
+    ];
+
+    // Arc length, so every surface gets its fair share of the artwork.
+    let mut travelled = [0.0f32; 4];
+    for i in 1..4 {
+        travelled[i] = travelled[i - 1] + (profile[i].0 - profile[i - 1].0).length();
+    }
+    let total = travelled[3];
+
+    let y0 = -(CASE_H * 0.5 - ART_BORDER);
+    let y1 = CASE_H * 0.5 - ART_BORDER;
+
+    let mut columns = Vec::with_capacity(profile.len());
+    for (i, (point, normal)) in profile.iter().enumerate() {
+        let placed = *point + normal.normalize_or_zero() * ART_LIFT;
+        let u = u0 + (u1 - u0) * (travelled[i] / total);
+        let bottom = builder.push(Vec3::new(placed.x, y0, placed.y), Vec2::new(u, 1.0));
+        let top = builder.push(Vec3::new(placed.x, y1, placed.y), Vec2::new(u, 0.0));
+        columns.push((bottom, top));
+    }
+
+    for pair in columns.windows(2) {
+        builder.quad(pair[0].0, pair[1].0, pair[1].1, pair[0].1);
+    }
+}
+
+/// The printed sleeve as a single mesh: front panel, spine and back panel, each
+/// sampling its own slice of the wrap texture.
+fn build_art(uv: WrapUv) -> Mesh {
     let mut builder = Builder::default();
 
-    // Just outside the wall so it never z-fights with the plastic.
-    let x = -(CASE_W * 0.5) - ART_LIFT;
-    let z = CASE_D * 0.5 - EDGE_BEVEL - 0.002;
-    let y = CASE_H * 0.5 - ART_BORDER * 0.5;
+    let w = CASE_W - 2.0 * ART_BORDER;
+    let h = CASE_H - 2.0 * ART_BORDER;
+    let r = (CORNER_R - ART_BORDER).max(0.0);
 
-    // Wound so the outward normal points along -X.
-    let bl = builder.push(Vec3::new(x, -y, -z), Vec2::new(0.0, 1.0));
-    let br = builder.push(Vec3::new(x, -y, z), Vec2::new(1.0, 1.0));
-    let tr = builder.push(Vec3::new(x, y, z), Vec2::new(1.0, 0.0));
-    let tl = builder.push(Vec3::new(x, y, -z), Vec2::new(0.0, 0.0));
-    builder.quad(bl, br, tr, tl);
+    // The front panel drops into the moulded pocket; the back face is flat, so
+    // its panel has to sit just proud of it or the shell would hide it.
+    let front_z = CASE_D * 0.5 - POCKET + ART_LIFT;
+    let back_z = -(CASE_D * 0.5 + ART_LIFT);
+
+    panel_grid(&mut builder, w, h, r, front_z, true, uv.front());
+    panel_grid(&mut builder, w, h, r, back_z, false, uv.back());
+    spine_panel(&mut builder, uv.spine());
 
     builder.build()
 }
@@ -487,26 +583,15 @@ fn build_wrap() -> Mesh {
 #[derive(Resource, Clone)]
 pub struct CaseMeshes {
     pub shell: Handle<Mesh>,
-    pub front: Handle<Mesh>,
-    pub back: Handle<Mesh>,
-    pub spine: Handle<Mesh>,
+    pub art: Handle<Mesh>,
     pub wrap: Handle<Mesh>,
 }
 
 impl CaseMeshes {
-    pub fn build(meshes: &mut Assets<Mesh>) -> Self {
-        let panel_w = CASE_W - 2.0 * ART_BORDER;
-        let panel_h = CASE_H - 2.0 * ART_BORDER;
-        let panel_r = (CORNER_R - ART_BORDER).max(0.0);
-        let panel_z = CASE_D * 0.5 - POCKET + ART_LIFT;
-
+    pub fn build(meshes: &mut Assets<Mesh>, uv: WrapUv) -> Self {
         Self {
             shell: meshes.add(build_shell()),
-            front: meshes.add(build_panel(panel_w, panel_h, panel_r, panel_z, true, false)),
-            back: meshes.add(build_panel(
-                panel_w, panel_h, panel_r, -panel_z, false, true,
-            )),
-            spine: meshes.add(build_spine()),
+            art: meshes.add(build_art(uv)),
             wrap: meshes.add(build_wrap()),
         }
     }
@@ -592,14 +677,97 @@ mod tests {
     }
 
     #[test]
+    fn the_sleeve_sits_under_the_film() {
+        assert!(
+            ART_LIFT < WRAP_GAP,
+            "the printed sleeve ({ART_LIFT}) must sit inside the film ({WRAP_GAP})"
+        );
+    }
+
+    fn normals(mesh: &Mesh) -> Vec<[f32; 3]> {
+        match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
+            Some(VertexAttributeValues::Float32x3(normals)) => normals.clone(),
+            other => panic!("unexpected normal data: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_back_panel_faces_away_from_the_front() {
+        let mesh = build_art(WrapUv::FALLBACK);
+        let points = positions(&mesh);
+        let directions = normals(&mesh);
+
+        // Only the back panel: the spine strip also has vertices at negative Z,
+        // but it sits out at the far -X edge.
+        let half_width = (CASE_W - 2.0 * ART_BORDER) * 0.5;
+        let back = points
+            .iter()
+            .zip(&directions)
+            .filter(|(p, _)| p[2] < -CASE_D * 0.5 + POCKET && p[0].abs() < half_width + 1e-4);
+
+        let mut count = 0;
+        for (point, normal) in back {
+            count += 1;
+            assert!(
+                normal[2] < -0.5,
+                "back panel vertex {point:?} faces {normal:?}"
+            );
+        }
+        assert!(count > 0, "no back panel vertices found");
+    }
+
+    #[test]
+    fn panel_u_runs_the_right_way_on_each_face() {
+        let range = (0.4, 0.6);
+
+        // Front: U increases with X (the spine sits at -X).
+        assert_eq!(panel_u(range, true, 0.0), 0.4);
+        assert_eq!(panel_u(range, true, 1.0), 0.6);
+
+        // Back: U decreases with X, so the artwork is not mirrored and the
+        // spine edge lands against the spine strip.
+        assert_eq!(panel_u(range, false, 0.0), 0.6);
+        assert_eq!(panel_u(range, false, 1.0), 0.4);
+    }
+
+    #[test]
+    fn wrap_regions_are_contiguous_and_cover_the_texture() {
+        let uv = WrapUv {
+            spine_start: 0.474,
+            front_start: 0.526,
+        };
+        let (back0, back1) = uv.back();
+        let (spine0, spine1) = uv.spine();
+        let (front0, front1) = uv.front();
+
+        assert_eq!(back0, 0.0, "the back panel starts at the left edge");
+        assert_eq!(front1, 1.0, "the front panel reaches the right edge");
+        assert_eq!(back1, spine0, "back and spine share an edge");
+        assert_eq!(spine1, front0, "spine and front share an edge");
+        assert!(spine0 < spine1);
+    }
+
+    #[test]
+    fn the_spine_wraps_over_the_chamfers() {
+        let points = positions(&build_art(WrapUv::FALLBACK));
+
+        // Everything on or outboard of the left wall.
+        let wall = CASE_W * 0.5 - EDGE_BEVEL;
+        let deepest = points
+            .iter()
+            .filter(|p| p[0] < -wall)
+            .map(|p| p[2].abs())
+            .fold(0.0, f32::max);
+
+        assert!(
+            deepest > CASE_D * 0.5 - EDGE_BEVEL,
+            "spine art stops at the flat wall instead of wrapping the chamfers: {deepest}"
+        );
+    }
+
+    #[test]
     fn meshes_are_well_formed() {
-        for mesh in [
-            build_shell(),
-            build_panel(1.0, 1.0, 0.02, 0.0, true, false),
-            build_panel(1.0, 1.0, 0.02, 0.0, false, true),
-            build_spine(),
-            build_wrap(),
-        ] {
+        for mesh in [build_shell(), build_art(WrapUv::FALLBACK), build_wrap()] {
             let vertex_count = mesh.count_vertices();
             assert!(vertex_count > 0);
             assert!(mesh.attribute(Mesh::ATTRIBUTE_NORMAL).is_some());

@@ -3,9 +3,13 @@ rust-coverflow - Windows prototype
 
 WHAT THIS IS
   A Bevy prototype: twelve GameCube games in a 3D coverflow. The case is
-  generated procedurally - moulded plastic shell with rounded corners, printed
-  front/spine/back artwork, a moulded grip relief running down the opening
-  (right) edge, and a warped transparent shrink-wrap film over the whole thing.
+  generated procedurally - moulded plastic shell with rounded corners, a
+  wrap-around printed sleeve carrying the front, spine and back in one texture,
+  a moulded grip relief running down the opening (right) edge, and a warped
+  transparent shrink-wrap film over the whole thing.
+
+  The sleeve wraps continuously around the case, so the spine and back artwork
+  are there to see when a case is turned.
 
 HOW TO RUN
   Double-click rust-coverflow.exe
@@ -39,8 +43,9 @@ DEBUG OVERLAY (top-right corner)
 
 LAYOUT
   rust-coverflow.exe
-  assets/textures/gamecube/cover.png    the box art scan
-  assets/textures/gamecube/spine.png    derived spine placeholder
+  assets/textures/gamecube/wrap.png     the printed sleeve laid flat:
+                                        back | spine | front
+  assets/textures/gamecube/wrap.uv      which part of it each face uses
   README.txt                            this file
 
 ABOUT THE ARTWORK

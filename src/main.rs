@@ -1,9 +1,10 @@
-//! rust-coverflow — prototype 2.
+//! rust-coverflow — prototype 3.
 //!
-//! A coverflow of twelve GameCube cases, with the case itself generated
-//! procedurally (see [`gamecube`]): moulded plastic shell, printed
-//! front/back/spine artwork, a moulded grip relief along the opening edge, and
-//! a slightly warped transparent shrink-wrap film over the top.
+//! A coverflow of twelve GameCube cases, with the case generated procedurally
+//! (see [`gamecube`]): moulded plastic shell, a **wrap-around printed sleeve**
+//! carrying the front, spine and back in a single texture, a moulded grip relief
+//! along the opening edge, and a slightly warped transparent shrink-wrap film
+//! over the top.
 //!
 //! Controls: Left/Right arrows or A/D to scroll, F3 toggles the debug overlay.
 //!
@@ -23,7 +24,7 @@ use bevy::render::alpha::AlphaMode;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::window::{PresentMode, PrimaryWindow};
 
-use gamecube::{CaseMeshes, CASE_H};
+use gamecube::{CaseMeshes, WrapUv, CASE_H};
 
 /// The GameCube library. Twelve fixed titles for now, and every case reuses the
 /// same test scan until real per-game artwork is wired up.
@@ -46,7 +47,7 @@ const GAMES: [&str; 12] = [
 const CASE_COUNT: usize = GAMES.len();
 
 /// Horizontal distance between adjacent cases, in world units.
-const SPACING: f32 = 1.65;
+const SPACING: f32 = 1.5;
 /// How far a case is pushed back (into -Z) per step away from the selection.
 const DEPTH_PER_STEP: f32 = 0.35;
 /// Maximum Y rotation (radians) applied to the nearest neighbours.
@@ -54,18 +55,18 @@ const MAX_TILT: f32 = 0.55;
 /// Per-step scale falloff for cases away from the selection.
 const SCALE_FALLOFF: f32 = 0.05;
 
-/// The cover scan, relative to `assets/`.
-const COVER_ASSET: &str = "textures/gamecube/cover.png";
-/// The derived spine texture, relative to `assets/`.
-const SPINE_ASSET: &str = "textures/gamecube/spine.png";
+/// The printed sleeve, laid flat as `back | spine | front`, relative to `assets/`.
+const WRAP_ASSET: &str = "textures/gamecube/wrap.png";
+/// The sidecar saying where each panel sits in the wrap, relative to `assets/`.
+const WRAP_UV_ASSET: &str = "textures/gamecube/wrap.uv";
 
 /// One case in the row.
 #[derive(Component)]
 struct CaseItem {
     index: usize,
     title: &'static str,
-    /// The cover material, lit up while this case is selected.
-    cover: Handle<StandardMaterial>,
+    /// The sleeve material, lit up while this case is selected.
+    art: Handle<StandardMaterial>,
 }
 
 /// Which case is currently centred / "selected".
@@ -150,7 +151,49 @@ fn as_asset_root(path: PathBuf) -> PathBuf {
 
 /// The file whose presence proves a directory really is the assets root.
 fn artwork_marker(root: &Path) -> PathBuf {
-    root.join("assets").join(COVER_ASSET)
+    root.join("assets").join(WRAP_ASSET)
+}
+
+/// Parse the two normalised U boundaries written beside the wrap texture:
+/// where the spine starts and where the front starts.
+fn parse_wrap_uv(text: &str) -> Option<WrapUv> {
+    let values: Vec<f32> = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .flat_map(|line| line.split_whitespace())
+        .filter_map(|field| field.parse().ok())
+        .collect();
+
+    match values.as_slice() {
+        [spine_start, front_start] if spine_start < front_start => Some(WrapUv {
+            spine_start: *spine_start,
+            front_start: *front_start,
+        }),
+        _ => None,
+    }
+}
+
+/// Read the wrap's panel boundaries, falling back to an even split so a missing
+/// or malformed sidecar still renders something sensible.
+fn load_wrap_uv(root: Option<&Path>) -> WrapUv {
+    let Some(path) = root.map(|root| root.join("assets").join(WRAP_UV_ASSET)) else {
+        return WrapUv::FALLBACK;
+    };
+
+    let parsed = std::fs::read_to_string(&path)
+        .inspect_err(|error| {
+            warn!("could not read {}: {error}", path.display());
+        })
+        .ok()
+        .and_then(|text| parse_wrap_uv(&text));
+
+    parsed.unwrap_or_else(|| {
+        warn!(
+            "no usable panel boundaries in {}; falling back to an even split",
+            path.display()
+        );
+        WrapUv::FALLBACK
+    })
 }
 
 /// Find the directory that contains `assets/`.
@@ -202,7 +245,7 @@ fn report_asset_root(root: Option<&Path>) {
         Some(root) => warn!(
             "found assets at {} but {} is missing - run scripts/fetch_test_art.sh",
             root.display(),
-            COVER_ASSET
+            WRAP_ASSET
         ),
         None => warn!(
             "could not find an assets folder - run scripts/fetch_test_art.sh, \
@@ -260,6 +303,11 @@ fn trace_perf(time: Res<Time>, mut timer: ResMut<PerfTrace>, mut frames: Local<u
 #[derive(Resource)]
 struct DebugOverlayVisible(bool);
 
+/// Where each face of the case samples the wrap-around artwork, read from
+/// `wrap.uv` before the app starts.
+#[derive(Resource)]
+struct WrapLayout(WrapUv);
+
 fn main() {
     let args = Args::parse(std::env::args().skip(1));
 
@@ -300,6 +348,7 @@ fn main() {
     .add_plugins((FrameTimeDiagnosticsPlugin, EntityCountDiagnosticsPlugin))
     .init_resource::<Selection>()
     .insert_resource(DebugOverlayVisible(true))
+    .insert_resource(WrapLayout(load_wrap_uv(asset_root.as_deref())))
     .add_systems(Startup, setup)
     .add_systems(
         Update,
@@ -349,13 +398,14 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
+    wrap_layout: Res<WrapLayout>,
 ) {
-    // One set of meshes, shared by every case; only the materials differ.
-    let case = CaseMeshes::build(&mut meshes);
+    // One set of meshes, shared by every case; only the materials differ. The
+    // sleeve mesh needs to know where each panel sits in the wrap texture.
+    let case = CaseMeshes::build(&mut meshes, wrap_layout.0);
     commands.insert_resource(case.clone());
 
-    let cover_texture = load_art(&asset_server, COVER_ASSET);
-    let spine_texture = load_art(&asset_server, SPINE_ASSET);
+    let wrap_texture = load_art(&asset_server, WRAP_ASSET);
 
     for (index, &title) in GAMES.iter().enumerate() {
         let plastic = materials.add(StandardMaterial {
@@ -363,26 +413,17 @@ fn setup(
             perceptual_roughness: 0.26,
             ..default()
         });
-        let cover_material = materials.add(StandardMaterial {
-            base_color_texture: Some(cover_texture.clone()),
-            perceptual_roughness: 0.55,
-            ..default()
-        });
-        let back_material = materials.add(StandardMaterial {
-            base_color_texture: Some(cover_texture.clone()),
-            perceptual_roughness: 0.55,
-            ..default()
-        });
-        let spine_material = materials.add(StandardMaterial {
-            base_color_texture: Some(spine_texture.clone()),
-            perceptual_roughness: 0.60,
+        let art_material = materials.add(StandardMaterial {
+            base_color_texture: Some(wrap_texture.clone()),
+            perceptual_roughness: 0.5,
             ..default()
         });
         // Thin, glossy film: visible enough to read as shrink-wrap without
         // hiding the artwork underneath.
         let film = materials.add(StandardMaterial {
             base_color: Color::srgba(0.92, 0.95, 1.0, 0.09),
-            perceptual_roughness: 0.12,
+            perceptual_roughness: 0.10,
+            reflectance: 0.6,
             alpha_mode: AlphaMode::Blend,
             cull_mode: None,
             double_sided: true,
@@ -398,7 +439,7 @@ fn setup(
                 CaseItem {
                     index,
                     title,
-                    cover: cover_material.clone(),
+                    art: art_material.clone(),
                 },
             ))
             .with_children(|case_entity| {
@@ -408,18 +449,8 @@ fn setup(
                     Transform::default(),
                 ));
                 case_entity.spawn((
-                    Mesh3d(case.front.clone()),
-                    MeshMaterial3d(cover_material),
-                    Transform::default(),
-                ));
-                case_entity.spawn((
-                    Mesh3d(case.back.clone()),
-                    MeshMaterial3d(back_material),
-                    Transform::default(),
-                ));
-                case_entity.spawn((
-                    Mesh3d(case.spine.clone()),
-                    MeshMaterial3d(spine_material),
+                    Mesh3d(case.art.clone()),
+                    MeshMaterial3d(art_material),
                     Transform::default(),
                 ));
                 case_entity.spawn((
@@ -488,10 +519,11 @@ fn setup(
         Transform::from_xyz(0.0, -CASE_H * 0.5 - 0.002, -1.0),
     ));
 
-    // Fixed camera, close enough to read the moulding and the wrinkles.
+    // Fixed camera: close enough to read the moulding, wide enough to show the
+    // neighbouring spines.
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, 0.10, 3.05).looking_at(Vec3::new(0.0, 0.0, -0.04), Vec3::Y),
+        Transform::from_xyz(0.0, 0.10, 4.0).looking_at(Vec3::new(0.0, 0.0, -0.05), Vec3::Y),
     ));
 
     // On-screen help.
@@ -581,8 +613,8 @@ fn layout_cases(
         transform.rotation = transform.rotation.slerp(target_rot, t);
         transform.scale = transform.scale.lerp(target_scale, t);
 
-        // Light up the cover of the selected case.
-        if let Some(mat) = materials.get_mut(&case.cover) {
+        // Light up the sleeve of the selected case.
+        if let Some(mat) = materials.get_mut(&case.art) {
             mat.emissive = if case.index == selection.index {
                 LinearRgba::rgb(0.10, 0.11, 0.13)
             } else {
@@ -794,6 +826,23 @@ mod tests {
         );
         // Unknown flags are ignored rather than fatal.
         assert_eq!(Args::parse(["--nonsense".to_string()]), Args::default());
+    }
+
+    #[test]
+    fn parses_the_wrap_panel_boundaries() {
+        let text = "# where the panels start\n0.474383 0.525617\n";
+        assert_eq!(
+            parse_wrap_uv(text),
+            Some(WrapUv {
+                spine_start: 0.474383,
+                front_start: 0.525617,
+            })
+        );
+
+        // Malformed or out-of-order data is rejected rather than trusted.
+        assert_eq!(parse_wrap_uv(""), None);
+        assert_eq!(parse_wrap_uv("0.6 0.4"), None);
+        assert_eq!(parse_wrap_uv("not a number"), None);
     }
 
     #[test]

@@ -115,8 +115,9 @@ Target: the 7-step milestone from the brief, end to end.
 
 ### 2b. The case model (milestone step 1)
 
-Adapted to **GameCube** rather than PS2 at the user's request: same approach,
-different moulding (see `src/gamecube.rs`).
+Adapted to **GameCube** rather than PS2 at the user's request, and honed against
+`concept-art/2.png`: the artwork fills the face with a thin 2.5 mm border, and
+the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
 
 - [x] **(M)** **Create one realistic game case** as actual geometry (not flat
       art with fake perspective)
@@ -126,9 +127,9 @@ different moulding (see `src/gamecube.rs`).
       insert**
 - [x] **(M)** Modelled **opening relief** on the right edge: a thumb scallop in
       the silhouette plus a raised moulded grip ridge
-- [ ] **(M)** Produce/obtain: `front`, `spine`, `back`, plus **normal**,
-      **roughness/metallic**, and optional **AO** maps (only the diffuse scans
-      exist so far)
+- [~] **(M)** Artwork maps: `front`, `spine` and `back` now arrive as a single
+      **wrap-around sleeve**; the **normal / roughness / AO** maps are still
+      missing (the sleeve is diffuse only)
 - [x] **(S)** Generate the mesh **in code** (no glTF needed) and load it
 - [x] **(S)** Establish UV conventions so artwork can be swapped at runtime
 

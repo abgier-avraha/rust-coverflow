@@ -2,12 +2,12 @@
 
 A cross-platform 3D emulation launcher with a realistic coverflow interface.
 
-**Current state: prototype 2.** Twelve GameCube games in a coverflow, with the
-case itself **generated procedurally in code** (see `src/gamecube.rs`): moulded
-plastic shell with rounded corners and chamfered faces, printed front/spine/back
-artwork in a recessed pocket, a moulded **grip relief along the opening edge**,
-and a slightly warped transparent **shrink-wrap film** over the whole thing.
-No emulator integration and no database yet.
+**Current state: prototype 3.** Twelve GameCube games in a coverflow, with the
+case generated procedurally in code (see `src/gamecube.rs`): a moulded plastic
+shell with rounded corners and chamfered faces, a **wrap-around printed sleeve**
+carrying front, spine and back in a single texture, a moulded **grip relief
+along the opening edge**, and a slightly warped transparent **shrink-wrap film**
+over the top. No emulator integration and no database yet.
 
 ## Build & run
 
@@ -92,10 +92,13 @@ every dimension is a constant at the top of the file. Real GameCube inserts are
   thumb scallop cut into the silhouette plus a raised ridge across the plastic
   border. Both are driven by one `grip_mask` field, so they fade out before the
   corners instead of ending in a step.
-* **Artwork** — separate front / back / spine panels. The panels are plain grids
-  clamped into a rounded rectangle, which gives the artwork rounded corners
-  without a boolean intersection. The back cover is mirrored horizontally so it
-  reads correctly from behind the case.
+* **Artwork** — one wrap-around sleeve mesh holding all three printed faces. The
+  front and back are grids clamped into a rounded rectangle (which gives the
+  artwork rounded corners without a boolean intersection); the spine is a strip
+  that follows the case's left-hand profile out over the chamfers, so the sleeve
+  reads as continuous around the opening edge. A short sidecar,
+  `wrap.uv`, says where each panel starts in the texture, so the renderer does
+  not hard-code any pixel offsets.
 * **Shrink-wrap** — two subdivided, wrinkled faces stitched to a rim that is
   derived from the faces' own boundary, so the film is watertight and overhangs
   the case slightly. Wrinkles come from a deterministic sum-of-sines field
@@ -124,13 +127,16 @@ It needs Pillow, once:
 python3 -m venv .venv && .venv/bin/pip install Pillow
 ```
 
-That writes `assets/textures/gamecube/cover.png` (the front cover, at native
-1500x2137 scan resolution) and a derived `spine.png` placeholder.
+That downloads the front, back and spine scans and composes
+`assets/textures/gamecube/wrap.png` — the sleeve laid flat as
+**back | spine | front**, with the panels at their true relative widths — plus
+`wrap.uv`, the two normalised boundaries saying where the spine and front panels
+start. The widths come from real sleeve dimensions (130 mm front, 14 mm spine,
+130 mm back), so the front panel is reproduced at native scan resolution.
 
-Currently **one scan is reused by all twelve cases** while the real per-game
-artwork pipeline is unbuilt. To use your own scan, drop it in at
-`assets/textures/gamecube/cover.png` — the same archive item also contains the
-genuine back cover and both spine strips if you want them next.
+Currently **one sleeve is reused by all twelve cases** while the real per-game
+artwork pipeline is unbuilt. Any image laid out as `back | spine | front` works:
+drop it in as `wrap.png` and update `wrap.uv` to match.
 
 Before distributing anything, replace this with your own scans or a properly
 licensed source, and review the provider terms (see `TODO.md`, Phase 4).

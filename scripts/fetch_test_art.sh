@@ -21,11 +21,18 @@ raw="${TMPDIR:-/tmp}/rust-coverflow-art"
 
 item="pikmin_202610"
 front="0000_thumbnail_GS-DOL-GPIJ-JPN_sleeve_front.jpg"
+back="0001_thumbnail_GS-DOL-GPIJ-JPN_sleeve_back.jpg"
+# The vertical strip with the title running down it is the spine.
+spine="0003_thumbnail_GS-DOL-GPIJ-JPN_sleeve_right.jpg"
 
 mkdir -p "$raw" "$out"
 
-echo "==> downloading test scan to $raw"
-curl -fsSL "https://archive.org/download/$item/$front" -o "$raw/front.jpg"
+echo "==> downloading scans to $raw"
+for pair in "front:$front" "back:$back" "spine:$spine"; do
+    name="${pair%%:*}"
+    file="${pair#*:}"
+    curl -fsSL "https://archive.org/download/$item/$file" -o "$raw/$name.jpg"
+done
 
 python=""
 for candidate in "$root/.venv/bin/python" python3; do
@@ -42,6 +49,6 @@ if [ -z "$python" ]; then
     exit 1
 fi
 
-echo "==> preparing textures in $out"
-"$python" "$here/prepare_test_art.py" "$raw/front.jpg" "$out"
+echo "==> preparing wrap-around artwork in $out"
+"$python" "$here/prepare_test_art.py" "$raw" "$out"
 echo "==> done: $out"
