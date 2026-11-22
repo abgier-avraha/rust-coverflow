@@ -1,6 +1,13 @@
 # Rust / Cargo
 /target
 
+# Local test box art. Third-party copyrighted material used only for local
+# evaluation - fetch it with scripts/fetch_test_art.sh. Never commit it.
+/assets/textures/gamecube/
+
+# Python venv used by scripts/prepare_test_art.py
+/.venv/
+
 # Bevy asset import cache
 /imported_assets/
 

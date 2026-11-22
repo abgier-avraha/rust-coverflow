@@ -2,10 +2,12 @@
 
 A cross-platform 3D emulation launcher with a realistic coverflow interface.
 
-**Current state: prototype 1.** A horizontal row of 20 *flat placeholder cases*
-(thin cuboids) that you scroll through with the keyboard, laid out like a
-coverflow — the selected case faces the camera, its neighbours slide back,
-tilt and shrink. No artwork, no emulator integration and no database yet.
+**Current state: prototype 2.** Twelve GameCube games in a coverflow, with the
+case itself **generated procedurally in code** (see `src/gamecube.rs`): moulded
+plastic shell with rounded corners and chamfered faces, printed front/spine/back
+artwork in a recessed pocket, a moulded **grip relief along the opening edge**,
+and a slightly warped transparent **shrink-wrap film** over the whole thing.
+No emulator integration and no database yet.
 
 ## Build & run
 
@@ -46,6 +48,63 @@ first avoids the slow `\\wsl.localhost\...` round-trip:
 ```
 
 
+## The case model
+
+`src/gamecube.rs` builds the case procedurally — no modelling tool needed, and
+every dimension is a constant at the top of the file. Real GameCube inserts are
+135 x 190 mm in a 14 mm shell, which in world units (1.0 = 10 cm) is
+`1.35 x 1.90 x 0.14`.
+
+* **Shell** — a rounded-rectangle profile lofted in Z, so the vertical corners
+  are rounded and the front and back faces are chamfered. The printed cover
+  sits in a shallow pocket with a moulded lip around it.
+* **Grip relief** — on the `+X` edge (the opening edge, opposite the spine): a
+  thumb scallop cut into the silhouette plus a raised ridge across the plastic
+  border. Both are driven by one `grip_mask` field, so they fade out before the
+  corners instead of ending in a step.
+* **Artwork** — separate front / back / spine panels. The panels are plain grids
+  clamped into a rounded rectangle, which gives the artwork rounded corners
+  without a boolean intersection. The back cover is mirrored horizontally so it
+  reads correctly from behind the case.
+* **Shrink-wrap** — two subdivided, wrinkled faces stitched to a rim that is
+  derived from the faces' own boundary, so the film is watertight and overhangs
+  the case slightly. Wrinkles come from a deterministic sum-of-sines field
+  (rotated to avoid lining up with the edges), with extra amplitude bunched into
+  the corners where real film folds.
+
+Geometry is covered by unit tests (winding direction, inset-independent point
+counts, the scallop actually being cut, the film overhanging the case, and every
+mesh having consistent attributes).
+
+## Box art
+
+The scans are **third-party copyrighted material**, used here only as a local
+test asset, so they are **not committed** — `.gitignore` excludes
+`assets/textures/gamecube/`.
+
+Fetch the test scan (a 1200 DPI GameCube sleeve scan from the Internet Archive):
+
+```bash
+./scripts/fetch_test_art.sh
+```
+
+It needs Pillow, once:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install Pillow
+```
+
+That writes `assets/textures/gamecube/cover.png` (the front cover, at native
+1500x2137 scan resolution) and a derived `spine.png` placeholder.
+
+Currently **one scan is reused by all twelve cases** while the real per-game
+artwork pipeline is unbuilt. To use your own scan, drop it in at
+`assets/textures/gamecube/cover.png` — the same archive item also contains the
+genuine back cover and both spine strips if you want them next.
+
+Before distributing anything, replace this with your own scans or a properly
+licensed source, and review the provider terms (see `TODO.md`, Phase 4).
+
 ## Controls
 
 | Key | Action |
@@ -53,6 +112,7 @@ first avoids the slow `\\wsl.localhost\...` round-trip:
 | `→` / `D` | Scroll right (next game) |
 | `←` / `A` | Scroll left (previous game) |
 | `F3` | Toggle the debug overlay |
+| `--capture [secs]` | CLI flag: save a frame to `shot.png` and print the frame rate once a second |
 
 ## Debug overlay & vsync
 
@@ -84,20 +144,29 @@ cargo fmt
 
 ## Layout of the code
 
-Everything lives in `src/main.rs` for now:
+Two modules:
 
-- `setup` spawns the shared case mesh, per-case materials, ambient + directional
-  lighting, a floor to catch shadows, the camera, the HUD and the debug overlay.
+`src/main.rs` — the app:
+
+- `setup` builds the shared case meshes, per-case materials, lighting, a floor
+  to catch shadows, the camera, the HUD and the debug overlay.
 - `scroll_input` moves the `Selection` resource, using the pure `stepped_index`
   helper (clamped, unit-tested).
 - `layout_cases` smooths each case towards its target transform, supplied by the
   pure `case_layout` helper (unit-tested).
-- `update_hud` shows the current index and the controls.
+- `update_hud` shows the current title and index.
 - `toggle_debug_overlay` / `update_debug_overlay` drive the F3 overlay, formatting
   its text through the pure, unit-tested `format_debug_text`.
+- `load_art` loads a texture with anisotropic filtering and mipmaps, and
+  `art_is_present` reports a missing scan clearly instead of rendering blank.
 
-Tunable knobs are the constants at the top of the file: `CASE_COUNT`, `SPACING`,
-`DEPTH_PER_STEP`, `MAX_TILT`, `SCALE_FALLOFF` and the case dimensions.
+`src/gamecube.rs` — the procedural case geometry (see above), plus `CaseMeshes`,
+which builds every mesh once so all twelve cases share them.
+
+Tunable knobs: the constants at the top of both files — `GAMES`, `SPACING`,
+`DEPTH_PER_STEP`, `MAX_TILT`, `SCALE_FALLOFF` in `main.rs`; `CASE_W/H/D`,
+`CORNER_R`, `EDGE_BEVEL`, `ART_BORDER`, `GRIP_RIDGE`, `GRIP_NOTCH`, `WRAP_*`
+and the grid resolutions in `gamecube.rs`.
 
 ## Toolchain
 

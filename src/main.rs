@@ -1,23 +1,51 @@
-//! rust-coverflow — prototype 1.
+//! rust-coverflow — prototype 2.
 //!
-//! A horizontal row of *flat placeholder geometry* (thin cuboids standing in for
-//! game cases) that you can scroll through with the keyboard. No artwork, no
-//! emulator integration, no database yet — just the core interaction:
-//! pick an item, and the row fans out around it like a coverflow.
+//! A coverflow of twelve GameCube cases, with the case itself generated
+//! procedurally (see [`gamecube`]): moulded plastic shell, printed
+//! front/back/spine artwork, a moulded grip relief along the opening edge, and
+//! a slightly warped transparent shrink-wrap film over the top.
 //!
 //! Controls: Left/Right arrows or A/D to scroll, F3 toggles the debug overlay.
 //!
 //! Built and tested on Windows (`x86_64-pc-windows-gnu`); see `.cargo/config.toml`.
 
+mod gamecube;
+
+use std::path::{Path, PathBuf};
+
 use bevy::diagnostic::{
     DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin,
 };
+use bevy::image::{
+    ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor,
+};
 use bevy::pbr::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
+use bevy::render::alpha::AlphaMode;
+use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::window::{PresentMode, PrimaryWindow};
 
-/// How many placeholder cases to lay out in the row.
-const CASE_COUNT: usize = 20;
+use gamecube::{CaseMeshes, CASE_H};
+
+/// The GameCube library. Twelve fixed titles for now, and every case reuses the
+/// same test scan until real per-game artwork is wired up.
+const GAMES: [&str; 12] = [
+    "Pikmin",
+    "The Legend of Zelda: The Wind Waker",
+    "Metroid Prime",
+    "Super Mario Sunshine",
+    "Super Smash Bros. Melee",
+    "Mario Kart: Double Dash!!",
+    "Luigi's Mansion",
+    "Animal Crossing",
+    "Star Fox Adventures",
+    "F-Zero GX",
+    "Paper Mario: The Thousand-Year Door",
+    "Resident Evil 4",
+];
+
+/// How many cases are laid out in the row.
+const CASE_COUNT: usize = GAMES.len();
 
 /// Horizontal distance between adjacent cases, in world units.
 const SPACING: f32 = 1.65;
@@ -28,18 +56,18 @@ const MAX_TILT: f32 = 0.55;
 /// Per-step scale falloff for cases away from the selection.
 const SCALE_FALLOFF: f32 = 0.05;
 
-/// Footprint of a PS2-style DVD case (~13.5 x 19 x 1.4 cm), i.e. a flat plate
-/// rather than a cube.
-const CASE_W: f32 = 1.35;
-const CASE_H: f32 = 1.90;
-const CASE_D: f32 = 0.14;
+/// The cover scan, relative to `assets/`.
+const COVER_ASSET: &str = "textures/gamecube/cover.png";
+/// The derived spine texture, relative to `assets/`.
+const SPINE_ASSET: &str = "textures/gamecube/spine.png";
 
-/// Marker + payload for one spawned placeholder case.
+/// One case in the row.
 #[derive(Component)]
 struct CaseItem {
     index: usize,
-    /// Each case owns its own material so the selection can be highlighted.
-    material: Handle<StandardMaterial>,
+    title: &'static str,
+    /// The cover material, lit up while this case is selected.
+    cover: Handle<StandardMaterial>,
 }
 
 /// Which case is currently centred / "selected".
@@ -56,40 +84,133 @@ struct Hud;
 #[derive(Component)]
 struct DebugOverlay;
 
+/// Reads `--capture [seconds]` (default 4) from the command line.
+fn capture_after_seconds() -> Option<f32> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--capture" {
+            return Some(args.next().and_then(|value| value.parse().ok()).unwrap_or(4.0));
+        }
+    }
+    None
+}
+
+/// Counts down, then a single frame is written to `shot.png`.
+#[derive(Resource)]
+struct CaptureTimer(Timer);
+
+fn take_capture_screenshot(
+    time: Res<Time>,
+    mut timer: ResMut<CaptureTimer>,
+    mut commands: Commands,
+) {
+    if timer.0.tick(time.delta()).just_finished() {
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk("shot.png"));
+    }
+}
+
+/// Prints the frame rate once a second, so a checklist run has real numbers.
+#[derive(Resource)]
+struct PerfTrace(Timer);
+
+fn trace_perf(time: Res<Time>, mut timer: ResMut<PerfTrace>, mut frames: Local<u32>) {
+    *frames += 1;
+    if !timer.0.tick(time.delta()).just_finished() {
+        return;
+    }
+
+    // Ground truth: how many frames actually ran in the last window.
+    info!("perf: {} frames/s (last delta {:.2} ms)", *frames, time.delta_secs() * 1000.0);
+    *frames = 0;
+}
+
 /// Whether the debug overlay is currently shown (toggled with F3).
 #[derive(Resource)]
 struct DebugOverlayVisible(bool);
 
 fn main() {
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "rust-coverflow — flat placeholder row".into(),
-                // Vsync on: hard-caps presentation to the display's refresh rate.
-                // Swap for `PresentMode::AutoNoVsync` to uncap it while
-                // profiling, or `AutoVsync` to let the backend choose.
-                present_mode: PresentMode::Fifo,
-                ..default()
-            }),
+    let mut app = App::new();
+
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "rust-coverflow — GameCube cases".into(),
+            // Vsync on: hard-caps presentation to the display's refresh rate.
+            // Swap for `PresentMode::AutoNoVsync` to uncap it while profiling,
+            // or `AutoVsync` to let the backend choose.
+            present_mode: PresentMode::Fifo,
             ..default()
-        }))
-        // FPS, frame time and entity count, drawn by `update_debug_overlay`.
-        .add_plugins((FrameTimeDiagnosticsPlugin, EntityCountDiagnosticsPlugin))
-        .init_resource::<Selection>()
-        .insert_resource(DebugOverlayVisible(true))
-        .add_systems(Startup, setup)
-        .add_systems(
-            Update,
-            (
-                scroll_input,
-                layout_cases,
-                update_hud,
-                toggle_debug_overlay,
-                update_debug_overlay,
-            )
-                .chain(),
+        }),
+        ..default()
+    }))
+    // FPS, frame time and entity count, drawn by `update_debug_overlay`.
+    .add_plugins((FrameTimeDiagnosticsPlugin, EntityCountDiagnosticsPlugin))
+    .init_resource::<Selection>()
+    .insert_resource(DebugOverlayVisible(true))
+    .add_systems(Startup, setup)
+    .add_systems(
+        Update,
+        (
+            scroll_input,
+            layout_cases,
+            update_hud,
+            toggle_debug_overlay,
+            update_debug_overlay,
         )
-        .run();
+            .chain(),
+    );
+
+    // `--capture [seconds]` saves a frame and prints the frame rate once a
+    // second, so a build can be checked without a human at the keyboard.
+    if let Some(seconds) = capture_after_seconds() {
+        app.insert_resource(CaptureTimer(Timer::from_seconds(seconds, TimerMode::Once)))
+            .insert_resource(PerfTrace(Timer::from_seconds(1.0, TimerMode::Repeating)))
+            .add_systems(Update, (take_capture_screenshot, trace_perf));
+    }
+
+    app.run();
+}
+
+/// Load artwork with anisotropic filtering and mipmaps, which is what keeps a
+/// high-resolution cover crisp once a case is tilted away from the camera.
+fn load_art(asset_server: &AssetServer, path: &str) -> Handle<Image> {
+    asset_server.load_with_settings(path, |settings: &mut ImageLoaderSettings| {
+        // Bevy's sampler descriptor defaults to nearest filtering, which is
+        // invalid alongside anisotropy, so ask for linear filters explicitly.
+        settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            mag_filter: ImageFilterMode::Linear,
+            min_filter: ImageFilterMode::Linear,
+            mipmap_filter: ImageFilterMode::Linear,
+            anisotropy_clamp: 16,
+            ..default()
+        });
+    })
+}
+
+/// Bevy resolves `assets/` against `CARGO_MANIFEST_DIR` when the app is started
+/// by cargo, and against the executable's directory otherwise. Check every
+/// candidate so a missing test scan is reported clearly instead of silently
+/// rendering a blank case.
+fn art_is_present(relative: &str) -> bool {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(root) = std::env::var("BEVY_ASSET_ROOT") {
+        roots.push(PathBuf::from(root));
+    }
+    if let Ok(root) = std::env::var("CARGO_MANIFEST_DIR") {
+        roots.push(PathBuf::from(root));
+    }
+    if let Some(parent) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    {
+        roots.push(parent);
+    }
+    roots.push(PathBuf::from("."));
+
+    roots
+        .iter()
+        .any(|root| root.join("assets").join(relative).exists())
 }
 
 /// Spawn the case row, lighting, a floor and the camera.
@@ -97,50 +218,105 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
 ) {
-    // One shared mesh for every case (flat placeholder geometry).
-    let case_mesh = meshes.add(Cuboid::new(CASE_W, CASE_H, CASE_D));
+    if !art_is_present(COVER_ASSET) {
+        warn!(
+            "box art missing: expected assets/{COVER_ASSET} - \
+             run scripts/fetch_test_art.sh to fetch the test scan"
+        );
+    }
 
-    // A palette so the placeholders are easy to tell apart while scrolling.
-    let palette = [
-        Color::srgb(0.85, 0.26, 0.24),
-        Color::srgb(0.95, 0.62, 0.20),
-        Color::srgb(0.95, 0.86, 0.30),
-        Color::srgb(0.36, 0.72, 0.38),
-        Color::srgb(0.25, 0.60, 0.85),
-        Color::srgb(0.45, 0.40, 0.85),
-        Color::srgb(0.78, 0.38, 0.76),
-        Color::srgb(0.55, 0.55, 0.60),
-    ];
+    // One set of meshes, shared by every case; only the materials differ.
+    let case = CaseMeshes::build(&mut meshes);
+    commands.insert_resource(case.clone());
 
-    for i in 0..CASE_COUNT {
-        let material = materials.add(StandardMaterial {
-            base_color: palette[i % palette.len()],
-            perceptual_roughness: 0.35,
-            metallic: 0.1,
+    let cover_texture = load_art(&asset_server, COVER_ASSET);
+    let spine_texture = load_art(&asset_server, SPINE_ASSET);
+
+    for (index, &title) in GAMES.iter().enumerate() {
+        let plastic = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.17, 0.17, 0.19),
+            perceptual_roughness: 0.26,
+            ..default()
+        });
+        let cover_material = materials.add(StandardMaterial {
+            base_color_texture: Some(cover_texture.clone()),
+            perceptual_roughness: 0.55,
+            ..default()
+        });
+        let back_material = materials.add(StandardMaterial {
+            base_color_texture: Some(cover_texture.clone()),
+            perceptual_roughness: 0.55,
+            ..default()
+        });
+        let spine_material = materials.add(StandardMaterial {
+            base_color_texture: Some(spine_texture.clone()),
+            perceptual_roughness: 0.60,
+            ..default()
+        });
+        // Thin, glossy film: visible enough to read as shrink-wrap without
+        // hiding the artwork underneath.
+        let film = materials.add(StandardMaterial {
+            base_color: Color::srgba(0.92, 0.95, 1.0, 0.09),
+            perceptual_roughness: 0.12,
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            double_sided: true,
             ..default()
         });
 
-        // Start in a straight line; the layout system fans them out (and does
-        // a nice little settle animation on startup).
-        commands.spawn((
-            Mesh3d(case_mesh.clone()),
-            MeshMaterial3d(material.clone()),
-            Transform::from_xyz(i as f32 * SPACING, 0.0, 0.0),
-            CaseItem { index: i, material },
-        ));
+        // Spawned in a straight line; the layout system fans them out and does
+        // a little settle animation on startup.
+        commands
+            .spawn((
+                Transform::from_xyz(index as f32 * SPACING, 0.0, 0.0),
+                Visibility::default(),
+                CaseItem {
+                    index,
+                    title,
+                    cover: cover_material.clone(),
+                },
+            ))
+            .with_children(|case_entity| {
+                case_entity.spawn((
+                    Mesh3d(case.shell.clone()),
+                    MeshMaterial3d(plastic),
+                    Transform::default(),
+                ));
+                case_entity.spawn((
+                    Mesh3d(case.front.clone()),
+                    MeshMaterial3d(cover_material),
+                    Transform::default(),
+                ));
+                case_entity.spawn((
+                    Mesh3d(case.back.clone()),
+                    MeshMaterial3d(back_material),
+                    Transform::default(),
+                ));
+                case_entity.spawn((
+                    Mesh3d(case.spine.clone()),
+                    MeshMaterial3d(spine_material),
+                    Transform::default(),
+                ));
+                case_entity.spawn((
+                    Mesh3d(case.wrap.clone()),
+                    MeshMaterial3d(film),
+                    Transform::default(),
+                ));
+            });
     }
 
     // Soft ambient fill so unlit faces aren't pure black.
     commands.insert_resource(AmbientLight {
         color: Color::srgb(0.70, 0.75, 0.90),
-        brightness: 260.0,
+        brightness: 110.0,
     });
 
     // Key light, with cascades tightened for a small (case-sized) scene.
     commands.spawn((
         DirectionalLight {
-            illuminance: 9_000.0,
+            illuminance: 5_500.0,
             shadows_enabled: true,
             ..default()
         },
@@ -154,21 +330,45 @@ fn setup(
         Transform::from_xyz(4.0, 8.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
+    // A cool fill from the other side, so the plastic, the film and the moulded
+    // grip relief all catch a highlight.
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 1_500.0,
+            color: Color::srgb(0.85, 0.90, 1.0),
+            shadows_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(-5.0, 2.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+
+    // A small light in front of the row, so the film and the moulded grip
+    // relief catch a specular highlight.
+    commands.spawn((
+        PointLight {
+            intensity: 18_000.0,
+            radius: 0.5,
+            shadows_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(0.8, 1.1, 2.1),
+    ));
+
     // Dark floor, so the cases cast visible contact shadows.
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(80.0, 26.0))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.10, 0.10, 0.13),
-            perceptual_roughness: 1.0,
+            base_color: Color::srgb(0.08, 0.08, 0.10),
+            perceptual_roughness: 0.9,
             ..default()
         })),
-        Transform::from_xyz(0.0, -CASE_H / 2.0 - 0.05, -1.0),
+        Transform::from_xyz(0.0, -CASE_H * 0.5 - 0.002, -1.0),
     ));
 
-    // Fixed camera looking down the row, so scrolling moves cases past it.
+    // Fixed camera, close enough to read the moulding and the wrinkles.
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, 0.30, 4.60).looking_at(Vec3::new(0.0, 0.0, -0.25), Vec3::Y),
+        Transform::from_xyz(0.0, 0.10, 3.05).looking_at(Vec3::new(0.0, 0.0, -0.04), Vec3::Y),
     ));
 
     // On-screen help.
@@ -258,11 +458,10 @@ fn layout_cases(
         transform.rotation = transform.rotation.slerp(target_rot, t);
         transform.scale = transform.scale.lerp(target_scale, t);
 
-        // Subtle glow on the selected case.
-        if let Some(mat) = materials.get_mut(&case.material) {
+        // Light up the cover of the selected case.
+        if let Some(mat) = materials.get_mut(&case.cover) {
             mat.emissive = if case.index == selection.index {
-                let base = mat.base_color.to_linear();
-                LinearRgba::rgb(base.red * 0.35, base.green * 0.35, base.blue * 0.35)
+                LinearRgba::rgb(0.10, 0.11, 0.13)
             } else {
                 LinearRgba::rgb(0.0, 0.0, 0.0)
             };
@@ -271,7 +470,11 @@ fn layout_cases(
 }
 
 /// Keep the HUD in sync with the current selection.
-fn update_hud(selection: Res<Selection>, mut hud: Query<&mut Text, With<Hud>>) {
+fn update_hud(
+    selection: Res<Selection>,
+    cases: Query<&CaseItem>,
+    mut hud: Query<&mut Text, With<Hud>>,
+) {
     if !selection.is_changed() {
         return;
     }
@@ -280,8 +483,13 @@ fn update_hud(selection: Res<Selection>, mut hud: Query<&mut Text, With<Hud>>) {
         return;
     };
 
+    let title = cases
+        .iter()
+        .find(|case| case.index == selection.index)
+        .map_or("?", |case| case.title);
+
     text.0 = format!(
-        "Game {} / {}\nScroll:  \u{2190} / \u{2192}  or  A / D\nF3: debug overlay",
+        "{title}\nGame {} / {}\nScroll:  \u{2190} / \u{2192}  or  A / D\nF3: debug overlay",
         selection.index + 1,
         CASE_COUNT
     );

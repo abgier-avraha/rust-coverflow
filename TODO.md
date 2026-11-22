@@ -109,37 +109,49 @@ Target: the 7-step milestone from the brief, end to end.
 - [ ] **(M)** Real-time shadows (directional/spot) tuned for case-scale objects
 - [ ] **(M)** Post-processing pass (bloom/tone-mapping/AA) for premium feel
 
-### 2b. The PS2 case model (milestone step 1)
-- [ ] **(M)** **Create one realistic PS2-style DVD case** as actual geometry
-      (not flat art with fake perspective)
-- [ ] **(M)** Model: **front + spine + rear** faces, real **case thickness**,
+### 2b. The case model (milestone step 1)
+
+Adapted to **GameCube** rather than PS2 at the user's request: same approach,
+different moulding (see `src/gamecube.rs`).
+
+- [x] **(M)** **Create one realistic game case** as actual geometry (not flat
+      art with fake perspective)
+- [x] **(M)** Model: **front + spine + rear** faces, real **case thickness**,
       **rounded edges/bevels**
-- [ ] **(M)** Separate meshes/materials for **plastic shell** (glossy) vs
-      **printed paper insert** (matte) — even if one object, distinct material
-      slots
+- [x] **(M)** Separate meshes/materials for **plastic shell** vs **printed
+      insert**
+- [x] **(M)** Modelled **opening relief** on the right edge: a thumb scallop in
+      the silhouette plus a raised moulded grip ridge
 - [ ] **(M)** Produce/obtain: `front`, `spine`, `back`, plus **normal**,
-      **roughness/metallic**, and optional **AO** maps
-- [ ] **(S)** Export as **glTF** (or generate the mesh in code) and load it
-- [ ] **(S)** Establish UV conventions so artwork can be swapped at runtime
+      **roughness/metallic**, and optional **AO** maps (only the diffuse scans
+      exist so far)
+- [x] **(S)** Generate the mesh **in code** (no glTF needed) and load it
+- [x] **(S)** Establish UV conventions so artwork can be swapped at runtime
 
 ### 2c. Dynamic artwork (milestone step 2)
-- [ ] **(M)** Load front/spine/rear textures **at runtime from disk/cache**
-- [ ] **(M)** Handle aspect-fit, cover-crop, correct orientation per face
-- [ ] **(S)** Placeholder/missing-art texture + graceful failure path
+- [x] **(M)** Load front/spine/rear textures **at runtime from disk/cache**
+- [x] **(M)** Handle aspect-fit, correct orientation per face (the back cover is
+      mirrored so it reads correctly from behind)
+- [~] **(S)** Missing-art handling: a clear startup warning, but the panels
+      still render blank — a visible placeholder texture is still to do
 
 ### 2d. PBR + reflections + shadows (milestone step 4)
-- [ ] **(M)** PBR materials tuned: plastic gloss, paper matte, bevel highlights
-- [ ] **(M)** Reflections (IBL-based, optional screen-space) on the shell
-- [ ] **(M)** Confirm shadows land correctly on the "shelf" plane
+- [x] **(M)** PBR materials tuned: plastic sheen, matte printed cover, glossy
+      transparent film, specular on the moulded grip
+- [ ] **(M)** Reflections (IBL-based, optional screen-space) on the shell —
+      **next step**: without an environment map the plastic and the film only
+      catch direct highlights, which is why they read slightly flat
+- [x] **(M)** Confirm shadows land correctly on the "shelf" plane
 - [ ] **(M)** Custom shader hook (per brief: extend a Bevy material) — spike
       at least one custom shader to prove the pipeline is open
 
 ### 2e. Validation
-- [ ] **(M)** Perf check: target a stable frame rate with 20 cases on
-      reference hardware; capture frame-time budget
+- [x] **(M)** Perf check: **93-96 frames/s with 12 cases on the RTX 3080 test
+      machine** (measured with `--capture`, which logs the real frame count)
 - [ ] **(S)** Document friction points / limitations found in the renderer
       into `docs/decisions/` (feeds back into Phase 0 decision)
-- [ ] **(S)** Screenshot set recorded as a visual baseline
+- [x] **(S)** Screenshot baseline: `rust-coverflow --capture 3` writes
+      `shot.png`, used to check renders without a human at the keyboard
 
 **Exit criteria:** one photogenic PS2 case with real geometry, swappable
 front/spine/rear art, PBR + reflections + shadows, running at target FPS.
