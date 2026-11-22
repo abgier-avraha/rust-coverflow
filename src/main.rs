@@ -7,8 +7,12 @@
 //!
 //! Controls: Left/Right arrows or A/D to scroll.
 
+use bevy::diagnostic::{
+    DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin,
+};
 use bevy::pbr::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
+use bevy::window::{PresentMode, PrimaryWindow};
 
 /// How many placeholder cases to lay out in the row.
 const CASE_COUNT: usize = 20;
@@ -46,18 +50,43 @@ struct Selection {
 #[derive(Component)]
 struct Hud;
 
+/// Marker for the debug overlay (top-right).
+#[derive(Component)]
+struct DebugOverlay;
+
+/// Whether the debug overlay is currently shown (toggled with F3).
+#[derive(Resource)]
+struct DebugOverlayVisible(bool);
+
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "rust-coverflow — flat placeholder row".into(),
+                // Vsync on: hard-caps presentation to the display's refresh rate.
+                // Swap for `PresentMode::AutoNoVsync` to uncap it while
+                // profiling, or `AutoVsync` to let the backend choose.
+                present_mode: PresentMode::Fifo,
                 ..default()
             }),
             ..default()
         }))
+        // FPS, frame time and entity count, drawn by `update_debug_overlay`.
+        .add_plugins((FrameTimeDiagnosticsPlugin, EntityCountDiagnosticsPlugin))
         .init_resource::<Selection>()
+        .insert_resource(DebugOverlayVisible(true))
         .add_systems(Startup, setup)
-        .add_systems(Update, (scroll_input, layout_cases, update_hud).chain())
+        .add_systems(
+            Update,
+            (
+                scroll_input,
+                layout_cases,
+                update_hud,
+                toggle_debug_overlay,
+                update_debug_overlay,
+            )
+                .chain(),
+        )
         .run();
 }
 
@@ -156,6 +185,23 @@ fn setup(
         },
         Hud,
     ));
+
+    // Debug overlay (top-right), filled in by `update_debug_overlay`.
+    commands.spawn((
+        Text::new(""),
+        TextFont {
+            font_size: 16.0,
+            ..default()
+        },
+        TextColor(Color::srgb(0.65, 1.0, 0.65)),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(14.0),
+            right: Val::Px(16.0),
+            ..default()
+        },
+        DebugOverlay,
+    ));
 }
 
 /// Horizontal scrolling: Left/Right arrows or A/D move the selection.
@@ -233,10 +279,92 @@ fn update_hud(selection: Res<Selection>, mut hud: Query<&mut Text, With<Hud>>) {
     };
 
     text.0 = format!(
-        "Game {} / {}\nScroll:  \u{2190} / \u{2192}  or  A / D",
+        "Game {} / {}\nScroll:  \u{2190} / \u{2192}  or  A / D\nF3: debug overlay",
         selection.index + 1,
         CASE_COUNT
     );
+}
+
+/// F3 toggles the debug overlay.
+fn toggle_debug_overlay(keys: Res<ButtonInput<KeyCode>>, mut visible: ResMut<DebugOverlayVisible>) {
+    if keys.just_pressed(KeyCode::F3) {
+        visible.0 = !visible.0;
+    }
+}
+
+/// Refresh the debug overlay from the diagnostics store each frame.
+fn update_debug_overlay(
+    diagnostics: Res<DiagnosticsStore>,
+    visible: Res<DebugOverlayVisible>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    mut overlay: Query<(&mut Text, &mut Node), With<DebugOverlay>>,
+) {
+    let Ok((mut text, mut node)) = overlay.get_single_mut() else {
+        return;
+    };
+
+    // Hiding via `Display::None` also takes it out of the UI layout.
+    if !visible.0 {
+        node.display = Display::None;
+        return;
+    }
+    node.display = Display::Flex;
+
+    let fps = diagnostics
+        .get(&FrameTimeDiagnosticsPlugin::FPS)
+        .and_then(|d| d.smoothed());
+    let frame_ms = diagnostics
+        .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
+        .and_then(|d| d.smoothed());
+    let entities = diagnostics
+        .get(&EntityCountDiagnosticsPlugin::ENTITY_COUNT)
+        .and_then(|d| d.value());
+
+    let (present_mode, size) = match window.get_single() {
+        Ok(w) => (
+            format!("{:?}", w.present_mode),
+            format!(
+                "{}x{}",
+                w.resolution.physical_width(),
+                w.resolution.physical_height()
+            ),
+        ),
+        Err(_) => ("-".to_string(), "-".to_string()),
+    };
+
+    text.0 = format_debug_text(fps, frame_ms, entities, &present_mode, &size);
+}
+
+/// Build the debug overlay's text. Split out so it can be unit-tested without
+/// starting an app or opening a window.
+fn format_debug_text(
+    fps: Option<f64>,
+    frame_ms: Option<f64>,
+    entities: Option<f64>,
+    present_mode: &str,
+    size: &str,
+) -> String {
+    let fps = match fps {
+        Some(v) => format!("{v:6.1}"),
+        None => "   ---".to_string(),
+    };
+    let frame_ms = match frame_ms {
+        Some(v) => format!("{v:6.2} ms"),
+        None => "     ---".to_string(),
+    };
+    let entities = match entities {
+        Some(v) => format!("{v:6.0}"),
+        None => "   ---".to_string(),
+    };
+
+    format!(
+        "DEBUG  (F3 to hide)\n\
+         FPS        {fps}\n\
+         Frame time {frame_ms}\n\
+         Entities   {entities}\n\
+         Present    {present_mode}\n\
+         Window     {size}"
+    )
 }
 
 #[cfg(test)]
@@ -301,5 +429,27 @@ mod tests {
         assert!(near_scale.x > cap_scale.x);
         // Scale floor is respected however long the row is.
         assert!(beyond_scale.x >= 0.6);
+    }
+
+    #[test]
+    fn debug_text_shows_placeholders_before_measurements_exist() {
+        let text = format_debug_text(None, None, None, "Fifo", "1280x720");
+        assert_eq!(text.lines().count(), 6, "got: {text}");
+        assert!(text.contains("---"), "got: {text}");
+        assert!(text.contains("Fifo"), "got: {text}");
+        assert!(text.contains("1280x720"), "got: {text}");
+        // No FPS/frame-time/entity numbers should be rendered yet.
+        assert!(!text.contains("0.0"), "got: {text}");
+    }
+
+    #[test]
+    fn debug_text_formats_measurements() {
+        let text = format_debug_text(Some(59.94), Some(16.68), Some(27.0), "Fifo", "2560x1440");
+        assert_eq!(text.lines().count(), 6, "got: {text}");
+        assert!(text.contains("59.9"), "got: {text}");
+        assert!(text.contains("16.68 ms"), "got: {text}");
+        assert!(text.contains("27"), "got: {text}");
+        assert!(text.contains("Fifo"), "got: {text}");
+        assert!(text.contains("2560x1440"), "got: {text}");
     }
 }

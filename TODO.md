@@ -11,6 +11,20 @@ none of them can lock the others in.
 
 ---
 
+## Working agreement (decided)
+
+- **Target platform: Windows.** Every build produces a
+  `x86_64-pc-windows-gnu` binary. That triple is the default target in
+  `.cargo/config.toml`, and `cargo run` launches the exe on the Windows host via
+  WSL binfmt interop. Testing happens on Windows, not inside WSL.
+- **Vsync on.** The window is created with `PresentMode::Fifo`.
+- **Keep debugging visible.** The F3 overlay shows FPS, frame time, entity count
+  and the active present mode — extend it rather than adding ad-hoc logging.
+- **Tests run on the host.** `cargo test-host` executes the pure logic tests on
+  Linux, since a Windows test binary cannot run as a harness from WSL.
+
+---
+
 ## How to use this list
 
 - `- [ ]` todo · `- [x]` done · `- [~]` in progress · `- [!]` blocked

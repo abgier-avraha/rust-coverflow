@@ -1,13 +1,30 @@
 # Cargo configuration.
 #
-# Cross-compiling from Linux/WSL to Windows (x86_64-pc-windows-gnu) uses the
+# This project is built and tested on Windows. Building from WSL uses the
 # mingw-w64 toolchain that ships with this machine, so no Windows SDK, MSVC
-# toolchain or sudo is required. Rust provides the `rust-std` for the target:
+# toolchain or sudo is required.
 #
-#     rustup target add x86_64-pc-windows-gnu
-#     cargo build --release --target x86_64-pc-windows-gnu
+#   cargo build --release   # -> target/x86_64-pc-windows-gnu/release/rust-coverflow.exe
+#   cargo run               # builds, then launches the .exe on the Windows host
+#   cargo test-host         # logic tests, executed natively on Linux
 #
-# The resulting binary is target/x86_64-pc-windows-gnu/release/rust-coverflow.exe
+# One-time setup on a fresh machine:
+#   rustup target add x86_64-pc-windows-gnu
+
+[build]
+# Default every cargo invocation to the Windows target.
+target = "x86_64-pc-windows-gnu"
+
+[alias]
+# Tests are pure logic and cannot execute as a Windows .exe from WSL, so run
+# them against the host target instead.
+test-host = "test --target x86_64-unknown-linux-gnu"
+# Lint the Windows build specifically.
+lint = "clippy --all-targets"
+
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"
 ar = "x86_64-w64-mingw32-ar"
+# No `runner` entry is needed: WSL's binfmt interop executes the built .exe on
+# the Windows host directly, so `cargo run` opens the app on the desktop and
+# pipes its console output back here.
