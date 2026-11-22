@@ -5,7 +5,9 @@
 //! emulator integration, no database yet — just the core interaction:
 //! pick an item, and the row fans out around it like a coverflow.
 //!
-//! Controls: Left/Right arrows or A/D to scroll.
+//! Controls: Left/Right arrows or A/D to scroll, F3 toggles the debug overlay.
+//!
+//! Built and tested on Windows (`x86_64-pc-windows-gnu`); see `.cargo/config.toml`.
 
 use bevy::diagnostic::{
     DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin,
