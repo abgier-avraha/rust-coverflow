@@ -1,0 +1,12 @@
+# Rust / Cargo
+/target
+
+# Bevy asset import cache
+/imported_assets/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

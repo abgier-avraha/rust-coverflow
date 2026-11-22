@@ -1,0 +1,20 @@
+[package]
+name = "rust-coverflow"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.84"
+description = "Cross-platform 3D emulation launcher (prototype: flat placeholder coverflow)"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+# Bevy 0.15.3 is the newest release whose MSRV (1.82) is satisfied by the
+# local Rust 1.84.1 toolchain. Newer Bevy releases require Rust >= 1.89.
+bevy = "0.15.3"
+
+# Standard Bevy guidance: optimise dependencies even in dev builds, but keep
+# our own code compiling fast. Gives a large runtime FPS improvement.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

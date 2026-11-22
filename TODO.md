@@ -1,0 +1,330 @@
+# TODO — Cross-Platform 3D Emulation Launcher
+
+> Working title: **rust-coverflow**
+> Vision: a cross-platform emulation launcher with a realistic, fully-3D game
+> library and a premium physical-collection coverflow interface.
+> Leading tech candidate: **Bevy (Rust)** — prototype first, commit later.
+
+This is the master task list. Work top-to-bottom; Phase 0 gates everything.
+Keep renderer, emulator integration, metadata and persistence **separate** so
+none of them can lock the others in.
+
+---
+
+## How to use this list
+
+- `- [ ]` todo · `- [x]` done · `- [~]` in progress · `- [!]` blocked
+- `(B)` = blocker for the phases that follow it
+- `(S/M/L/XL)` = rough effort (hours / day / days / week+)
+- `(decision)` = only resolvable by a product/tech call, not by coding
+- Each phase ends with an **Exit criteria** line — do not advance until met.
+
+---
+
+## Phase 0 — Lock the decisions (BLOCKS EVERYTHING)
+
+The brief lists five unresolved questions. Resolve these before writing much
+code, or accept that throwaway spikes may be needed to answer them.
+
+- [ ] **(decision) (B) (M)** Rendering technology: **Bevy vs bgfx vs Filament**
+  - [ ] Write a one-page comparison: Rust integration, PBR quality, shader
+        control, console/mobile story, build complexity, community/longevity
+  - [ ] Spike: minimum budget for a "hello triangle + PBR sphere" in each
+  - [ ] Decide (default recommendation: **Bevy**)
+- [ ] **(decision) (B) (S)** Language/role split: all-Rust app, or Bevy as a
+      rendering component inside another host (C++/Swift/Kotlin)?
+      Default recommendation: **all-Rust app using Bevy as framework**
+- [ ] **(decision) (B) (M)** Target platforms, in priority order:
+      - [ ] Desktop (required): Windows, Linux, macOS — yes
+      - [ ] Steam Deck / handhelds (Linux) — yes?
+      - [ ] Android handhelds / RetroArch devices
+      - [ ] iOS / Android phones & tablets
+      - [ ] Homebrew consoles (Xbox dev mode, Switch homebrew, PS homebrew)
+      - [ ] Commercial consoles (PS/Xbox/Nintendo) — SDK-gated, see Phase 9
+- [ ] **(decision) (S)** Visual ambition: how physically realistic?
+      Pick a target band (stylised-but-solid / realistic / near-photoreal)
+- [ ] **(decision) (S)** Distribution & licensing model:
+      open-source vs commercial, and the consequences for Phase 4 API terms
+- [ ] **(S)** Record the answers here and mirror them in `docs/decisions/`
+      as ADRs (see Phase 1)
+
+**Exit criteria:** all five decisions written down with a one-line rationale.
+
+---
+
+## Phase 1 — Project scaffolding & repo setup
+
+- [ ] **(B) (S)** Initialise git repo (`git init`) + `.gitignore` for Rust
+- [ ] **(S)** `cargo init --name rust-coverflow` (workspace-ready layout)
+- [ ] **(S)** Convert to a **Cargo workspace** mirroring the architecture:
+      ```
+      crates/
+        app/             # binary: wiring, main loop, winit/app bootstrap
+        presentation/    # 3D rendering, coverflow, UI, animations
+        core/            # game library, search, collections, settings
+        metadata/        # provider clients + artwork caching
+        emulator/        # RetroArch + standalone adapters
+        platform/        # filesystem, controllers, process launching
+        persistence/     # SQLite (sqlx/rusqlite)
+      ```
+- [ ] **(S)** Add `rust-toolchain.toml`; pin the toolchain
+- [ ] **(M)** Add **Bevy** (or chosen renderer) as a workspace dependency and
+      confirm the MSRV is satisfied by the pinned toolchain
+- [ ] **(S)** `cargo fmt`, `cargo clippy` config; CI hook to run both
+- [ ] **(S)** `docs/decisions/` with ADR template + first ADRs from Phase 0
+- [ ] **(M)** CI pipeline (GitHub Actions): build + test + clippy on
+      Linux/Windows/macOS
+- [ ] **(S)** `README.md`, `LICENSE`, `CONTRIBUTING.md`, issue templates
+- [ ] **(S)** Logging/tracing baseline (e.g. `tracing` + `tracing-subscriber`)
+- [ ] **(S)** Error-handling convention (`thiserror` for libs, `anyhow` at edges)
+
+**Exit criteria:** `cargo run` opens an empty Bevy window; CI is green on 3 OSes.
+
+---
+
+## Phase 2 — Rendering prototype (the stated milestone)
+
+Goal: prove visual quality and Bevy viability **before** building the launcher.
+Target: the 7-step milestone from the brief, end to end.
+
+### 2a. Camera, lighting & scene foundation
+- [ ] **(M)** Scene: camera with sensible FOV/focus distance for a coverflow
+- [ ] **(M)** Lighting rig — key + fill + rim, plus environment/IBL so PBR
+      and reflections read correctly
+- [ ] **(M)** Real-time shadows (directional/spot) tuned for case-scale objects
+- [ ] **(M)** Post-processing pass (bloom/tone-mapping/AA) for premium feel
+
+### 2b. The PS2 case model (milestone step 1)
+- [ ] **(M)** **Create one realistic PS2-style DVD case** as actual geometry
+      (not flat art with fake perspective)
+- [ ] **(M)** Model: **front + spine + rear** faces, real **case thickness**,
+      **rounded edges/bevels**
+- [ ] **(M)** Separate meshes/materials for **plastic shell** (glossy) vs
+      **printed paper insert** (matte) — even if one object, distinct material
+      slots
+- [ ] **(M)** Produce/obtain: `front`, `spine`, `back`, plus **normal**,
+      **roughness/metallic**, and optional **AO** maps
+- [ ] **(S)** Export as **glTF** (or generate the mesh in code) and load it
+- [ ] **(S)** Establish UV conventions so artwork can be swapped at runtime
+
+### 2c. Dynamic artwork (milestone step 2)
+- [ ] **(M)** Load front/spine/rear textures **at runtime from disk/cache**
+- [ ] **(M)** Handle aspect-fit, cover-crop, correct orientation per face
+- [ ] **(S)** Placeholder/missing-art texture + graceful failure path
+
+### 2d. PBR + reflections + shadows (milestone step 4)
+- [ ] **(M)** PBR materials tuned: plastic gloss, paper matte, bevel highlights
+- [ ] **(M)** Reflections (IBL-based, optional screen-space) on the shell
+- [ ] **(M)** Confirm shadows land correctly on the "shelf" plane
+- [ ] **(M)** Custom shader hook (per brief: extend a Bevy material) — spike
+      at least one custom shader to prove the pipeline is open
+
+### 2e. Validation
+- [ ] **(M)** Perf check: target a stable frame rate with 20 cases on
+      reference hardware; capture frame-time budget
+- [ ] **(S)** Document friction points / limitations found in the renderer
+      into `docs/decisions/` (feeds back into Phase 0 decision)
+- [ ] **(S)** Screenshot set recorded as a visual baseline
+
+**Exit criteria:** one photogenic PS2 case with real geometry, swappable
+front/spine/rear art, PBR + reflections + shadows, running at target FPS.
+
+---
+
+## Phase 3 — Coverflow interface
+
+- [ ] **(M)** Layout: **selected game faces forward**; neighbours rotated in
+      perspective with progressive scaling + depth separation
+- [ ] **(L)** Smooth transitions/animations between the selected item and
+      neighbours (springs or eased tweens; camera + transform interpolation)
+- [ ] **(M)** **20-game coverflow** (milestone step 3), fed by the local DB
+- [ ] **(M)** Keyboard navigation (milestone step 6)
+- [ ] **(M)** Gamepad/controller navigation (milestone step 6), incl. dead
+      zones, repeat rate, and focus/selection semantics
+- [ ] **(M)** Selection animations (milestone step 5): pull-forward, scale,
+      tilt, spine reveal
+- [ ] **(M)** Depth/ordering correctness (z-sorting, override materials)
+- [ ] **(S)** Alternative layouts scaffold (configurable view modes):
+      - [ ] Straight shelving
+      - [ ] Grid / wall
+      - [ ] Curved carousel
+- [ ] **(S)** On-screen UI/HUD (title, metadata panel) as a Bevy UI layer
+- [ ] **(M)** Input abstraction so keyboard/gamepad/touch share one intent path
+
+**Exit criteria:** a controller/keyboard-driven 20-case coverflow with smooth,
+premium-feeling animations and at least one alternative layout scaffolded.
+
+---
+
+## Phase 4 — Metadata & artwork pipeline
+
+- [ ] **(B) (M)** **Licensing/legal review (do this early):** ScreenScraper,
+      IGDB, TheGamesDB terms — attribution, rate limits, non-commercial vs
+      commercial redistribution rights
+- [ ] **(M)** Define the provider abstraction (one trait, N backends)
+- [ ] **(L)** **ScreenScraper** client: scans, cartridge art, disc art,
+      screenshots (retro-first priority)
+- [ ] **(L)** **IGDB** client: general metadata, covers, screenshots
+      (Twitch OAuth flow, rate limiting)
+- [ ] **(M)** **TheGamesDB** client: metadata + artwork fallback
+- [ ] **(M)** Retrieval priority resolver:
+      1. ScreenScraper → 2. IGDB → 3. TheGamesDB → 4. user-provided
+- [ ] **(M)** Artwork **cache**: content-addressed local store + index
+- [ ] **(M)** Aggressive rate-limiting, retry/backoff, offline behaviour
+- [ ] **(S)** User-provided artwork override path (per-game + per-collection)
+- [ ] **(S)** Credential/config storage for API keys (keyring/env)
+- [ ] **(M)** Normalise provider schemas into one internal `GameMetadata` type
+- [ ] **(S)** Attribution/credits surface in the UI (required by some terms)
+
+**Exit criteria:** a scanned ROM folder resolves to cached art + metadata
+through at least ScreenScraper + IGDB, with correct attribution and fallbacks.
+
+---
+
+## Phase 5 — Core game library
+
+- [ ] **(M)** ROM/ISO scanner: per-platform extensions + folder conventions
+- [ ] **(M)** ROM identification (hash / dat-file / name heuristics)
+- [ ] **(M)** `Game` domain model + platform enum (PS1, PS2, SNES, MD, GB, …)
+- [ ] **(M)** Platform → **case geometry** mapping (which case model to use)
+- [ ] **(M)** Search + filtering (by title, platform, genre, year, played)
+- [ ] **(M)** Collections: favourites, custom collections, recently played
+- [ ] **(M)** Settings model (paths, emulators, theme, controller mapping)
+- [ ] **(S)** Library change watching (rescan on file add/remove)
+- [ ] **(S)** Play statistics / last-played timestamps
+- [ ] **(M)** Library → ECS bridge: spawn one 3D case entity per game with
+      components for artwork, platform, transform and selection state
+
+**Exit criteria:** a scanned library renders as a navigable, searchable set of
+entities backed by a single consistent domain model.
+
+---
+
+## Phase 6 — Emulator integration
+
+- [ ] **(M)** Emulator adapter trait (launch, args, env, exit detection)
+- [ ] **(M)** **RetroArch** adapter (cores, per-core args, netplay later)
+- [ ] **(M)** Standalone emulator adapters (per-platform: PCSX2, DuckStation,
+      Dolphin, … as chosen)
+- [ ] **(M)** Configurable emulator paths + per-platform associations
+- [ ] **(M)** **Per-game launch arguments** override
+- [ ] **(M)** Launch lifecycle: suspend renderer → launch → restore on exit
+- [ ] **(S)** Process management: spawn, monitor, kill, capture errors
+- [ ] **(S)** Emulator discovery/scan for common install locations
+- [ ] **(S)** Core/emulator config validation UI feedback
+- [ ] **(M)** Controller passthrough considerations (SDL/evdev ownership)
+
+**Exit criteria:** selecting a game in the 3D UI launches the correct
+emulator/core with correct args and cleanly returns to the launcher.
+
+---
+
+## Phase 7 — Platform integration & persistence
+
+- [ ] **(M)** Filesystem abstraction (per-OS data dirs, permissions, sandbox)
+- [ ] **(M)** Controller/input platform layer (gamepad hotplug, remapping)
+- [ ] **(M)** Application-launch abstraction (child process per OS)
+- [ ] **(M)** **SQLite** persistence layer (`sqlx` or `rusqlite`; migrations)
+- [ ] **(M)** Schema: games, platforms, collections, artwork refs, settings,
+      emulator configs, play stats
+- [ ] **(M)** Migrations + versioning + corruption-safe writes
+- [ ] **(S)** Import/export of library + settings (backup/portability)
+- [ ] **(S)** Cache GC / size management for artwork
+
+**Exit criteria:** library + settings survive restart; paths/DB behave
+correctly on all three desktop OSes.
+
+---
+
+## Phase 8 — Mobile targets (Android / iOS)
+
+- [ ] **(M)** Build Bevy app for **Android** (AndroidManifest, NDK, gradle, JNI)
+- [ ] **(M)** Build Bevy app for **iOS** (Xcode project, signing, provisioning)
+- [ ] **(M)** Touch input: coverflow swipe/tap gestures mapped to shared intents
+- [ ] **(M)** **Sandboxing & lifecycle**: app backgrounding, asset access,
+      scoped storage (Android) / app container (iOS)
+- [ ] **(M)** Mobile emulator integration options (in-app cores vs external
+      apps vs app-store constraints — research)
+- [ ] **(M)** Mobile performance budget (lower-res cases, LOD, fewer lights)
+- [ ] **(S)** Responsive layout for phone/tablet aspect ratios & safe areas
+- [ ] **(S)** App store policy review (emulation legality per store/region)
+
+**Exit criteria:** coverflow runs on at least one Android device + one iOS
+device with touch navigation and acceptable frame rate.
+
+---
+
+## Phase 9 — Console targets (exploratory / SDK-gated)
+
+> Do **not** design the architecture assuming one binary runs everywhere.
+> Treat consoles as separate ports. Check licensing & legal status first.
+
+- [ ] **(decision) (M)** Determine which console classes are actually in scope:
+      homebrew vs official SDK vs Steam Deck/handheld Linux
+- [ ] **(M)** Investigate Bevy's per-console support (official vs community
+      forks vs custom backend needed)
+- [ ] **(M)** Evaluate SDK access requirements + manufacturer approval process
+- [ ] **(S)** Steam Deck / Linux handheld validation (often free of the above)
+- [ ] **(M)** Homebrew console feasibility (input, rendering backend, storage)
+- [ ] **(S)** Document porting requirements per console in an ADR
+
+**Exit criteria:** a written go/no-go per console class with effort estimates.
+
+---
+
+## Phase 10 — Distribution, polish & release
+
+- [ ] **(M)** Packaging: Windows installer, Linux AppImage/Flatpak, macOS `.app`
+- [ ] **(M)** Code signing / notarisation (Windows + macOS)
+- [ ] **(M)** Auto-update mechanism (or documented manual path)
+- [ ] **(M)** First-run experience: library setup wizard, emulator detection
+- [ ] **(M)** Theming + accessibility (contrast, font scale, reduced motion)
+- [ ] **(M)** Performance pass on low-end hardware
+- [ ] **(S)** Crash reporting + privacy policy (if commercial/telemetry)
+- [ ] **(S)** Documentation: user guide + contributor guide
+- [ ] **(M)** Licensing compliance: attribution screen, provider terms honoured
+
+**Exit criteria:** installable, signed builds for the in-scope platforms, with
+a first-run flow that gets a new user to a playable game.
+
+---
+
+## Cross-cutting / continuous
+
+- [ ] Tests: unit (domain, metadata mapping) + render smoke tests
+- [ ] Benchmarks: frame time, load time, artwork fetch throughput
+- [ ] Keep metadata / emulator / persistence **independent of the renderer**
+- [ ] Proxy/abstraction so the renderer is swappable if Phase 0 is revisited
+
+---
+
+## Open questions & risk register
+
+| # | Question | Blocks | Status |
+|---|----------|--------|--------|
+| 1 | Renderer: Bevy vs bgfx vs Filament | Phase 1+ | open |
+| 2 | Language/role: all-Rust vs Bevy-as-component | Phase 1+ | open |
+| 3 | Console targets scope | Phases 8–9 | open |
+| 4 | Visual realism band | Phase 2 | open |
+| 5 | Open-source vs commercial | Phase 4 licensing, Phase 10 | open |
+
+| Risk | Impact | Mitigation |
+|------|--------|-----------|
+| Provider API terms forbid redistribution | High | Legal review in Phase 4 before caching art |
+| Bevy console support insufficient | High | Keep renderer abstracted; consider bgfx/Filament backend |
+| 3D case perf on mobile/handhelds | Medium | LOD, baked lighting, fewer lights |
+| Emulator lifecycle quirks per OS | Medium | Thin adapter layer + robust process handling |
+| Scope creep (6 platforms at once) | High | Ship desktop prototype first, then expand |
+
+---
+
+## Recommended first sprint (fastest path to "wow")
+
+1. Phase 1 scaffolding + Bevy window.
+2. Phase 2b: **one real PS2 case** with front/spine/rear + bevels.
+3. Phase 2c + 2d: dynamic art, PBR, reflections, shadows.
+4. Phase 3: 20-game coverflow with keyboard + gamepad navigation.
+5. Phase 5 minimal + Phase 7 SQLite: load games/metadata from a local DB.
+
+This is exactly the brief's milestone, and it de-risks Phase 0's renderer
+decision with real evidence.
