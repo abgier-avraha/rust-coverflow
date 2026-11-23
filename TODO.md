@@ -165,23 +165,32 @@ front/spine/rear art, PBR + reflections + shadows, running at target FPS.
 
 ## Phase 3 — Coverflow interface
 
-- [ ] **(M)** Layout: **selected game faces forward**; neighbours rotated in
-      perspective with progressive scaling + depth separation
-- [ ] **(L)** Smooth transitions/animations between the selected item and
-      neighbours (springs or eased tweens; camera + transform interpolation)
-- [ ] **(M)** **20-game coverflow** (milestone step 3), fed by the local DB
-- [ ] **(M)** Keyboard navigation (milestone step 6)
+Honed against `concept-art/1.png`: a fanned arc on a mirror floor, in front of a
+generated glow, with the full title card.
+
+- [x] **(M)** Layout: **selected game faces forward**; neighbours rotated in
+      perspective with progressive scaling + depth separation — now on a
+      **circular arc** that recedes past `ARC_MAX_ANGLE`
+- [x] **(L)** Smooth transitions/animations: frame-rate independent exponential
+      smoothing of position, rotation and scale
+- [x] **(M)** **12-game coverflow** (milestone step 3); a local DB still to come
+- [x] **(M)** Keyboard navigation (milestone step 6)
 - [ ] **(M)** Gamepad/controller navigation (milestone step 6), incl. dead
       zones, repeat rate, and focus/selection semantics
-- [ ] **(M)** Selection animations (milestone step 5): pull-forward, scale,
-      tilt, spine reveal
-- [ ] **(M)** Depth/ordering correctness (z-sorting, override materials)
+- [x] **(M)** Selection animations (milestone step 5): pull-forward, scale,
+      tilt and an emissive lift on the selected sleeve
+- [x] **(M)** Depth/ordering correctness (z-sorting, override materials)
+- [x] **(S)** Environment: **mirror floor** (a mirrored copy of every case under
+      a translucent sheet, no SSR needed), **generated glow backdrop**, bloom
+- [~] **(S)** On-screen UI/HUD: badge, library position, title card with genre /
+      players / year, and action pills — **drawn, not yet interactive**
 - [ ] **(S)** Alternative layouts scaffold (configurable view modes):
       - [ ] Straight shelving
       - [ ] Grid / wall
-      - [ ] Curved carousel
-- [ ] **(S)** On-screen UI/HUD (title, metadata panel) as a Bevy UI layer
+      - [x] Curved carousel
 - [ ] **(M)** Input abstraction so keyboard/gamepad/touch share one intent path
+- [ ] **(S)** Give the HUD real icons; the default font has no glyphs for them,
+      so labels are text-only for now
 
 **Exit criteria:** a controller/keyboard-driven 20-case coverflow with smooth,
 premium-feeling animations and at least one alternative layout scaffolded.

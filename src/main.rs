@@ -12,15 +12,21 @@
 
 mod gamecube;
 
+use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
 
+use bevy::asset::RenderAssetUsages;
+use bevy::core_pipeline::bloom::Bloom;
 use bevy::diagnostic::{
     DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin,
 };
+use bevy::ecs::entity::Entities;
 use bevy::image::{ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
-use bevy::pbr::CascadeShadowConfigBuilder;
+use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
+use bevy::render::camera::ClearColor;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::window::{PresentMode, PrimaryWindow};
 
@@ -43,30 +49,54 @@ const GAMES: [&str; 12] = [
     "Resident Evil 4",
 ];
 
-/// How many cases are laid out in the row.
+/// How many cases are laid out in the arc.
 const CASE_COUNT: usize = GAMES.len();
 
-/// Horizontal distance between adjacent cases, in world units.
-const SPACING: f32 = 1.5;
-/// How far a case is pushed back (into -Z) per step away from the selection.
-const DEPTH_PER_STEP: f32 = 0.35;
-/// Maximum Y rotation (radians) applied to the nearest neighbours.
-const MAX_TILT: f32 = 0.55;
-/// Per-step scale falloff for cases away from the selection.
-const SCALE_FALLOFF: f32 = 0.05;
+/// Plausible metadata per game, for the subtitle line under the title. ASCII
+/// only, because the default font has no bullet glyph.
+const GAME_META: [&str; 12] = [
+    "Real-Time Strategy | 1 Player | 2001",
+    "Action Adventure | 1 Player | 2002",
+    "First-Person Adventure | 1 Player | 2002",
+    "Platformer | 1 Player | 2002",
+    "Fighting | up to 4 Players | 2001",
+    "Racing | up to 4 Players | 2003",
+    "Action Adventure | 1 Player | 2001",
+    "Life Simulation | 1 Player | 2002",
+    "Action Adventure | 1 Player | 2002",
+    "Racing | up to 4 Players | 2003",
+    "RPG | 1 Player | 2004",
+    "Survival Horror | 1 Player | 2005",
+];
+
+/// Angle between neighbouring cases along the arc, in radians.
+const ARC_STEP: f32 = 0.30;
+/// Radius of the arc the cases sit on.
+const ARC_RADIUS: f32 = 4.6;
+/// Beyond this angle cases stop fanning and simply recede into the distance, so
+/// a long list never wraps around behind the camera.
+const ARC_MAX_ANGLE: f32 = 1.15;
+/// Extra depth per step once the fan has reached its limit.
+const ARC_RECEDE: f32 = 1.6;
+/// Scale falloff per step away from the selection.
+const SCALE_FALLOFF: f32 = 0.045;
+/// World Y of the mirror floor.
+const FLOOR_Y: f32 = -CASE_H * 0.5 - 0.015;
 
 /// The printed sleeve, laid flat as `back | spine | front`, relative to `assets/`.
 const WRAP_ASSET: &str = "textures/gamecube/wrap.png";
 /// The sidecar saying where each panel sits in the wrap, relative to `assets/`.
 const WRAP_UV_ASSET: &str = "textures/gamecube/wrap.uv";
 
-/// One case in the row.
+/// One case in the arc, or its reflection in the floor.
 #[derive(Component)]
 struct CaseItem {
     index: usize,
     title: &'static str,
     /// The sleeve material, lit up while this case is selected.
     art: Handle<StandardMaterial>,
+    /// True for the mirrored copy that sits under the floor.
+    reflection: bool,
 }
 
 /// Which case is currently centred / "selected".
@@ -75,9 +105,16 @@ struct Selection {
     index: usize,
 }
 
-/// Marker for the on-screen help text.
-#[derive(Component)]
-struct Hud;
+/// The parts of the HUD that follow the selection.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum HudPart {
+    /// The big game title.
+    Title,
+    /// Genre, players and year.
+    Meta,
+    /// "3 / 12" up in the corner.
+    Counter,
+}
 
 /// Marker for the debug overlay (top-right).
 #[derive(Component)]
@@ -284,16 +321,23 @@ fn take_capture_screenshot(
 #[derive(Resource)]
 struct PerfTrace(Timer);
 
-fn trace_perf(time: Res<Time>, mut timer: ResMut<PerfTrace>, mut frames: Local<u32>) {
+fn trace_perf(
+    time: Res<Time>,
+    entities: &Entities,
+    mut timer: ResMut<PerfTrace>,
+    mut frames: Local<u32>,
+) {
     *frames += 1;
     if !timer.0.tick(time.delta()).just_finished() {
         return;
     }
 
-    // Ground truth: how many frames actually ran in the last window.
+    // Ground truth: how many frames actually ran in the last window, plus the
+    // live entity count so a checklist run can confirm what was spawned.
     info!(
-        "perf: {} frames/s (last delta {:.2} ms)",
+        "perf: {} frames/s, {} entities (last delta {:.2} ms)",
         *frames,
+        entities.len(),
         time.delta_secs() * 1000.0
     );
     *frames = 0;
@@ -347,6 +391,8 @@ fn main() {
     // FPS, frame time and entity count, drawn by `update_debug_overlay`.
     .add_plugins((FrameTimeDiagnosticsPlugin, EntityCountDiagnosticsPlugin))
     .init_resource::<Selection>()
+    // Deep space blue behind the glow, rather than the default grey.
+    .insert_resource(ClearColor(Color::srgb(0.015, 0.02, 0.05)))
     .insert_resource(DebugOverlayVisible(true))
     .insert_resource(WrapLayout(load_wrap_uv(asset_root.as_deref())))
     .add_systems(Startup, setup)
@@ -397,6 +443,7 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
     wrap_layout: Res<WrapLayout>,
 ) {
@@ -407,70 +454,67 @@ fn setup(
 
     let wrap_texture = load_art(&asset_server, WRAP_ASSET);
 
-    for (index, &title) in GAMES.iter().enumerate() {
+    // One set of materials per case, shared with that case's floor reflection.
+    // Everything is double sided because the mirrored copy has a negative Y
+    // scale, which flips the winding order.
+    let mut per_case = Vec::with_capacity(CASE_COUNT);
+    for _ in 0..CASE_COUNT {
         let plastic = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.17, 0.17, 0.19),
-            perceptual_roughness: 0.26,
+            base_color: Color::srgb(0.22, 0.23, 0.26),
+            perceptual_roughness: 0.18,
+            reflectance: 0.7,
+            cull_mode: None,
+            double_sided: true,
             ..default()
         });
         let art_material = materials.add(StandardMaterial {
             base_color_texture: Some(wrap_texture.clone()),
-            perceptual_roughness: 0.5,
+            perceptual_roughness: 0.42,
+            reflectance: 0.55,
+            cull_mode: None,
+            double_sided: true,
             ..default()
         });
-        // Thin, glossy film: visible enough to read as shrink-wrap without
-        // hiding the artwork underneath.
+        // Thin, glossy film: enough sheen to read as shrink-wrap without hiding
+        // the artwork underneath.
         let film = materials.add(StandardMaterial {
             base_color: Color::srgba(0.92, 0.95, 1.0, 0.09),
-            perceptual_roughness: 0.10,
-            reflectance: 0.6,
+            perceptual_roughness: 0.08,
+            reflectance: 0.7,
             alpha_mode: AlphaMode::Blend,
             cull_mode: None,
             double_sided: true,
             ..default()
         });
 
-        // Spawned in a straight line; the layout system fans them out and does
-        // a little settle animation on startup.
-        commands
-            .spawn((
-                Transform::from_xyz(index as f32 * SPACING, 0.0, 0.0),
-                Visibility::default(),
-                CaseItem {
-                    index,
-                    title,
-                    art: art_material.clone(),
-                },
-            ))
-            .with_children(|case_entity| {
-                case_entity.spawn((
-                    Mesh3d(case.shell.clone()),
-                    MeshMaterial3d(plastic),
-                    Transform::default(),
-                ));
-                case_entity.spawn((
-                    Mesh3d(case.art.clone()),
-                    MeshMaterial3d(art_material),
-                    Transform::default(),
-                ));
-                case_entity.spawn((
-                    Mesh3d(case.wrap.clone()),
-                    MeshMaterial3d(film),
-                    Transform::default(),
-                ));
-            });
+        per_case.push((plastic, art_material, film));
     }
 
-    // Soft ambient fill so unlit faces aren't pure black.
+    // Each case, and then its mirror image in the floor.
+    for reflection in [false, true] {
+        for (index, &title) in GAMES.iter().enumerate() {
+            spawn_case(
+                &mut commands,
+                &case,
+                per_case[index].clone(),
+                index,
+                title,
+                reflection,
+            );
+        }
+    }
+
+    // Bluish ambient, so the unlit sides pick up the room's colour.
     commands.insert_resource(AmbientLight {
-        color: Color::srgb(0.70, 0.75, 0.90),
-        brightness: 110.0,
+        color: Color::srgb(0.42, 0.52, 0.90),
+        brightness: 80.0,
     });
 
-    // Key light, with cascades tightened for a small (case-sized) scene.
+    // Key light, with cascades tightened for a case-sized scene.
     commands.spawn((
         DirectionalLight {
-            illuminance: 5_500.0,
+            illuminance: 5_000.0,
+            color: Color::srgb(1.0, 0.97, 0.93),
             shadows_enabled: true,
             ..default()
         },
@@ -484,23 +528,22 @@ fn setup(
         Transform::from_xyz(4.0, 8.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
-    // A cool fill from the other side, so the plastic, the film and the moulded
-    // grip relief all catch a highlight.
+    // A cool rim from behind, which is what makes the case edges glow.
     commands.spawn((
         DirectionalLight {
-            illuminance: 1_500.0,
-            color: Color::srgb(0.85, 0.90, 1.0),
+            illuminance: 3_400.0,
+            color: Color::srgb(0.55, 0.70, 1.0),
             shadows_enabled: false,
             ..default()
         },
-        Transform::from_xyz(-5.0, 2.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(-4.0, 5.0, -7.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
     // A small light in front of the row, so the film and the moulded grip
     // relief catch a specular highlight.
     commands.spawn((
         PointLight {
-            intensity: 18_000.0,
+            intensity: 16_000.0,
             radius: 0.5,
             shadows_enabled: false,
             ..default()
@@ -508,57 +551,308 @@ fn setup(
         Transform::from_xyz(0.8, 1.1, 2.1),
     ));
 
-    // Dark floor, so the cases cast visible contact shadows.
+    // Mirror floor. The cases are opaque so they draw first; this translucent
+    // dark sheet then blends over their reflections.
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(80.0, 26.0))),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(140.0, 70.0))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.08, 0.08, 0.10),
-            perceptual_roughness: 0.9,
+            base_color: Color::srgba(0.03, 0.04, 0.09, 0.58),
+            perceptual_roughness: 0.12,
+            reflectance: 0.8,
+            alpha_mode: AlphaMode::Blend,
             ..default()
         })),
-        Transform::from_xyz(0.0, -CASE_H * 0.5 - 0.002, -1.0),
+        Transform::from_xyz(0.0, FLOOR_Y, -6.0),
     ));
 
-    // Fixed camera: close enough to read the moulding, wide enough to show the
-    // neighbouring spines.
+    // Backdrop: a big sphere wearing a generated glow, so the cases sit in lit
+    // empty space the way they do in the concept art.
+    let backdrop = materials.add(StandardMaterial {
+        base_color_texture: Some(images.add(backdrop_texture(1024, 512))),
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Sphere::new(48.0).mesh().uv(48, 32))),
+        MeshMaterial3d(backdrop),
+        NotShadowCaster,
+        NotShadowReceiver,
+        Transform::from_xyz(0.0, 2.0, -6.0),
+    ));
+
+    // Camera low and fairly close, with bloom to make the glow bleed.
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, 0.10, 4.0).looking_at(Vec3::new(0.0, 0.0, -0.05), Vec3::Y),
+        Camera {
+            hdr: true,
+            ..default()
+        },
+        Bloom::NATURAL,
+        Transform::from_xyz(0.0, -0.10, 3.15).looking_at(Vec3::new(0.0, 0.05, -0.45), Vec3::Y),
     ));
 
-    // On-screen help.
+    // ---------------- HUD, laid out after the concept art ----------------
+
+    // Platform badge, top-left.
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(22.0),
+                left: Val::Px(26.0),
+                padding: UiRect::all(Val::Px(14.0)),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BorderRadius::all(Val::Px(18.0)),
+            BackgroundColor(Color::srgba(0.06, 0.07, 0.16, 0.75)),
+        ))
+        .with_children(|badge| {
+            badge.spawn((
+                Text::new("NINTENDO"),
+                TextFont {
+                    font_size: 12.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.72, 0.78, 1.0)),
+            ));
+            badge.spawn((
+                Text::new("GameCube"),
+                TextFont {
+                    font_size: 25.0,
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+            ));
+        });
+
+    // Position in the library, top-right.
     commands.spawn((
         Text::new(""),
         TextFont {
-            font_size: 22.0,
+            font_size: 20.0,
             ..default()
         },
-        TextColor(Color::WHITE),
+        TextColor(Color::srgb(0.85, 0.88, 1.0)),
         Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(14.0),
-            left: Val::Px(16.0),
+            top: Val::Px(30.0),
+            right: Val::Px(30.0),
             ..default()
         },
-        Hud,
+        HudPart::Counter,
     ));
 
-    // Debug overlay (top-right), filled in by `update_debug_overlay`.
+    // Title card and the action row, along the bottom.
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(24.0),
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(4.0),
+            ..default()
+        })
+        .with_children(|panel| {
+            panel.spawn((
+                Text::new(""),
+                TextFont {
+                    font_size: 40.0,
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+                HudPart::Title,
+            ));
+            panel.spawn((
+                Text::new(""),
+                TextFont {
+                    font_size: 17.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.70, 0.75, 0.95)),
+                HudPart::Meta,
+            ));
+
+            // The pills are decoration for now - nothing here is wired up.
+            panel
+                .spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(12.0),
+                    margin: UiRect::top(Val::Px(16.0)),
+                    ..default()
+                })
+                .with_children(|row| {
+                    for (label, accent) in [
+                        ("Play", true),
+                        ("Details", false),
+                        ("Settings", false),
+                        ("Add to Favorites", false),
+                    ] {
+                        let fill = if accent {
+                            Color::srgba(0.42, 0.36, 0.92, 0.95)
+                        } else {
+                            Color::srgba(0.10, 0.11, 0.20, 0.80)
+                        };
+                        row.spawn((
+                            Node {
+                                padding: UiRect::all(Val::Px(12.0)),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                ..default()
+                            },
+                            BorderRadius::all(Val::Px(20.0)),
+                            BackgroundColor(fill),
+                        ))
+                        .with_children(|pill| {
+                            pill.spawn((
+                                Text::new(label),
+                                TextFont {
+                                    font_size: 18.0,
+                                    ..default()
+                                },
+                                TextColor(Color::WHITE),
+                            ));
+                        });
+                    }
+                });
+        });
+
+    // Controls reminder, bottom-left.
+    commands.spawn((
+        Text::new("Arrows / A D   scroll        F3   debug"),
+        TextFont {
+            font_size: 15.0,
+            ..default()
+        },
+        TextColor(Color::srgb(0.58, 0.62, 0.78)),
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(26.0),
+            left: Val::Px(26.0),
+            ..default()
+        },
+    ));
+
+    // Debug overlay, tucked under the counter so F3 can hide it.
     commands.spawn((
         Text::new(""),
         TextFont {
-            font_size: 16.0,
+            font_size: 15.0,
             ..default()
         },
         TextColor(Color::srgb(0.65, 1.0, 0.65)),
         Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(14.0),
-            right: Val::Px(16.0),
+            top: Val::Px(62.0),
+            right: Val::Px(30.0),
             ..default()
         },
         DebugOverlay,
     ));
+}
+
+/// Spawn one case, or the mirrored copy of it that sits under the floor.
+///
+/// The two share meshes and materials; the copy is flipped in Y, which is why
+/// the materials are double sided, and it neither casts nor receives shadows.
+fn spawn_case(
+    commands: &mut Commands,
+    meshes: &CaseMeshes,
+    (plastic, art, film): (
+        Handle<StandardMaterial>,
+        Handle<StandardMaterial>,
+        Handle<StandardMaterial>,
+    ),
+    index: usize,
+    title: &'static str,
+    reflection: bool,
+) {
+    let layout = case_layout(index as f32);
+    let (position, rotation, scale) = if reflection {
+        reflect_in_floor(layout, FLOOR_Y)
+    } else {
+        layout
+    };
+
+    let children = [
+        (meshes.shell.clone(), plastic),
+        (meshes.art.clone(), art.clone()),
+        (meshes.wrap.clone(), film),
+    ];
+
+    commands
+        .spawn((
+            Transform::from_translation(position)
+                .with_rotation(rotation)
+                .with_scale(scale),
+            Visibility::default(),
+            CaseItem {
+                index,
+                title,
+                art,
+                reflection,
+            },
+        ))
+        .with_children(|case_entity| {
+            for (mesh, material) in children {
+                let mut mesh_entity = case_entity.spawn((
+                    Mesh3d(mesh),
+                    MeshMaterial3d(material),
+                    Transform::default(),
+                ));
+                if reflection {
+                    mesh_entity.insert((NotShadowCaster, NotShadowReceiver));
+                }
+            }
+        });
+}
+
+/// A generated sky for the backdrop: a deep blue field with a soft band of light
+/// above the horizon and a few long diagonal streaks, in the spirit of the
+/// concept art. Kept in code so the repo needs no HDR environment asset.
+fn backdrop_texture(width: u32, height: u32) -> Image {
+    let mut data = vec![0u8; (width * height * 4) as usize];
+
+    for y in 0..height {
+        let v = y as f32 / (height - 1).max(1) as f32;
+        for x in 0..width {
+            let u = x as f32 / (width - 1).max(1) as f32;
+
+            // A broad band of light just above the horizon the cases sit on.
+            let band = (1.0 - (v - 0.42).abs() * 2.4).max(0.0).powi(2);
+
+            // Long diagonal streaks, so it is not just a gradient.
+            let a = ((u * 4.0 - v * 1.2) * PI).sin().abs();
+            let b = ((u * 9.0 + v * 2.0) * PI * 0.5).sin().abs();
+            let streak = (a * b).powf(6.0);
+
+            let glow = band * 0.9 + streak * 0.8;
+            let base = Vec3::new(0.02, 0.03, 0.08);
+            let lit = Vec3::new(0.28, 0.34, 0.85);
+            let colour = (base + lit * glow).clamp(Vec3::ZERO, Vec3::ONE);
+
+            let index = ((y * width + x) * 4) as usize;
+            data[index] = (colour.x * 255.0) as u8;
+            data[index + 1] = (colour.y * 255.0) as u8;
+            data[index + 2] = (colour.z * 255.0) as u8;
+            data[index + 3] = 255;
+        }
+    }
+
+    Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
 }
 
 /// Horizontal scrolling: Left/Right arrows or A/D move the selection.
@@ -585,14 +879,41 @@ fn stepped_index(current: usize, delta: i32, count: usize) -> usize {
 }
 
 /// Target transform for a case `offset` whole steps away from the selection.
-/// Returns `(translation, rotation, scale)`. Pure, so the coverflow layout can
-/// be validated by tests rather than by eye.
+///
+/// Cases sit on an arc around the viewer and turn to face it, so the row curves
+/// away into the distance the way the concept art does. Past [`ARC_MAX_ANGLE`]
+/// they stop turning and simply recede, which stops a long list from wrapping
+/// round behind the camera.
+///
+/// Returns `(translation, rotation, scale)` and is pure, so the coverflow can be
+/// validated by tests rather than by eye.
 fn case_layout(offset: f32) -> (Vec3, Quat, Vec3) {
-    let dist = offset.abs().min(3.0);
-    let translation = Vec3::new(offset * SPACING, 0.0, -dist * DEPTH_PER_STEP);
-    let rotation = Quat::from_rotation_y(-offset.clamp(-1.0, 1.0) * MAX_TILT);
-    let scale = Vec3::splat((1.0 - dist * SCALE_FALLOFF).max(0.6));
+    let wanted = offset * ARC_STEP;
+    let theta = wanted.clamp(-ARC_MAX_ANGLE, ARC_MAX_ANGLE);
+    let over = (wanted.abs() - ARC_MAX_ANGLE).max(0.0);
+
+    let translation = Vec3::new(
+        ARC_RADIUS * theta.sin(),
+        0.0,
+        -ARC_RADIUS * (1.0 - theta.cos()) - over * ARC_RECEDE,
+    );
+    let rotation = Quat::from_rotation_y(-theta);
+    let scale = Vec3::splat((1.0 - offset.abs() * SCALE_FALLOFF).max(0.55));
+
     (translation, rotation, scale)
+}
+
+/// The floor reflection of a case: same X and Z, dropped below the floor, with
+/// the Y scale inverted so the geometry really is mirrored.
+fn reflect_in_floor(
+    (position, rotation, scale): (Vec3, Quat, Vec3),
+    floor_y: f32,
+) -> (Vec3, Quat, Vec3) {
+    (
+        Vec3::new(position.x, 2.0 * floor_y - position.y, position.z),
+        rotation,
+        Vec3::new(scale.x, -scale.y, scale.z),
+    )
 }
 
 /// Animate every case towards its fanned-out coverflow position.
@@ -607,7 +928,12 @@ fn layout_cases(
 
     for (case, mut transform) in &mut query {
         let offset = case.index as f32 - selection.index as f32;
-        let (target_pos, target_rot, target_scale) = case_layout(offset);
+        let layout = case_layout(offset);
+        let (target_pos, target_rot, target_scale) = if case.reflection {
+            reflect_in_floor(layout, FLOOR_Y)
+        } else {
+            layout
+        };
 
         transform.translation = transform.translation.lerp(target_pos, t);
         transform.rotation = transform.rotation.slerp(target_rot, t);
@@ -628,26 +954,27 @@ fn layout_cases(
 fn update_hud(
     selection: Res<Selection>,
     cases: Query<&CaseItem>,
-    mut hud: Query<&mut Text, With<Hud>>,
+    mut parts: Query<(&mut Text, &HudPart)>,
 ) {
     if !selection.is_changed() {
         return;
     }
 
-    let Ok(mut text) = hud.get_single_mut() else {
-        return;
-    };
-
+    // Reflections share their case's index, so pick the real one.
     let title = cases
         .iter()
-        .find(|case| case.index == selection.index)
+        .find(|case| case.index == selection.index && !case.reflection)
         .map_or("?", |case| case.title);
+    let meta = GAME_META.get(selection.index).copied().unwrap_or("");
+    let counter = format!("{} / {CASE_COUNT}", selection.index + 1);
 
-    text.0 = format!(
-        "{title}\nGame {} / {}\nScroll:  \u{2190} / \u{2192}  or  A / D\nF3: debug overlay",
-        selection.index + 1,
-        CASE_COUNT
-    );
+    for (mut text, part) in &mut parts {
+        text.0 = match part {
+            HudPart::Title => title.to_string(),
+            HudPart::Meta => meta.to_string(),
+            HudPart::Counter => counter.clone(),
+        };
+    }
 }
 
 /// F3 toggles the debug overlay.
@@ -846,6 +1173,24 @@ mod tests {
     }
 
     #[test]
+    fn every_game_has_metadata() {
+        assert_eq!(GAME_META.len(), GAMES.len());
+        for meta in GAME_META {
+            assert!(meta.is_ascii(), "the default font needs ASCII: {meta}");
+        }
+    }
+
+    #[test]
+    fn the_backdrop_is_the_requested_size() {
+        let image = backdrop_texture(16, 8);
+        assert_eq!(image.texture_descriptor.size.width, 16);
+        assert_eq!(image.texture_descriptor.size.height, 8);
+        // Four bytes per pixel, and nothing left transparent.
+        assert_eq!(image.data.len(), 16 * 8 * 4);
+        assert!(image.data.chunks_exact(4).all(|pixel| pixel[3] == 255));
+    }
+
+    #[test]
     fn stepped_index_advances_and_clamps() {
         assert_eq!(stepped_index(0, 1, 20), 1);
         assert_eq!(stepped_index(5, -1, 20), 4);
@@ -866,43 +1211,66 @@ mod tests {
     }
 
     #[test]
-    fn neighbours_fan_out_symmetrically() {
+    fn the_row_curves_away_symmetrically() {
         let (left_pos, left_rot, left_scale) = case_layout(-1.0);
         let (right_pos, right_rot, right_scale) = case_layout(1.0);
 
-        // Equal spacing either side, mirrored.
-        assert!((right_pos.x - SPACING).abs() < 1e-6);
-        assert!((left_pos.x + SPACING).abs() < 1e-6);
+        // Mirrored in X, and both sit behind the selection.
+        assert!((right_pos.x + left_pos.x).abs() < 1e-6);
         assert!((right_pos.z - left_pos.z).abs() < 1e-6);
-        assert!((right_pos.z + DEPTH_PER_STEP).abs() < 1e-6);
+        assert!(right_pos.x > 0.0, "the right neighbour sits to the right");
+        assert!(right_pos.z < 0.0, "neighbours curve away from the viewer");
 
-        // Tilted away from the camera in opposite directions.
-        assert_eq!(right_rot, Quat::from_rotation_y(-MAX_TILT));
-        assert_eq!(left_rot, Quat::from_rotation_y(MAX_TILT));
+        // Turned to face the viewer along the arc.
+        assert_eq!(right_rot, Quat::from_rotation_y(-ARC_STEP));
+        assert_eq!(left_rot, Quat::from_rotation_y(ARC_STEP));
 
         assert_eq!(right_scale, left_scale);
         assert!((right_scale.x - (1.0 - SCALE_FALLOFF)).abs() < 1e-6);
     }
 
     #[test]
-    fn depth_and_scale_cap_out_but_tilt_clamps_first() {
-        // Rotation stops growing at +/- MAX_TILT.
-        assert_eq!(case_layout(5.0).1, Quat::from_rotation_y(-MAX_TILT));
-        assert_eq!(case_layout(50.0).1, Quat::from_rotation_y(-MAX_TILT));
+    fn the_fan_flattens_out_and_then_recedes() {
+        // Both well past the limit, so the clamp is definitely in play.
+        let at_limit = case_layout(4.5);
+        let beyond = case_layout(7.5);
 
-        // Depth and scale progress for 3 steps, then hold steady.
-        let (near_pos, _, near_scale) = case_layout(2.0);
-        let (cap_pos, _, cap_scale) = case_layout(3.0);
-        let (beyond_pos, _, beyond_scale) = case_layout(9.0);
+        // The turn stops at the limit...
+        assert_eq!(at_limit.1, Quat::from_rotation_y(-ARC_MAX_ANGLE));
+        assert_eq!(beyond.1, Quat::from_rotation_y(-ARC_MAX_ANGLE));
 
-        assert!((near_pos.z + 2.0 * DEPTH_PER_STEP).abs() < 1e-6);
-        assert!((cap_pos.z + 3.0 * DEPTH_PER_STEP).abs() < 1e-6);
-        assert!((beyond_pos.z + 3.0 * DEPTH_PER_STEP).abs() < 1e-6);
+        // ...the sideways offset saturates...
+        assert!((at_limit.0.x - beyond.0.x).abs() < 1e-5);
 
-        assert_eq!(cap_scale, beyond_scale);
-        assert!(near_scale.x > cap_scale.x);
-        // Scale floor is respected however long the row is.
-        assert!(beyond_scale.x >= 0.6);
+        // ...and everything past that just goes further back.
+        assert!(beyond.0.z < at_limit.0.z - 1.0);
+
+        // Wherever we are in a long list, we stay behind the selection (the
+        // selected case itself sits at exactly z = 0) and in front of the camera.
+        for offset in -6..=6 {
+            let (pos, _, scale) = case_layout(offset as f32);
+            assert!(pos.z <= 0.0, "offset {offset} wrapped forward: {pos:?}");
+            assert!(pos.x.abs() < ARC_RADIUS);
+            assert!(scale.x >= 0.55);
+        }
+    }
+
+    #[test]
+    fn a_reflection_lands_below_the_floor_and_is_mirrored() {
+        let layout = case_layout(2.0);
+        let (pos, rot, scale) = reflect_in_floor(layout, FLOOR_Y);
+
+        // Same footprint, dropped to the far side of the floor.
+        assert_eq!(pos.x, layout.0.x);
+        assert_eq!(pos.z, layout.0.z);
+        assert!((pos.y - (2.0 * FLOOR_Y - layout.0.y)).abs() < 1e-6);
+        assert!(pos.y < FLOOR_Y, "the reflection must be under the floor");
+
+        // Orientation matches; the geometry itself is flipped in Y.
+        assert_eq!(rot, layout.1);
+        assert_eq!(scale.x, layout.2.x);
+        assert_eq!(scale.y, -layout.2.y);
+        assert_eq!(scale.z, layout.2.z);
     }
 
     #[test]

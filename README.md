@@ -2,12 +2,20 @@
 
 A cross-platform 3D emulation launcher with a realistic coverflow interface.
 
-**Current state: prototype 3.** Twelve GameCube games in a coverflow, with the
-case generated procedurally in code (see `src/gamecube.rs`): a moulded plastic
-shell with rounded corners and chamfered faces, a **wrap-around printed sleeve**
-carrying front, spine and back in a single texture, a moulded **grip relief
-along the opening edge**, and a slightly warped transparent **shrink-wrap film**
-over the top. No emulator integration and no database yet.
+**Current state: prototype 4.** Twelve GameCube games in a coverflow, built to
+match `concept-art/1.png`.
+
+Each case is generated procedurally in code (see `src/gamecube.rs`): a moulded
+plastic shell with rounded corners and chamfered faces, a **wrap-around printed
+sleeve** carrying front, spine and back in a single texture, a moulded **grip
+relief along the opening edge**, and a slightly warped transparent **shrink-wrap
+film** over the top.
+
+Around them: a **fanned arc** on a **mirror floor** that reflects every case, a
+**glowing blue backdrop**, a low camera with bloom, and a HUD with the platform
+badge, library position, game title, details and action pills.
+
+No emulator integration and no database yet, and the action pills are decoration.
 
 ## Build & run
 
@@ -108,6 +116,31 @@ every dimension is a constant at the top of the file. Real GameCube inserts are
 Geometry is covered by unit tests (winding direction, inset-independent point
 counts, the scallop actually being cut, the film overhanging the case, and every
 mesh having consistent attributes).
+
+## Presentation
+
+The look follows `concept-art/1.png`:
+
+* **Arc** — cases sit on a circle around the viewer, each turned to face them
+  (`case_layout`). The sideways offset and the turn both stop at
+  `ARC_MAX_ANGLE`; past that a case only recedes, so a long library never wraps
+  around behind the camera. `case_layout` is pure, so this is unit-tested.
+* **Mirror floor** — every case has a second, mirrored copy sitting under a
+  translucent dark sheet (`reflect_in_floor`, `spawn_case`). The copies are
+  flipped in Y, which is why the case materials are double sided, and they
+  neither cast nor receive shadows. This is far cheaper and more predictable
+  than screen-space reflections, and it needs no environment map.
+* **Backdrop** — a large sphere wearing `backdrop_texture`, a sky generated in
+  code: a soft band of light above the horizon plus long diagonal streaks. No
+  HDR asset required.
+* **Lighting** — cool blue ambient, a warm key with cascades, a blue rim from
+  behind to catch the case edges, and a small front light for the film's
+  specular. The camera sits low and close, is HDR, and carries
+  `Bloom::NATURAL`.
+* **HUD** — platform badge top-left, `n / 12` top-right, then a centred title
+  card with the game title, its genre/players/year (`GAME_META`) and four action
+  pills. Every dynamic piece goes through the `HudPart` enum, so one system
+  updates all of it. The pills are decoration: nothing is wired up yet.
 
 ## Box art
 
