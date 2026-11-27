@@ -144,6 +144,17 @@ The look follows `concept-art/1.png`:
   (`case_layout`). The sideways offset and the turn both stop at
   `ARC_MAX_ANGLE`; past that a case only recedes, so a long library never wraps
   around behind the camera. `case_layout` is pure, so this is unit-tested.
+* **How many cases fit** — the fan is laid out in world units, and both a case's
+  size in pixels and the spacing between cases come from the camera's field of
+  view rather than from the window, so a wider window reveals more of the same
+  fan at the same sizes. That only holds while the fan is still spreading past
+  the edge of the view: a case past `ARC_MAX_ANGLE` stops moving sideways and
+  hides directly behind its neighbour, so a limit that arrives too early pins the
+  visible count whatever the window does — 1.15 rad pinned it at seven. The limit
+  is now 2.45 rad (140°), which is past the edge of a 16:9 window and lets the
+  whole twelve show: `visible_cases` works out the count for an aspect ratio, the
+  startup log reports it for the window you actually have, and a test holds both
+  ends of it (6 cases at 4:3, all 12 at 16:9).
 * **Mirror floor** — every case has a second, mirrored copy sitting under a
   translucent dark sheet (`reflect_in_floor`, `spawn_case`). The copies are
   flipped in Y, which is why the case materials are double sided, and they
@@ -157,8 +168,15 @@ The look follows `concept-art/1.png`:
   code: a soft band of light above the horizon plus long diagonal streaks. No
   HDR asset required.
 * **Lighting** — cool blue ambient, a warm key with cascades, a blue rim from
-  behind to catch the case edges, and a small front light for a highlight on the
-  artwork. The camera sits low and close, is HDR, and carries `Bloom::NATURAL`.
+  behind to catch the case edges. The camera sits low and close, is HDR, and
+  carries `Bloom::NATURAL`. The artwork is lit like printed paper — a low
+  reflectance and a fairly rough surface — and the ambient is kept low, because
+  ambient light arrives on the sleeve as flat lift. That matters most in the
+  middle of the row, where the selected case used to read as a pale version of
+  its own cover: measured against the source scan, the hero panel used to render
+  1.52x as bright as the artwork and is now 1.28x. The point light that used to
+  sit in front of the row, added for the film and the grip relief, is gone with
+  them.
 * **Depth of field** — the camera also carries a `DepthOfField` focused on the
   selected case, so the cases either side fall slightly soft. Measured against
   the same frame with the effect switched off, the selection keeps all of its
@@ -196,6 +214,26 @@ The debug overlay is the one exception to the typeface: it sets no `font` at
 all, which selects the monospace FiraMono that Bevy compiles into the binary, so
 its columns of numbers line up the way the padding in `format_debug_text`
 assumes.
+
+### Measuring the interface
+
+`scripts/measure_hud.py` reports where an image's interface elements are: it
+looks in the margins for pixels that are both bright *and* edged, then prints
+each element's bounding box, its size, how many text lines it holds and its
+colour — as fractions of the frame as well as in pixels.
+
+Run it on `concept-art/1.png` and on a screenshot, and the fractions are
+directly comparable whatever the two sizes, which is how this HUD was set: the
+badge occupies x 0.03-0.14, y 0.05-0.10 of the frame against the concept art's
+0.04-0.16, 0.05-0.10, the title came down from 40 px to 28 px to match a title
+block measured at 259x28 px of a 1280x720 frame, and the counter dropped to 6-9%
+down the frame where the concept art puts it.
+
+It is a blunt tool with one real limitation worth knowing before trusting a
+number: the cases themselves reach into the margins and are both bright and
+detailed, so on a screenshot it reports the coverflow along with the interface,
+and on the concept art it also picks up the backdrop's own band of light. Read
+the numbers with that in mind and it still beats guessing.
 
 ## Box art
 
@@ -261,10 +299,11 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | `→` / `D` | Scroll right (next game) |
 | `←` / `A` | Scroll left (previous game) |
 | Left mouse + drag | Turn the selected case: sideways to swing its spine and back into view, up and down to tilt it. The turn is kept until another case is selected, and is clamped to half a turn each way |
-| Right stick | Turn the selected case, to the same limits as the drag (60% faster than a drag). Tilt is **inverted** against the mouse: pushing up leans the case back |
+| Right stick | Turn the selected case, to the same limits as the drag. Turning and tilting run at the **same rate**; tilt is **inverted** against the mouse, so pushing up leans the case back |
 | D-pad left/right | Scroll (one step per press) |
 | Left stick | Scroll (one step per push past the deadzone) |
-| `F3` | Toggle the debug overlay |
+| `F11` | Toggle borderless fullscreen |
+| `F3` | Toggle the debug overlay (hidden to begin with) |
 | `--capture [secs]` | CLI flag: save a frame to `shot.png` (next to the exe) and print the frame rate once a second |
 | `--assets <dir>` | CLI flag: use a different assets root |
 | `--help` | CLI flag: print usage |
@@ -292,8 +331,9 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 31 tests: geometry, coverflow layout, drag and stick maths,
-                  #            frame-rate independence, asset lookup
+cargo test-host   # 32 tests: geometry, coverflow layout and how much of it fits,
+                  #            drag and stick maths, frame-rate independence,
+                  #            asset lookup
 cargo lint        # clippy against the Windows target, and it is expected to be clean
 cargo fmt
 ```

@@ -13,6 +13,9 @@ WHAT THIS IS
   The cases either side of the selected one are slightly out of focus, and the
   debug readout (F3) is in monospace.
 
+  The row fills the window: widen it, or press F11 for fullscreen, and more of
+  the library comes into view.
+
   The row sits on an arc that curves away from the viewer, on a mirror floor
   that reflects every case, in front of a glowing blue backdrop. The interface
   along the top and bottom - platform badge, position in the library, game
@@ -32,9 +35,10 @@ CONTROLS
   Left mouse + drag  turn the selected case - drag sideways to swing its spine
                      and back into view, up and down to tilt it. The turn is
                      kept until you move to another game.
-  Right stick        same thing on a gamepad (faster, and tilt is inverted:
-                     pushing up leans the case back)
+  Right stick        same thing on a gamepad (tilt is inverted there: pushing
+                     up leans the case back)
   D-pad / left stick next and previous game
+  F11                fullscreen
   F3                 toggle the debug overlay
 
   rust-coverflow.exe --capture 3

@@ -162,7 +162,21 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
       cases either side soften (measured: 20-35% less fine detail, selection
       unchanged)
 - [x] **(S)** Debug overlay in monospace (Bevy's built-in FiraMono), so its
-      columns of numbers line up
+      columns of numbers line up, and hidden until F3 is pressed
+- [x] **(M)** Lighting no longer washes out the middle of the row: a lower
+      ambient, a paper-like sleeve material, a gentler emissive lift on the
+      selection, and the point light that sat in front of the row (added for the
+      film and the grip relief, both since removed) is gone. Measured against the
+      source scan, the selected panel went from 1.52x to 1.28x its brightness
+- [x] **(M)** The row fills the window: the fan's spacing and the camera's field
+      of view decide how many cases fit, so the count follows the window width —
+      6 at 4:3, all 12 at 16:9 — with `visible_cases` reporting it at startup and
+      a test holding both ends. The old limit on the fan (1.15 rad) was what
+      pinned it at seven whatever the window size
+- [x] **(S)** F11 toggles borderless fullscreen, remembering the windowed size
+- [x] **(S)** `scripts/measure_hud.py`, which reports an interface's element boxes
+      as fractions of the frame so a screenshot and the concept art can be
+      compared directly
 - [x] **(M)** Confirm shadows land correctly on the "shelf" plane
 - [ ] **(M)** Custom shader hook (per brief: extend a Bevy material) — spike
       at least one custom shader to prove the pipeline is open

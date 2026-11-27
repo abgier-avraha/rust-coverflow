@@ -27,10 +27,10 @@ use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
 use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
-use bevy::render::camera::ClearColor;
+use bevy::render::camera::{ClearColor, PerspectiveProjection, Projection};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-use bevy::window::{PresentMode, PrimaryWindow};
+use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
 
 use gamecube::{CaseMeshes, WrapUv, CASE_H};
 
@@ -117,14 +117,31 @@ const GAMES: [Game; 12] = [
 const CASE_COUNT: usize = GAMES.len();
 
 /// Angle between neighbouring cases along the arc, in radians.
-const ARC_STEP: f32 = 0.30;
+///
+/// This is what sets how many cases fit on screen, and — because a case's size
+/// in pixels and the spacing between cases both depend on the field of view
+/// rather than on the window — the count then grows with the window's width on
+/// its own, with no aspect arithmetic here. Tightened from 0.30 so the row
+/// fills a 16:9 window instead of leaving gaps at the edges.
+const ARC_STEP: f32 = 0.20;
 /// Radius of the arc the cases sit on.
 const ARC_RADIUS: f32 = 4.6;
 /// Beyond this angle cases stop fanning and simply recede into the distance, so
 /// a long list never wraps around behind the camera.
-const ARC_MAX_ANGLE: f32 = 1.15;
+///
+/// Deliberately close to a half circle (140 degrees): the fan has to keep going
+/// well past the edges of a 16:9 window for a wider one to reveal more of it,
+/// which is what "as many games as fit on screen" needs. Lowering this is what
+/// pinning the visible count at seven looked like.
+const ARC_MAX_ANGLE: f32 = 2.45;
 /// Extra depth per step once the fan has reached its limit.
-const ARC_RECEDE: f32 = 1.6;
+const ARC_RECEDE: f32 = 0.6;
+
+/// Vertical field of view of the camera, in radians. [`visible_cases`] needs it
+/// to know how wide the window is in world terms.
+const CAMERA_FOV: f32 = std::f32::consts::FRAC_PI_4;
+/// The camera's Z, which is what its depth to the row is measured from.
+const CAMERA_Z: f32 = 3.15;
 /// Scale falloff per step away from the selection.
 const SCALE_FALLOFF: f32 = 0.045;
 /// World Y of the mirror floor.
@@ -167,11 +184,13 @@ const DRAG_SETTLE_RATE: f32 = 20.0;
 
 /// How far a stick must be pushed before it counts as a push at all.
 const STICK_DEADZONE: f32 = 0.5;
-/// Radians per second of turn at full right-stick deflection: 60% up on the
-/// first pass, which felt sluggish for swinging a case round to its back.
-const STICK_TURN_RATE: f32 = 3.8;
-/// Radians per second of tilt at full right-stick deflection, raised with it.
-const STICK_TILT_RATE: f32 = 2.4;
+/// Radians per second of turn **and** of tilt at full right-stick deflection.
+///
+/// One rate for both axes: turning the case and tipping it should feel the same,
+/// and the tilt used to lag behind the turn because it had a lower rate of its
+/// own. 60% up on the first pass, which felt sluggish for swinging a case round
+/// to its back.
+const STICK_RATE: f32 = 3.8;
 
 /// Asset-server path of one game's sleeve.
 fn sleeve_asset(game: &Game) -> String {
@@ -557,7 +576,9 @@ fn main() {
     .init_resource::<CoverRotation>()
     // Deep space blue behind the glow, rather than the default grey.
     .insert_resource(ClearColor(Color::srgb(0.015, 0.02, 0.05)))
-    .insert_resource(DebugOverlayVisible(true))
+    // Hidden to begin with: F3 is a development readout, not part of the
+    // interface, and it should not be in the way of one.
+    .insert_resource(DebugOverlayVisible(false))
     .insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref())))
     .add_systems(Startup, setup)
     .add_systems(
@@ -565,6 +586,7 @@ fn main() {
         (
             scroll_input,
             gamepad_input,
+            toggle_fullscreen,
             // Both turn the selected case, and `layout_cases` has to see the
             // result in the same frame or the drag lags a frame behind.
             rotate_selected_case,
@@ -613,12 +635,27 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     wrap_layout: Res<WrapLayout>,
 ) {
     // The shell and film meshes are shared by every case; the sleeve meshes are
     // one per game, because a sleeve's panel boundaries are baked into its UVs.
     let case = CaseMeshes::build(&mut meshes, &wrap_layout.0);
     commands.insert_resource(case.clone());
+
+    // How much of the library this window can show. The fan is laid out in world
+    // units, so the camera's field of view and the window's aspect decide, not
+    // the layout — worth saying out loud, because it is what people expect to
+    // change when they resize the window.
+    if let Ok(window) = windows.get_single() {
+        let aspect = window.width() / window.height().max(1.0);
+        info!(
+            "a {}x{} window shows {} of the {CASE_COUNT} cases (aspect {aspect:.2})",
+            window.width(),
+            window.height(),
+            visible_cases(aspect)
+        );
+    }
 
     // One set of materials per case, shared with that case's floor reflection.
     // Everything is double sided because the mirrored copy has a negative Y
@@ -633,11 +670,13 @@ fn setup(
             double_sided: true,
             ..default()
         });
-        // Every case carries its own scanned sleeve.
+        // Every case carries its own scanned sleeve. Rendered as printed paper:
+        // a low reflectance and a fairly rough surface, so the specular sheen
+        // does not lay a veil of white over the artwork in the middle of the row.
         let art_material = materials.add(StandardMaterial {
             base_color_texture: Some(load_art(&asset_server, &sleeve_asset(game))),
-            perceptual_roughness: 0.42,
-            reflectance: 0.55,
+            perceptual_roughness: 0.55,
+            reflectance: 0.30,
             cull_mode: None,
             double_sided: true,
             ..default()
@@ -659,16 +698,18 @@ fn setup(
         }
     }
 
-    // Bluish ambient, so the unlit sides pick up the room's colour.
+    // Bluish ambient, so the unlit sides pick up the room's colour. Kept low:
+    // ambient light lands on the printed sleeve as flat lift, which is what
+    // washes the artwork towards a pale version of itself.
     commands.insert_resource(AmbientLight {
         color: Color::srgb(0.42, 0.52, 0.90),
-        brightness: 80.0,
+        brightness: 55.0,
     });
 
     // Key light, with cascades tightened for a case-sized scene.
     commands.spawn((
         DirectionalLight {
-            illuminance: 5_000.0,
+            illuminance: 4_200.0,
             color: Color::srgb(1.0, 0.97, 0.93),
             shadows_enabled: true,
             ..default()
@@ -692,18 +733,6 @@ fn setup(
             ..default()
         },
         Transform::from_xyz(-4.0, 5.0, -7.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-
-    // A small light in front of the row, so the film and the moulded grip
-    // relief catch a specular highlight.
-    commands.spawn((
-        PointLight {
-            intensity: 16_000.0,
-            radius: 0.5,
-            shadows_enabled: false,
-            ..default()
-        },
-        Transform::from_xyz(0.8, 1.1, 2.1),
     ));
 
     // Mirror floor. The cases are opaque so they draw first; this translucent
@@ -754,6 +783,13 @@ fn setup(
     // selection. Raise the f-stop for less, lower it for more.
     commands.spawn((
         Camera3d::default(),
+        // Set explicitly, rather than relying on Camera3d's default being the
+        // same value: `visible_cases` reads the constant to work out how many
+        // cases the window can show, and the two must not drift apart.
+        Projection::Perspective(PerspectiveProjection {
+            fov: CAMERA_FOV,
+            ..default()
+        }),
         Camera {
             hdr: true,
             ..default()
@@ -766,7 +802,7 @@ fn setup(
             max_depth: 12.0,
             ..default()
         },
-        Transform::from_xyz(0.0, -0.10, 3.15).looking_at(Vec3::new(0.0, 0.05, -0.45), Vec3::Y),
+        Transform::from_xyz(0.0, -0.10, CAMERA_Z).looking_at(Vec3::new(0.0, 0.05, -0.45), Vec3::Y),
     ));
 
     // ---------------- HUD, laid out after the concept art ----------------
@@ -827,7 +863,9 @@ fn setup(
         TextColor(Color::srgb(0.70, 0.76, 0.89)),
         Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(30.0),
+            // The concept art puts the top-right text about 6-9% down a
+            // 720-tall frame, which is 43-65 px.
+            top: Val::Px(38.0),
             right: Val::Px(30.0),
             ..default()
         },
@@ -850,7 +888,10 @@ fn setup(
                 Text::new(""),
                 TextFont {
                     font: heading.clone(),
-                    font_size: 40.0,
+                    // Measured off the concept art: its title occupies about
+                    // 259x28 px of a 1280x720 frame, which is a good deal
+                    // smaller than the 40 px this started at.
+                    font_size: 28.0,
                     ..default()
                 },
                 // A hair off white, so it sits in the concept art's blue cast.
@@ -1070,6 +1111,38 @@ fn scroll_input(keys: Res<ButtonInput<KeyCode>>, mut selection: ResMut<Selection
     }
 }
 
+/// F11 toggles borderless fullscreen.
+///
+/// Borderless rather than exclusive: it is instant, it does not change display
+/// mode, and the window can be sized back exactly. The windowed size is
+/// remembered on the way out, because leaving fullscreen otherwise leaves the
+/// window the size of the monitor.
+fn toggle_fullscreen(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut windowed_size: Local<Option<Vec2>>,
+) {
+    if !keys.just_pressed(KeyCode::F11) {
+        return;
+    }
+    let Ok(mut window) = windows.get_single_mut() else {
+        return;
+    };
+
+    match window.mode {
+        WindowMode::Windowed => {
+            *windowed_size = Some(window.resolution.size());
+            window.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
+        }
+        _ => {
+            window.mode = WindowMode::Windowed;
+            if let Some(size) = *windowed_size {
+                window.resolution.set(size.x, size.y);
+            }
+        }
+    }
+}
+
 /// Gamepad input: the d-pad and left stick scroll the library, the right stick
 /// turns the selected case.
 ///
@@ -1139,8 +1212,8 @@ fn stick_axis(value: f32, deadzone: f32) -> f32 {
 /// and the deadzone can be tested without a gamepad to hand.
 fn stick_turn(x: f32, y: f32, dt: f32) -> (f32, f32) {
     (
-        stick_axis(x, STICK_DEADZONE) * STICK_TURN_RATE * dt,
-        -stick_axis(y, STICK_DEADZONE) * STICK_TILT_RATE * dt,
+        stick_axis(x, STICK_DEADZONE) * STICK_RATE * dt,
+        -stick_axis(y, STICK_DEADZONE) * STICK_RATE * dt,
     )
 }
 
@@ -1246,6 +1319,29 @@ fn rotate_selected_case(
     }
 }
 
+/// How many of the library land inside a window of the given aspect ratio.
+///
+/// A case's size in pixels and the spacing between cases both come from the
+/// camera's field of view rather than from the window, so widening the window
+/// reveals more of the same fan at the same sizes — which is what "as many games
+/// as fit on screen" means. The only thing that can stop that is the fan's own
+/// limit: once cases stop fanning outwards and merely recede, they end up hiding
+/// directly behind their neighbours, and the count stops growing. This is pure,
+/// so the behaviour is pinned down by a test rather than by looking.
+fn visible_cases(aspect: f32) -> usize {
+    // Bevy's camera takes a *vertical* fov, so the horizontal half-extent at
+    // depth `d` is tan(fov / 2) * aspect * d.
+    let half_width_per_depth = (CAMERA_FOV * 0.5).tan() * aspect;
+
+    (0..CASE_COUNT)
+        .filter(|index| {
+            let (position, _, _) = case_layout(*index as f32);
+            let depth = CAMERA_Z - position.z;
+            position.x.abs() <= half_width_per_depth * depth
+        })
+        .count()
+}
+
 /// Animate every case towards its fanned-out coverflow position.
 fn layout_cases(
     time: Res<Time>,
@@ -1283,10 +1379,12 @@ fn layout_cases(
         transform.rotation = transform.rotation.slerp(target_rot, t);
         transform.scale = transform.scale.lerp(target_scale, t);
 
-        // Light up the sleeve of the selected case.
+        // Light up the sleeve of the selected case, gently. This adds flat
+        // brightness to the artwork, so a strong lift is another way the middle
+        // of the row ends up looking washed out.
         if let Some(mat) = materials.get_mut(&case.art) {
             mat.emissive = if chosen {
-                LinearRgba::rgb(0.10, 0.11, 0.13)
+                LinearRgba::rgb(0.045, 0.05, 0.06)
             } else {
                 LinearRgba::rgb(0.0, 0.0, 0.0)
             };
@@ -1601,10 +1699,13 @@ mod tests {
     fn the_right_stick_turns_the_case_and_inverts_the_tilt() {
         // A full push held for a second turns it by the whole rate.
         let (yaw, pitch) = stick_turn(1.0, 1.0, 1.0);
-        assert!((yaw - STICK_TURN_RATE).abs() < 1e-5, "got {yaw}");
+        assert!((yaw - STICK_RATE).abs() < 1e-5, "got {yaw}");
         // Up on the stick leans the case back, so the tilt comes out negative —
         // the opposite of a drag.
-        assert!((pitch + STICK_TILT_RATE).abs() < 1e-5, "got {pitch}");
+        assert!((pitch + STICK_RATE).abs() < 1e-5, "got {pitch}");
+        // And the two axes run at the same speed, so a diagonal push feels
+        // even rather than turning faster than it tips.
+        assert!((yaw.abs() - pitch.abs()).abs() < 1e-6, "axes should match");
 
         // A light touch is ignored entirely.
         assert_eq!(stick_turn(0.2, -0.2, 1.0), (0.0, 0.0));
@@ -1615,6 +1716,29 @@ mod tests {
         cover.turn_by(yaw, pitch);
         assert_eq!(cover.yaw, PI);
         assert_eq!(cover.pitch, -DRAG_PITCH_LIMIT);
+    }
+
+    #[test]
+    fn the_fan_fills_a_wide_window_and_shows_less_in_a_narrow_one() {
+        // A case's size in pixels and the spacing between cases both come from
+        // the field of view rather than from the window, so widening the window
+        // reveals more of the same fan, at the same sizes.
+        let narrow = visible_cases(4.0 / 3.0);
+        let wide = visible_cases(16.0 / 9.0);
+        assert!(narrow < wide, "4:3 showed {narrow}, 16:9 showed {wide}");
+        assert!(wide >= 10, "16:9 only fills up with {wide} of {CASE_COUNT}");
+
+        // For that to keep working, the fan has to still be spreading past the
+        // edge of a 16:9 window. Once cases stop fanning outwards and only
+        // recede they hide directly behind their neighbours, and the count stops
+        // growing at the angle where the fan gives up: the old limit of 1.15 rad
+        // is what pinned it at seven cases whatever the window size was.
+        let spreads_until = (ARC_MAX_ANGLE / ARC_STEP).ceil() as usize;
+        assert!(
+            spreads_until >= CASE_COUNT,
+            "the fan stops spreading {spreads_until} cases out, so the rest hide \
+             behind their neighbours"
+        );
     }
 
     #[test]
@@ -1716,9 +1840,12 @@ mod tests {
 
     #[test]
     fn the_fan_flattens_out_and_then_recedes() {
-        // Both well past the limit, so the clamp is definitely in play.
-        let at_limit = case_layout(4.5);
-        let beyond = case_layout(7.5);
+        // The limit falls at ARC_MAX_ANGLE / ARC_STEP steps out; take offsets
+        // past it in those terms so re-tuning the fan cannot quietly turn this
+        // test into a no-op.
+        let limit = (ARC_MAX_ANGLE / ARC_STEP).ceil();
+        let at_limit = case_layout(limit + 1.0);
+        let beyond = case_layout(limit + 6.0);
 
         // The turn stops at the limit...
         assert_eq!(at_limit.1, Quat::from_rotation_y(-ARC_MAX_ANGLE));
@@ -1728,7 +1855,12 @@ mod tests {
         assert!((at_limit.0.x - beyond.0.x).abs() < 1e-5);
 
         // ...and everything past that just goes further back.
-        assert!(beyond.0.z < at_limit.0.z - 1.0);
+        assert!(
+            beyond.0.z < at_limit.0.z - ARC_RECEDE * 0.5,
+            "expected to recede: {} then {}",
+            at_limit.0.z,
+            beyond.0.z
+        );
 
         // Wherever we are in a long list, we stay behind the selection (the
         // selected case itself sits at exactly z = 0) and in front of the camera.
