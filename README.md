@@ -200,22 +200,21 @@ The look follows `concept-art/1.png`:
   With the tint taken out of the ambient (0.72/0.78/0.94 at 40), the reflectances
   lowered (0.12 at roughness 0.68) and the selection's emissive lift halved, the
   same measurement gives 56% of the chroma and 94% of the brightness.
-* **Glow around the selection** — the selected case carries a glow: a 256 px
-  radial gradient (`halo_texture`) on a quad 1.55 times the case's size, sitting
-  0.09 of the case's size behind it, so the case's own silhouette cuts the middle
-  out of it and what is seen is the spill around its edges. It is an *emissive*
-  map rather than a translucent sheet — the material is black, with no
-  reflectance and no specular, so the quad contributes light and nothing else —
-  and it blends with `AlphaMode::Add`, which in Bevy 0.15 is the one mode that
-  actually adds rather than veiling what is behind it. The copy in the floor is
-  the same quad mirrored, at 55% brightness; dimming that one by hand rather than
-  letting the floor's own sheet do it is deliberate, because translucent surfaces
-  are sorted by distance and the copy draws after the floor, not under it. The
-  brightness is set by measurement rather than taste: build with `HALO_EMISSIVE`
-  at zero, render the same frame, and subtract — which showed the first pass
-  lifting the space above the selection by 1.5 of 255, which is to say not at
-  all, against the 8.1 it lifts by now, peaking at 45, with the reflection 3.0
-  brighter.
+* **Outline around the selection** — the selected case wears a stroke in the
+  interface's accent blue, and it is a real outline rather than a glow: the
+  shell's own mesh, grown by `OUTLINE_METRES` — 0.025 m, which is four pixels at
+  the distance the selection stands at — and drawn with its *front* faces culled,
+  so the only part of the grown shell that survives is the rim poking out past
+  the case. The grow is worked out one axis at a time, because a case is
+  1.35 x 1.90 x 0.14 m and a single multiplier would lay centimetres of outline
+  across the front and back of it and millimetres along the edges. This is also
+  why the outline follows the case's silhouette as it is turned and tilted
+  rather than being painted on the front of the artwork: it is the case's own
+  shape, seen from wherever the viewer is. Measured across the case's left edge,
+  the blue reads 72, 113, 192, 230, 230, 87 and then the artwork — a stroke five
+  pixels wide with nothing behind it, where the halo it replaced ramped 140, 145,
+  149, 151, 135 and washed into the artwork. `OUTLINE_GAIN` is what sets how far
+  past 1.0 it burns, which is what the bloom pass picks up.
 * **Background** — one lit sphere behind the row. Measured over the top of the
   frame its luminance is a median of 46 against the concept art's 52, where it
   used to be 24: the cases were floating in a room half as lit as the one they
@@ -253,8 +252,11 @@ The look follows `concept-art/1.png`:
   5.43:1 (hint), so every one of them clears AA against whatever game happens to
   be selected. The action labels sit on that same scrim now that their fills are
   gone: they measured 7.53:1 while they had fills of their own, and the fill was
-  most of what that number was worth. The scrim's ramp starts at zero alpha on
-  purpose: a hard top edge would show as a seam across the floor.
+  most of what that number was worth. The title and the meta line also carry a
+  stroke of their own, in the scrim's colour: this card sits over the reflection
+  of the selected case, and a dark rim round the letters is what keeps them apart
+  from it where the reflection is brightest. The scrim's ramp starts at zero alpha
+  on purpose: a hard top edge would show as a seam across the floor.
 * **Text fades with the row** — `update_hud` still swaps the strings in one
   frame, but `HudFade` starts the card at zero and brings it back over 0.16 s, so
   the words arrive with the cases instead of ahead of them. Each element keeps
@@ -263,22 +265,30 @@ The look follows `concept-art/1.png`:
   icon-and-label pairs divided by a hairline rule, with no fill and no rounded
   box behind them: that is how concept-art/1.png draws them, and a pill around
   each one read as four buttons floating over the artwork rather than as part of
-  the interface. All four are one size — 140 x 26 px, an 18 px icon, a 7 px gap
-  and a 13 px label, packed to the left — so the icons land at an even spacing
-  instead of drifting with the length of each label, and the rules between them
-  are 1 x 20 px. The pitch is the concept art's own: 0.122 of the frame width,
-  which is 156 px at 1280 and is what 140 + 7.5 + 1 + 7.5 comes to, so the row
-  spans 0.26 to 0.74 of the frame against the concept art's measured 0.25 to
-  0.73. None of those widths is a guess: 13 px Poppins renders the longest label,
-  "Add to Favorites", at 104.9 px, which leaves 4 px of slack in the 140.
+  the interface. All four are one size — 140 x 26 px, an 18 px icon inside the
+  22 px box its outline needs, a 7 px gap and a 13 px label, packed to the left —
+  so the icons land at an even spacing instead of drifting with the length of
+  each label, and the rules *between* the items are 1 x 20 px. The pitch is the
+  concept art's own: 0.122 of the frame width, which is 156 px at 1280 and is
+  what 140 + 7.5 + 1 + 7.5 comes to, so the row spans 0.26 to 0.74 of the frame
+  against the concept art's measured 0.25 to 0.73. None of those widths is a
+  guess: 13 px Poppins renders the longest label, "Add to Favorites", at
+  104.9 px, which leaves room for it after the 6 px of padding, the 22 px icon
+  box and the 7 px gap.
 * **Action states** — they are real `Button`s, and one system
   (`apply_action_row`) decides what all four look like, so they cannot drift
-  apart. With no fill to change, a state shows in the ink and in a rule under the
-  item: nothing at all at rest, a thin pale rule under the pointer, the focus
-  ring's own rule when the keyboard or a pad owns the row — the only cue a player
-  with a pad and no pointer gets — and the accent blue, thicker, while it is
-  pressed. The primary action is the one that wears the accent colour at rest,
-  which is what the concept art does with its Play label. Tab and Shift+Tab walk
+  apart. With no fill to change, a state shows in the ink and in the outline
+  drawn round the label and the icon: nothing at all at rest, a pale ring under
+  the pointer, the focus ring's own colour when the keyboard or a pad owns the
+  row — the only cue a player with a pad and no pointer gets — and the accent
+  blue while it is pressed. The labels get that stroke the only way Bevy 0.15 can
+  give them one, which is eight copies of the same words pushed out around them
+  behind the fill; that is why one 13 px label is nine text nodes. The icons get
+  theirs from `icon_outline_texture`, the same shape grown by `ICON_OUTLINE_PX`
+  with the icon drawn on top of it, and the grown shape is drawn small enough
+  inside its texture that it reaches the edge and no further. The primary action
+  is the one that wears the accent colour at rest, which is what the concept art
+  does with its Play label. Tab and Shift+Tab walk
   the row and engage it, Enter or Space flashes the focused action, and on a pad
   d-pad down engages the row so left and right move between the actions instead
   of scrolling the library. The state table is pure (`item_look`) and tested: no
@@ -486,7 +496,7 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 41 tests: geometry, coverflow layout and how much of it fits,
+cargo test-host   # 42 tests: geometry, coverflow layout and how much of it fits,
                   #            how much of it the camera can see, the action row's
                   #            four states and its focus order, the scrim, the
                   #            icons, drag and stick maths, frame-rate

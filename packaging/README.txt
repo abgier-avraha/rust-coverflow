@@ -23,7 +23,10 @@ WHAT THIS IS
   The row sits on an arc that curves away from the viewer, on a mirror floor
   that reflects every case, in front of a glowing blue backdrop. The selected
   case stands a little in front of the row, so turning it cannot cut into its
-  neighbours. The interface along the top and bottom - platform badge, position
+  neighbours, and it wears an outline in the accent blue - drawn round the
+  case's own silhouette, so it follows the case as you turn and tilt it rather
+  than being painted on the front of the artwork. The interface along the top
+  and bottom - platform badge, position
   in the library, game title with its details, and the four action buttons with
   their icons - is drawn but NOT wired up yet: the buttons light up when you
   hover them or move the focus onto them with Tab or the d-pad, but pressing one

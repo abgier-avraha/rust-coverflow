@@ -32,12 +32,12 @@ use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
 use bevy::render::camera::{ClearColor, PerspectiveProjection, Projection};
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{Extent3d, Face, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::ui::widget::NodeImageMode;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
 
-use gamecube::{CaseMeshes, WrapUv, CASE_H, CASE_W};
+use gamecube::{CaseMeshes, WrapUv, CASE_D, CASE_H, CASE_W};
 
 /// One entry in the GameCube library.
 struct Game {
@@ -199,34 +199,59 @@ const SCALE_FALLOFF: f32 = 0.045;
 /// hair, so the reflection starts just below the case rather than at it.
 const FLOOR_Y: f32 = -CASE_H * 0.5 * CASE_SCALE - 0.015;
 
-/// How much larger than the case the glow around it is, so it spills out past
-/// the case's silhouette instead of hiding behind it.
-const HALO_SPAN: f32 = 1.55;
-/// How far behind a case its glow sits, as a fraction of the case's size.
-const HALO_DEPTH: f32 = 0.09;
-/// The glow's colour, before the emissive multiplier: a cool white-blue.
-const HALO_COLOUR: Vec3 = Vec3::new(0.55, 0.72, 1.0);
-/// How brightly that glow burns, and how much of it the copy in the floor keeps.
+/// Thickness of the outline around the selected case, in metres.
 ///
-/// Above 1.0 on purpose: the camera is HDR and carries `Bloom::NATURAL`, and a
-/// glow that never clears 1.0 has nothing for the bloom pass to grab. The
-/// numbers are set by measurement rather than taste — build with this at zero,
-/// render the same frame, and subtract, which is how it was found that the first
-/// pass lifted the space above the selection by only 1.5 of 255, against the
-/// four or five levels a glow needs to read as one. Most of the quad is hidden
-/// behind the case, so the light that is actually seen is the tail of the
-/// falloff: at the case's edge this burns about 2.3 of the way clear of 1.0.
-/// The copy under the floor is dimmer by hand rather than by the floor's own
-/// sheet, because a translucent surface is sorted by distance and this one is
-/// drawn after the floor, not under it.
-const HALO_EMISSIVE: LinearRgba = LinearRgba::rgb(1.80, 3.00, 7.20);
-const HALO_REFLECTION: f32 = 0.55;
-/// The exponent of the glow's falloff.
+/// Four pixels at the depth the selection stands at, which is where it is
+/// measured from: a metre is 162 px there, so 0.025 m is four of them. Held in
+/// world units rather than pixels so that the stroke is the same width all the
+/// way round a case that is taller than it is wide, and so that it stays put
+/// when the fan scales a case down.
+const OUTLINE_METRES: f32 = 0.025;
+/// The accent: the colour the concept art gives the thing it is pointing at.
 ///
-/// Near 1 rather than the square of a gradient: the part of the glow worth
-/// seeing is the annulus between the case's own edge and the edge of the quad,
-/// and a steeper curve leaves that annulus dark.
-const HALO_FALLOFF: f32 = 1.2;
+/// One colour for all of it — the outline round the selected case, the stroke
+/// round a focused action's label and icon, and the primary action's own label —
+/// so that "this is the one" reads the same everywhere in the frame.
+const OUTLINE_INK: Srgba = Srgba::new(0.45, 0.66, 1.0, 1.0);
+/// How much brighter than the accent the case's outline burns on screen.
+///
+/// Above 1.0 on purpose: the camera is HDR and carries `Bloom::NATURAL`, and an
+/// edge that never clears 1.0 stays a hard blue line instead of glowing. 2.4
+/// puts the blue channel at about 2.4 where the outline is, which is where the
+/// bloom pass starts to take an interest.
+const OUTLINE_GAIN: f32 = 2.4;
+/// The case outline's own colour and brightness: the accent, turned up.
+const OUTLINE_EMISSIVE: LinearRgba = LinearRgba::new(
+    OUTLINE_INK.red * OUTLINE_GAIN,
+    OUTLINE_INK.green * OUTLINE_GAIN,
+    OUTLINE_INK.blue * OUTLINE_GAIN,
+    OUTLINE_INK.alpha,
+);
+/// How far a text outline's copies are pushed out from the words they outline,
+/// in pixels.
+const TEXT_OUTLINE_PX: f32 = 1.5;
+/// The eight ways a text outline is drawn out from its words, as fractions of
+/// [`TEXT_OUTLINE_PX`].
+///
+/// Eight rather than four, so the stroke has no gaps where a glyph runs
+/// diagonally: Bevy 0.15 has no text stroke, and copies of the same words pushed
+/// out in a ring are what it has instead.
+const TEXT_OUTLINE_OFFSETS: [(f32, f32); 8] = [
+    (-1.0, 0.0),
+    (1.0, 0.0),
+    (0.0, -1.0),
+    (0.0, 1.0),
+    (-0.7, -0.7),
+    (0.7, -0.7),
+    (-0.7, 0.7),
+    (0.7, 0.7),
+];
+/// How big an icon is drawn, in pixels, and — since an icon's outline is grown
+/// from its own shape — the size its outline texture is built around.
+const ICON_SIZE: f32 = 18.0;
+/// Thickness of an icon's outline, in pixels. An icon grows by this on every
+/// side, so an 18 px icon is drawn inside a 22 px box.
+const ICON_OUTLINE_PX: f32 = 2.0;
 
 /// Folder under `assets/` holding one directory per game's sleeve.
 const SLEEVE_DIR: &str = "textures/gamecube";
@@ -321,12 +346,6 @@ const SCRIM_INK: Srgba = Srgba::new(2.0 / 255.0, 3.0 / 255.0, 10.0 / 255.0, 1.0)
 const ITEM_INK: Srgba = Srgba::new(0.86, 0.90, 0.99, 1.0);
 /// The same, while the pointer, a key or a pad is on it.
 const ITEM_INK_STRONG: Srgba = Srgba::new(0.97, 0.98, 1.0, 1.0);
-/// The primary action's own colour, and what a press flashes.
-///
-/// Brighter than the blue a filled action used to want: the ratio was tuned to
-/// clear AA against a fill of its own, where this one sits on the scrim like
-/// every other label, so it can hold the concept art's own accent colour.
-const ITEM_ACCENT: Srgba = Srgba::new(0.45, 0.66, 1.0, 1.0);
 /// The rule under an item with the focus, which is the only cue a player with a
 /// pad and no pointer gets.
 const ITEM_RING: Srgba = Srgba::new(0.60, 0.76, 1.0, 0.95);
@@ -357,16 +376,17 @@ struct CaseItem {
     reflection: bool,
 }
 
-/// The glow around the selected case, or the copy of it under the floor.
+/// The outline drawn round the selected case.
 ///
-/// One entity, moved to whichever case is selected each frame, rather than one
-/// per case: only one can ever be visible, and a translucent quad per case would
-/// be twelve more objects to sort every frame for nothing.
+/// One entity, moved onto whichever case is selected each frame, rather than one
+/// per case: only one can ever be visible, and a second copy of every case would
+/// be eleven more objects to draw for nothing. It wears the shell's own mesh
+/// grown by [`OUTLINE_METRES`] on every side, drawn with its front faces culled,
+/// so what shows is the rim of it that pokes out past the case — a stroke that
+/// follows the case's silhouette from wherever the viewer is standing, and so
+/// follows the case as it is turned and tilted rather than being painted on it.
 #[derive(Component)]
-struct Halo {
-    /// True for the copy in the floor.
-    reflection: bool,
-}
+struct CaseOutline;
 
 /// Which case is currently centred / "selected".
 #[derive(Resource)]
@@ -797,9 +817,9 @@ fn main() {
             // result in the same frame or the drag lags a frame behind.
             rotate_selected_case,
             layout_cases,
-            // After the row has been laid out, so the glow sits on where the
+            // After the row has been laid out, so the outline sits on where the
             // selected case has actually reached rather than where it is going.
-            track_halo,
+            track_case_outline,
             update_hud,
             fade_hud,
             track_pointer,
@@ -934,10 +954,16 @@ struct ActionLabel(usize);
 #[derive(Component)]
 struct ActionIcon(usize);
 
-/// The rule under one of the actions: drawn, resized and recoloured by the same
-/// system that paints the labels, so a state cannot reach one and miss the other.
+/// An action's icon outline: the same shape grown, drawn behind the icon, and
+/// tinted by the same system that tints the icon itself, so a state cannot reach
+/// one of them and miss the other.
 #[derive(Component)]
-struct ActionRule(usize);
+struct ActionIconOutline(usize);
+
+/// One of the eight copies of an action's label, pushed out from it to make its
+/// stroke. Same deal: the system that paints a label paints these too.
+#[derive(Component)]
+struct ActionLabelOutline(usize);
 
 /// Where the keyboard or gamepad is in the action row.
 ///
@@ -968,44 +994,44 @@ const ACTION_FLASH: f32 = 0.14;
 /// What an action looks like in one state.
 ///
 /// There is no fill: a state shows in the colour of the label and icon, and in
-/// the thickness and colour of the rule under them. That is what the concept art
-/// offers, and it is also what lets four bare items read as one row without four
-/// boxes to sit in.
+/// the colour of the outline drawn round both of them. That is what the concept
+/// art offers — type and icons with a stroke round them rather than boxes to sit
+/// in — and it is also what lets four bare items read as one row.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ItemLook {
     /// Colour of the label and the icon.
     ink: Srgba,
-    /// Colour of the rule beneath the item.
-    rule: Srgba,
-    /// Thickness of that rule, in pixels. Zero at rest, so nothing is drawn.
-    rule_height: f32,
+    /// Colour of the stroke round the label and the icon. Fully transparent at
+    /// rest, which is what "no outline" means here.
+    outline: Srgba,
 }
 
-/// Resolve one action's state into an ink colour and a rule.
+/// Resolve one action's state into an ink colour and an outline colour.
 ///
-/// Four states, in order of precedence: pressed, focused, hovered, at rest —
-/// plus the primary action's own colour at rest. Pressed wins over everything,
-/// so clicking the item that already has the focus still reads as a press, and a
-/// rule is drawn for the three states a player needs feedback for and not for
-/// the fourth. Pure, so every state can be checked without a running interface.
+/// Four states, in order of precedence: pressed, focused, hovered, at rest — and
+/// the primary action, which wears the accent at rest. Pressed wins over
+/// everything, so clicking the item that already has the focus still reads as a
+/// press. The outline is what a player with a pad and no pointer has to go by,
+/// so focus gets the ring's own colour, a press gets the accent, and hover gets a
+/// paler version of the ring. Pure, so every state can be checked without a
+/// running interface.
 fn item_look(primary: bool, hovered: bool, focused: bool, pressed: bool) -> ItemLook {
-    let (ink, rule, rule_height) = if pressed {
-        (ITEM_INK_STRONG, ITEM_ACCENT, 3.0)
+    let (ink, outline) = if pressed {
+        (ITEM_INK_STRONG, OUTLINE_INK)
     } else if focused {
-        (ITEM_INK_STRONG, ITEM_RING, 2.0)
+        (ITEM_INK_STRONG, ITEM_RING)
     } else if hovered {
-        (ITEM_INK_STRONG, ITEM_RING.with_alpha(0.45), 1.5)
+        (ITEM_INK_STRONG, ITEM_RING.with_alpha(0.55))
     } else if primary {
-        (ITEM_ACCENT, ITEM_RING.with_alpha(0.0), 0.0)
+        // The primary action is the one the concept art draws in the accent, so
+        // its label wears that colour and the stroke round it is the same blue at
+        // low opacity: brighter than nothing, dimmer than a press.
+        (OUTLINE_INK, OUTLINE_INK.with_alpha(0.35))
     } else {
-        (ITEM_INK, ITEM_RING.with_alpha(0.0), 0.0)
+        (ITEM_INK, ITEM_RING.with_alpha(0.0))
     };
 
-    ItemLook {
-        ink,
-        rule,
-        rule_height,
-    }
+    ItemLook { ink, outline }
 }
 
 /// The next action in the row, wrapping at both ends. Pure, so the wrap can be
@@ -1121,43 +1147,69 @@ fn icon_texture(icon: Icon) -> Image {
     image
 }
 
-/// The glow around the selection: a soft blue radiance, brightest in the middle
-/// and nothing at all by the edge of its square.
+/// How much a case has to grow so that the outline round it is [`OUTLINE_METRES`]
+/// wide, as a multiplier on that case's own scale.
 ///
-/// Drawn rather than loaded, like the icons and the backdrop. It is used as an
-/// *emissive* map on a quad that sits behind the selected case, so the light
-/// spills around the case's silhouette without touching the artwork on the front
-/// of it, and the falloff reaches zero at a radius of 1 — inside the corners,
-/// which are at the square root of two — so the quad has no visible edge.
-fn halo_texture(size: u32) -> Image {
-    let mut data = vec![0u8; (size * size * 4) as usize];
+/// Per axis rather than one number for all three. A case is 1.35 x 1.90 x 0.14 m,
+/// so growing all three by the same 6% would lay eight centimetres of outline
+/// across the front and back and five millimetres along the edges. Adding a fixed
+/// distance to each half extent means multiplying each axis by
+/// `1 + 2 * OUTLINE_METRES / extent`, which is what this works out. Pure, so the
+/// arithmetic can be checked without a renderer to look at.
+fn outline_scale(case_scale: Vec3) -> Vec3 {
+    Vec3::new(
+        1.0 + 2.0 * OUTLINE_METRES / (CASE_W * case_scale.x),
+        1.0 + 2.0 * OUTLINE_METRES / (CASE_H * case_scale.y),
+        1.0 + 2.0 * OUTLINE_METRES / (CASE_D * case_scale.z),
+    )
+}
 
-    for y in 0..size {
-        for x in 0..size {
-            let u = (x as f32 + 0.5) / size as f32 * 2.0 - 1.0;
-            let v = (y as f32 + 0.5) / size as f32 * 2.0 - 1.0;
-            let falloff = (1.0 - (u * u + v * v).sqrt())
-                .clamp(0.0, 1.0)
-                .powf(HALO_FALLOFF);
+/// The outline round one icon: the same shape as [`icon_texture`], grown by
+/// [`ICON_OUTLINE_PX`] on every side.
+///
+/// Drawn into a texture the size of the box the icon will be shown in, with the
+/// shape shrunk to the icon's own size inside it, so the outline reaches the edge
+/// of its texture and no further. The icons are masks drawn from maths, which is
+/// what makes this cheap: no second render pass and no shader, just the same
+/// `contains` asked about nine points — the pixel and eight around it — instead
+/// of one.
+fn icon_outline_texture(icon: Icon) -> Image {
+    const SIZE: u32 = 32;
+    // The box the outline is shown in, and so how much smaller the shape has to
+    // be drawn inside it to leave room for the growth.
+    let shown = ICON_SIZE + 2.0 * ICON_OUTLINE_PX;
+    let shrunk = shown / ICON_SIZE;
+    // The radius of the disc of samples, in this texture's -1..1 units.
+    let radius = ICON_OUTLINE_PX * 2.0 / shown;
+    let mut data = vec![0u8; (SIZE * SIZE * 4) as usize];
 
-            let index = ((y * size + x) * 4) as usize;
-            for (channel, value) in [HALO_COLOUR.x, HALO_COLOUR.y, HALO_COLOUR.z]
-                .into_iter()
-                .enumerate()
-            {
-                data[index + channel] = (value * falloff * 255.0).round() as u8;
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let u = (x as f32 + 0.5) / SIZE as f32 * 2.0 - 1.0;
+            let v = (y as f32 + 0.5) / SIZE as f32 * 2.0 - 1.0;
+
+            // This pixel, and eight more on a ring round it: the outline is the
+            // union of the shape and those eight copies of it, which is what
+            // grows it. A union rather than an average — averaging the samples
+            // gave a rim that faded out instead of a stroke, and it is the shape's
+            // own anti-aliased edge, drawn on top of this, that keeps the inner
+            // boundary smooth.
+            let mut covered = icon.contains(u * shrunk, v * shrunk);
+            for (ox, oy) in TEXT_OUTLINE_OFFSETS {
+                covered |= icon.contains((u + ox * radius) * shrunk, (v + oy * radius) * shrunk);
             }
-            // Opaque: the shape is carried by the colour, because an additive
-            // blend multiplies the colour by the alpha and then leaves the frame
-            // behind it alone.
-            data[index + 3] = 255;
+
+            let index = ((y * SIZE + x) * 4) as usize;
+            // White, like the icon: the colour comes from the node's tint.
+            data[index..index + 3].fill(255);
+            data[index + 3] = if covered { 255 } else { 0 };
         }
     }
 
     let mut image = Image::new(
         Extent3d {
-            width: size,
-            height: size,
+            width: SIZE,
+            height: SIZE,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
@@ -1167,6 +1219,54 @@ fn halo_texture(size: u32) -> Image {
     );
     image.sampler = smooth_sampler();
     image
+}
+
+/// Spawn one line of the title card: the words, and a copy of them pushed out in
+/// each of eight directions behind them, which is the stroke round the glyphs.
+///
+/// The copies carry the same [`HudPart`] as the words and their own [`HudInk`],
+/// so the systems that swap the card's text and fade it in reach them without
+/// having to know they exist.
+fn spawn_card_line(
+    parent: &mut ChildBuilder<'_>,
+    font: Handle<Font>,
+    size: f32,
+    ink: Srgba,
+    outline: Srgba,
+    part: HudPart,
+) {
+    parent.spawn(Node::default()).with_children(|words| {
+        for (ox, oy) in TEXT_OUTLINE_OFFSETS {
+            words.spawn((
+                Text::new(""),
+                TextFont {
+                    font: font.clone(),
+                    font_size: size,
+                    ..default()
+                },
+                TextColor(outline.into()),
+                HudInk(outline.into()),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(ox * TEXT_OUTLINE_PX),
+                    top: Val::Px(oy * TEXT_OUTLINE_PX),
+                    ..default()
+                },
+                part,
+            ));
+        }
+        words.spawn((
+            Text::new(""),
+            TextFont {
+                font,
+                font_size: size,
+                ..default()
+            },
+            TextColor(ink.into()),
+            HudInk(ink.into()),
+            part,
+        ));
+    });
 }
 
 /// Spawn the case row, lighting, a floor and the camera.
@@ -1242,48 +1342,38 @@ fn setup(
         }
     }
 
-    // The glow around the selection, and its copy in the floor. A flat quad, so
-    // it faces the camera without being re-oriented every frame, and larger than
-    // the case times `HALO_SPAN` so the light spills out around its edges.
-    let halo = images.add(halo_texture(256));
-    for reflection in [false, true] {
-        let brightness = if reflection { HALO_REFLECTION } else { 1.0 };
-        commands.spawn((
-            Mesh3d(
-                meshes.add(
-                    Plane3d::default()
-                        .mesh()
-                        .size(CASE_W * HALO_SPAN, CASE_H * HALO_SPAN),
-                ),
-            ),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                // Black, so the quad contributes only its own light, with no
-                // specular at all: this is a glow, and a lit surface would put a
-                // highlight on it.
-                base_color: Color::BLACK,
-                reflectance: 0.0,
-                perceptual_roughness: 1.0,
-                emissive: LinearRgba::rgb(
-                    HALO_EMISSIVE.red * brightness,
-                    HALO_EMISSIVE.green * brightness,
-                    HALO_EMISSIVE.blue * brightness,
-                ),
-                emissive_texture: Some(halo.clone()),
-                // The one blend mode that adds: everything behind the glow keeps
-                // its brightness and the glow is laid over the top of it.
-                alpha_mode: AlphaMode::Add,
-                cull_mode: None,
-                double_sided: true,
-                ..default()
-            })),
-            // A `Plane3d` lies flat and faces up; this turns it to face the
-            // camera. `track_halo` moves this and never touches its rotation.
-            Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
-            Halo { reflection },
-            NotShadowCaster,
-            NotShadowReceiver,
-        ));
-    }
+    // The outline round the selection: the shell's own mesh, grown a little and
+    // drawn with its front faces culled, so the only part of it that survives is
+    // the rim poking out past the case. One entity, moved onto whichever case is
+    // selected each frame (see `track_case_outline`), and it is the case's own
+    // silhouette the rim follows — which is what makes it look right as the case
+    // is turned and tilted, rather than being a border painted on the front of
+    // the artwork.
+    commands.spawn((
+        Mesh3d(case.shell.clone()),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            // Black with an emissive colour rather than an unlit blue: an unlit
+            // surface never reaches the emissive term, and it is the emissive
+            // term that lifts the outline above 1.0 where the bloom pass can
+            // catch it. No reflectance and a flat roughness, so the only thing
+            // this surface can contribute is its own light.
+            base_color: Color::BLACK,
+            reflectance: 0.0,
+            perceptual_roughness: 1.0,
+            emissive: OUTLINE_EMISSIVE,
+            // Culling the front faces is the whole trick, and it is why this is
+            // not double sided: the grown shell's front faces would hide the case
+            // behind a sheet of blue, and its back faces are what is left showing
+            // round the outside.
+            cull_mode: Some(Face::Front),
+            double_sided: false,
+            ..default()
+        })),
+        Transform::default(),
+        CaseOutline,
+        NotShadowCaster,
+        NotShadowReceiver,
+    ));
 
     // Ambient, high and cool but almost neutral. It used to be a saturated blue
     // at (0.42, 0.52, 0.90), and ambient light multiplies the albedo, so a blue
@@ -1512,45 +1602,41 @@ fn setup(
             ..default()
         })
         .with_children(|panel| {
-            panel.spawn((
-                Text::new(""),
-                TextFont {
-                    font: heading.clone(),
-                    // Measured off the concept art, and then off the shipped
-                    // font: its title occupies 259x28 px of a 1280x720 frame, and
-                    // "Star Fox Adventures" in Poppins Bold at 25 px measures
-                    // 258.5 px. At the 30 px this used to be it came out 310 px —
-                    // 20% wide, and the widest title ("Tiger Woods PGA Tour
-                    // 2003") 419 px.
-                    font_size: 25.0,
-                    ..default()
-                },
-                // A hair off white, so it sits in the concept art's blue cast.
-                TextColor(Color::srgb(0.94, 0.96, 1.0)),
-                HudInk(Color::srgb(0.94, 0.96, 1.0)),
+            // The title and the line under it, each with the scrim's own colour
+            // as the stroke round the glyphs: this card sits over the reflection
+            // of the selected case, and a dark rim round the letters is what
+            // separates the two where the reflection is bright.
+            //
+            // The title's size is measured twice over: concept-art/1.png gives a
+            // title block 259 x 28 px of a 1280x720 frame, and "Star Fox
+            // Adventures" in Poppins Bold at 25 px measures 258.5 px. At the 30 px
+            // this used to be it came out 310 px — 20% wide, and the widest title
+            // ("Tiger Woods PGA Tour 2003") 419 px.
+            const TITLE_INK: Srgba = Srgba::new(0.94, 0.96, 1.0, 1.0);
+            // Dimmer than the title, the way the bottom of the interface measures
+            // in the concept art, but still clear of AA over the reflection.
+            const META_INK: Srgba = Srgba::new(0.78, 0.83, 0.97, 1.0);
+            spawn_card_line(
+                panel,
+                heading.clone(),
+                25.0,
+                TITLE_INK,
+                SCRIM_INK,
                 HudPart::Title,
-            ));
-            panel.spawn((
-                Text::new(""),
-                TextFont {
-                    font: body.clone(),
-                    font_size: 17.0,
-                    ..default()
-                },
-                // The bottom of the interface is dimmer than the top in the
-                // concept art, which reads as the selection leading the eye —
-                // but not so dim that it disappears over artwork. This line sits
-                // straight on top of the selected case's reflection, so it is
-                // bright enough to clear AA even against that.
-                TextColor(Color::srgb(0.78, 0.83, 0.97)),
-                HudInk(Color::srgb(0.78, 0.83, 0.97)),
+            );
+            spawn_card_line(
+                panel,
+                body.clone(),
+                17.0,
+                META_INK,
+                SCRIM_INK,
                 HudPart::Meta,
-            ));
+            );
 
             // The action row: four items of one size, evenly spaced, with a
             // hairline rule between each pair. No fill and no rounded box —
             // concept-art/1.png draws the actions as bare icon-and-label pairs on
-            // the scrim, divided by vertical rules, and a action around each one
+            // the scrim, divided by vertical rules, and a pill around each one
             // read as four buttons floating over the artwork.
             //
             // One width for all four, with the contents packed to the left, so
@@ -1559,14 +1645,17 @@ fn setup(
             // 0.122 of the frame width, which is 156 px at 1280 and is what
             // 140 + 7.5 + 1 + 7.5 comes to. The widths are not guesses — 13 px
             // Poppins renders the longest label, "Add to Favorites", at 104.9 px,
-            // so 140 px leaves 4 px of slack for it.
+            // so 140 px has room for it after the 6 px of padding, the 22 px
+            // icon box and the 7 px gap.
             const ITEM_WIDTH: f32 = 140.0;
             const ITEM_HEIGHT: f32 = 26.0;
             const ITEM_GAP: f32 = 7.5;
-            const ICON_SIZE: f32 = 18.0;
             const LABEL_SIZE: f32 = 13.0;
             const SEPARATOR_WIDTH: f32 = 1.0;
             const SEPARATOR_HEIGHT: f32 = 20.0;
+            // The box an icon and its outline are drawn in: 18 px of icon with
+            // `ICON_OUTLINE_PX` of outline on each side of it.
+            const ICON_BOX: f32 = ICON_SIZE + 2.0 * ICON_OUTLINE_PX;
             panel
                 .spawn(Node {
                     flex_direction: FlexDirection::Row,
@@ -1607,48 +1696,84 @@ fn setup(
                             },
                         ))
                         .with_children(|item| {
-                            // The rule sits inside the item, along its bottom
-                            // edge: nothing is drawn at rest, and a hover, the
-                            // focus or a press has somewhere to show that costs
-                            // no box. Absolute, so it takes no space in the row
-                            // and the label stays vertically centred.
-                            item.spawn((
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    left: Val::Px(0.0),
-                                    right: Val::Px(0.0),
-                                    bottom: Val::Px(0.0),
-                                    height: Val::Px(look.rule_height),
-                                    ..default()
-                                },
-                                BackgroundColor(look.rule.into()),
-                                ActionRule(index),
-                            ));
-                            // The icon is a white mask tinted to the label's
-                            // colour, so the pair reads as one piece of type.
-                            item.spawn((
-                                ImageNode {
-                                    image: images.add(icon_texture(*icon)),
-                                    color: look.ink.into(),
-                                    ..default()
-                                },
-                                Node {
-                                    width: Val::Px(ICON_SIZE),
-                                    height: Val::Px(ICON_SIZE),
-                                    ..default()
-                                },
-                                ActionIcon(index),
-                            ));
-                            item.spawn((
-                                Text::new(*label),
-                                TextFont {
-                                    font: body.clone(),
-                                    font_size: LABEL_SIZE,
-                                    ..default()
-                                },
-                                TextColor(look.ink.into()),
-                                ActionLabel(index),
-                            ));
+                            // The icon, with its outline drawn behind it: the
+                            // outline is the same shape grown by
+                            // `ICON_OUTLINE_PX`, and the icon sits inside the box
+                            // that growth needs.
+                            item.spawn(Node {
+                                width: Val::Px(ICON_BOX),
+                                height: Val::Px(ICON_BOX),
+                                ..default()
+                            })
+                            .with_children(|icon_box| {
+                                icon_box.spawn((
+                                    ImageNode {
+                                        image: images.add(icon_outline_texture(*icon)),
+                                        color: look.outline.into(),
+                                        ..default()
+                                    },
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        left: Val::Px(0.0),
+                                        top: Val::Px(0.0),
+                                        width: Val::Px(ICON_BOX),
+                                        height: Val::Px(ICON_BOX),
+                                        ..default()
+                                    },
+                                    ActionIconOutline(index),
+                                ));
+                                icon_box.spawn((
+                                    ImageNode {
+                                        image: images.add(icon_texture(*icon)),
+                                        color: look.ink.into(),
+                                        ..default()
+                                    },
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        left: Val::Px(ICON_OUTLINE_PX),
+                                        top: Val::Px(ICON_OUTLINE_PX),
+                                        width: Val::Px(ICON_SIZE),
+                                        height: Val::Px(ICON_SIZE),
+                                        ..default()
+                                    },
+                                    ActionIcon(index),
+                                ));
+                            });
+
+                            // The label, and a copy of it pushed out in each of
+                            // eight directions behind it. Bevy 0.15 has no text
+                            // stroke, so that ring of copies is the stroke — which
+                            // is why one label is nine text nodes.
+                            item.spawn(Node::default()).with_children(|words| {
+                                for (ox, oy) in TEXT_OUTLINE_OFFSETS {
+                                    words.spawn((
+                                        Text::new(*label),
+                                        TextFont {
+                                            font: body.clone(),
+                                            font_size: LABEL_SIZE,
+                                            ..default()
+                                        },
+                                        TextColor(look.outline.into()),
+                                        Node {
+                                            position_type: PositionType::Absolute,
+                                            left: Val::Px(ox * TEXT_OUTLINE_PX),
+                                            top: Val::Px(oy * TEXT_OUTLINE_PX),
+                                            ..default()
+                                        },
+                                        ActionLabelOutline(index),
+                                    ));
+                                }
+                                words.spawn((
+                                    Text::new(*label),
+                                    TextFont {
+                                        font: body.clone(),
+                                        font_size: LABEL_SIZE,
+                                        ..default()
+                                    },
+                                    TextColor(look.ink.into()),
+                                    ActionLabel(index),
+                                ));
+                            });
                         });
                     }
                 });
@@ -2254,16 +2379,16 @@ fn layout_cases(
     }
 }
 
-/// Put the glow on the selected case, and its copy in the floor.
+/// Put the outline on whichever case is selected.
 ///
-/// It follows the case's *eased* transform rather than its target, so the glow
-/// travels with the row instead of arriving ahead of it, and it only ever writes
-/// the translation and the scale — the rotation that turns the quad to face the
-/// camera is the one it was spawned with.
-fn track_halo(
+/// It follows the case's *eased* transform rather than its target, so the outline
+/// travels with the row instead of arriving ahead of it, and it borrows the
+/// case's scale so that the stroke stays the width [`OUTLINE_METRES`] asks for
+/// whatever the fan has done to the size of that case.
+fn track_case_outline(
     selection: Res<Selection>,
     cases: Query<(&CaseItem, &Transform)>,
-    mut halos: Query<(&Halo, &mut Transform), Without<CaseItem>>,
+    mut outline: Query<&mut Transform, (With<CaseOutline>, Without<CaseItem>)>,
 ) {
     let Some((_, case)) = cases
         .iter()
@@ -2272,15 +2397,10 @@ fn track_halo(
         return;
     };
 
-    for (halo, mut transform) in &mut halos {
-        // Behind the case, so the case's own silhouette cuts the middle out of
-        // the glow and only the spill around its edges shows.
-        let mut centre = case.translation - Vec3::Z * (HALO_DEPTH * case.scale.x);
-        if halo.reflection {
-            centre.y = 2.0 * FLOOR_Y - centre.y;
-        }
-        transform.translation = centre;
-        transform.scale = case.scale;
+    for mut transform in &mut outline {
+        transform.translation = case.translation;
+        transform.rotation = case.rotation;
+        transform.scale = case.scale * outline_scale(case.scale);
     }
 }
 
@@ -2399,9 +2519,10 @@ fn action_row_input(
 fn apply_action_row(
     row: Res<ActionRow>,
     pointer: Res<PointerOn>,
-    mut labels: Query<(&ActionLabel, &mut TextColor)>,
-    mut icons: Query<(&ActionIcon, &mut ImageNode)>,
-    mut rules: Query<(&ActionRule, &mut Node, &mut BackgroundColor)>,
+    mut labels: Query<(&ActionLabel, &mut TextColor), Without<ActionLabelOutline>>,
+    mut icons: Query<(&ActionIcon, &mut ImageNode), Without<ActionIconOutline>>,
+    mut label_outlines: Query<(&ActionLabelOutline, &mut TextColor), Without<ActionLabel>>,
+    mut icon_outlines: Query<(&ActionIconOutline, &mut ImageNode), Without<ActionIcon>>,
 ) {
     let look = |index: usize| -> ItemLook {
         let pressed = pointer.pressed == Some(index)
@@ -2419,10 +2540,11 @@ fn apply_action_row(
     for (icon, mut image) in &mut icons {
         image.color = look(icon.0).ink.into();
     }
-    for (rule, mut node, mut colour) in &mut rules {
-        let look = look(rule.0);
-        node.height = Val::Px(look.rule_height);
-        colour.0 = look.rule.into();
+    for (outline, mut text) in &mut label_outlines {
+        text.0 = look(outline.0).outline.into();
+    }
+    for (outline, mut image) in &mut icon_outlines {
+        image.color = look(outline.0).outline.into();
     }
 }
 
@@ -2940,13 +3062,13 @@ mod tests {
         let primary = item_look(true, false, false, false);
         let looks = [rest, hovered, focused, pressed, primary];
 
-        // With no fill to change, the ink and the rule underneath together have
+        // With no fill to change, the ink and the outline round it together have
         // to say what the pointer and the pad are doing, and no two states may
         // look alike.
         for (first, a) in looks.iter().enumerate() {
             for (second, b) in looks.iter().enumerate() {
                 assert!(
-                    first == second || a.ink != b.ink || a.rule_height != b.rule_height,
+                    first == second || a.ink != b.ink || a.outline != b.outline,
                     "states {first} and {second} look the same: {a:?} and {b:?}"
                 );
             }
@@ -2955,17 +3077,18 @@ mod tests {
         // Pressing wins over everything, so clicking the item that already has
         // the focus still reads as a press.
         assert_eq!(pressed.ink, ITEM_INK_STRONG);
-        assert_eq!(pressed.rule, ITEM_ACCENT);
-        assert_eq!(item_look(true, true, true, true).rule, ITEM_ACCENT);
+        assert_eq!(pressed.outline, OUTLINE_INK);
+        assert_eq!(item_look(true, true, true, true).outline, OUTLINE_INK);
 
-        // Nothing is drawn under an item at rest, which is what "no bubbles"
-        // means, and the focus and a press get a rule thick enough to see.
-        assert_eq!(rest.rule_height, 0.0);
-        assert_eq!(primary.rule_height, 0.0);
-        assert!(hovered.rule_height > 0.0);
-        assert!(focused.rule_height > hovered.rule_height);
-        assert!(pressed.rule_height > focused.rule_height);
-        assert!(focused.rule.alpha > hovered.rule.alpha);
+        // Nothing at all is drawn round an item at rest, which is what "no
+        // bubbles" comes to; the primary action wears the accent, faintly; and
+        // the three states a player needs feedback for are all more definite
+        // than that, in the order a player would expect them.
+        assert_eq!(rest.outline.alpha, 0.0);
+        assert!(primary.outline.alpha > 0.0, "the primary has no outline");
+        assert!(hovered.outline.alpha > 0.0 && hovered.outline.alpha < focused.outline.alpha);
+        assert!(focused.outline.alpha > primary.outline.alpha);
+        assert!(pressed.outline.alpha > primary.outline.alpha);
 
         // Legibility: every ink clears AA (4.5:1) against the scrim, which is
         // what a label sits on now that the fills are gone. That is the scrim's
@@ -3218,43 +3341,78 @@ mod tests {
     }
 
     #[test]
-    fn the_glow_is_brightest_in_the_middle_and_clear_at_its_edges() {
-        let image = halo_texture(64);
-        assert_eq!(image.texture_descriptor.size.width, 64);
-        assert_eq!(image.texture_descriptor.size.height, 64);
-        let pixels = image.data.as_chunks::<4>().0;
-        let at = |x: usize, y: usize| pixels[y * 64 + x];
+    fn the_outline_is_the_same_width_all_the_way_round() {
+        // What the grown shell adds to the case, in metres: it has to come out at
+        // twice OUTLINE_METRES — that much on each half extent — on every axis,
+        // which is the whole reason the scale is worked out one axis at a time. A
+        // single number for all three would lay centimetres of outline across the
+        // front and back of a case and millimetres along its edges.
+        for scale in [Vec3::splat(CASE_SCALE), Vec3::splat(CASE_SCALE * 0.6)] {
+            let grown = scale * outline_scale(scale);
+            // Each axis in turn: the case's own extent, the scale the fan gave it,
+            // and the scale its outline wears.
+            for (extent, plain, outlined) in [
+                (CASE_W, scale.x, grown.x),
+                (CASE_H, scale.y, grown.y),
+                (CASE_D, scale.z, grown.z),
+            ] {
+                let added = extent * outlined - extent * plain;
+                assert!(
+                    (added - 2.0 * OUTLINE_METRES).abs() < 1e-5,
+                    "the outline is {added:.5} m across, not {}",
+                    2.0 * OUTLINE_METRES
+                );
+            }
+        }
 
-        // Brightest in the middle — where the case itself covers it — so what is
-        // ever seen of this quad is the spill around the case's edges.
-        let centre = at(32, 32);
-        assert!(centre[2] > 200, "the middle is dim: {centre:?}");
+        // And the three axes are the right way round: the thin one needs the most
+        // growth to gain the same millimetres, and the wide one the least.
+        let scale = Vec3::splat(CASE_SCALE);
+        let grown = scale * outline_scale(scale);
+        assert!(grown.z > grown.x, "the thin axis should grow the most");
+        assert!(grown.x > grown.y, "and the wide one more than the tall one");
+    }
+
+    #[test]
+    fn an_icon_outline_grows_the_icon_by_its_own_thickness() {
+        const SIDE: usize = 32;
+        const BOX: f32 = ICON_SIZE + 2.0 * ICON_OUTLINE_PX;
+        let fill = icon_texture(Icon::Details);
+        let outline = icon_outline_texture(Icon::Details);
+        let fill = fill.data.as_chunks::<4>().0;
+        let outline = outline.data.as_chunks::<4>().0;
+
+        // How far the shape reaches from the middle of its texture, in texture
+        // pixels. Both textures are 32 px across, but they are shown over boxes of
+        // different sizes, so the two have to be brought onto the screen before
+        // they can be compared: a texture pixel is 18/32 of a screen pixel on the
+        // icon and 22/32 on its outline.
+        let middle = SIDE as f32 / 2.0;
+        let reach = |pixels: &[[u8; 4]]| {
+            let mut farthest = 0.0f32;
+            for (i, pixel) in pixels.iter().enumerate() {
+                if pixel[3] > 8 {
+                    let (x, y) = (i % SIDE, i / SIDE);
+                    farthest = farthest
+                        .max((x as f32 + 0.5 - middle).abs())
+                        .max((y as f32 + 0.5 - middle).abs());
+                }
+            }
+            farthest
+        };
+        let grown = reach(outline) / SIDE as f32 * BOX - reach(fill) / SIDE as f32 * ICON_SIZE;
         assert!(
-            centre[2] > centre[0],
-            "the middle should be blue: {centre:?}"
+            (grown - ICON_OUTLINE_PX).abs() < 0.5,
+            "the outline grew the icon by {grown:.2} px, not {ICON_OUTLINE_PX}"
         );
 
-        // All but nothing at the edge: the falloff reaches exactly zero at a
-        // radius of 1, and that falls between the last pixel and the corner, so
-        // what is left on the boundary is a couple of levels of 255 rather than
-        // nothing. Invisible either way, and the corners are clear outright.
-        for edge in [at(0, 32), at(63, 32), at(32, 0), at(32, 63)] {
-            assert!(edge[2] <= 4, "the glow reaches its edge: {edge:?}");
-        }
-        for corner in [at(0, 0), at(63, 63)] {
-            assert_eq!(
-                corner,
-                [0, 0, 0, 255],
-                "the glow reaches a corner: {corner:?}"
-            );
-        }
-
-        // And it falls the whole way out, never brightening again on the way.
-        let mut previous = 0u8;
-        for x in 0..=32 {
-            let value = at(x, 32)[2];
-            assert!(value >= previous, "the falloff turns back up at x {x}");
-            previous = value;
+        // Growing a shape can only cover more of it, and the corners stay clear:
+        // the grown shape just reaches the edge of its own texture, which is what
+        // stops the outline being cropped.
+        let covered = |pixels: &[[u8; 4]]| pixels.iter().filter(|pixel| pixel[3] > 128).count();
+        assert!(covered(outline) > covered(fill));
+        for corner in [0, SIDE - 1, (SIDE - 1) * SIDE, SIDE * SIDE - 1] {
+            assert_eq!(outline[corner][3], 0, "the outline reaches a corner");
         }
     }
 

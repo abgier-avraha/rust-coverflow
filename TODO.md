@@ -207,12 +207,20 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
       all four, an 18 px icon and a 13 px label on a 156 px pitch, which is the
       concept art's own 0.122 of the frame width. The widths come from the shipped
       font: "Add to Favorites" at 13 px Poppins measures 104.9 px
-- [x] **(M)** A glow around the selected case, as the concept art has: a radial
-      emissive gradient on a quad behind it, blended additively (Bevy's
-      `AlphaMode::Add`, which is the one mode that really adds) with a mirrored,
-      dimmer copy in the floor. Measured by rebuilding with the emissive at zero
-      and subtracting: the space above the selection is 8.1 of 255 brighter,
-      peaking at 45, and its reflection 3.0
+- [x] **(M)** An outline round the selected case rather than a halo: the shell's
+      own mesh grown by 0.025 m with its front faces culled, so what shows is the
+      rim poking past the case — a stroke that follows the case's silhouette from
+      wherever the viewer is, and so follows the case as it is turned and tilted.
+      Grown one axis at a time, because a single multiplier would lay centimetres
+      of outline across the front of a case and millimetres along its edges.
+      Measured across the case's left edge: 72, 113, 192, 230, 230, 87 and then
+      the artwork, against the halo it replaced, which ramped 140, 145, 149, 151,
+      135 and washed into it
+- [x] **(M)** The same stroke on text and icons: a dark rim round the title and
+      the meta line, and the accent colour round the focused action's label and
+      icon. Bevy 0.15 has no text stroke, so a label is nine text nodes — the fill
+      and eight copies pushed out round it — and an icon's is the same shape grown
+      by two pixels in its own texture, with the icon drawn on top
 - [x] **(M)** The mouse wheel scrolls the library, one case per notch, keeping the
       fraction of a notch so a touchpad's smaller deltas add up, and capped at
       three cases a frame
