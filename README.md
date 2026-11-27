@@ -144,17 +144,28 @@ The look follows `concept-art/1.png`:
   (`case_layout`). The sideways offset and the turn both stop at
   `ARC_MAX_ANGLE`; past that a case only recedes, so a long library never wraps
   around behind the camera. `case_layout` is pure, so this is unit-tested.
+* **Composition** — the row is sized so that the tallest case occupies the same
+  band of the frame as it does in the concept art. Measured with
+  `scripts/measure_coverflow.py`: the concept's cases start 13.8% down the frame
+  and stand on a floor line at 58.7%, a band 44.8% of the frame tall; here they
+  start at 13.5% and stand at 57.2%, a band 43.8% tall. The gap underneath is
+  what the title card and the action row live in.
+* **Selection stands forward** — the selected case sits `SELECT_FORWARD` (0.45 m)
+  in front of the arc. A case turned by hand sweeps a circle of its own diagonal,
+  0.68 m, which is wider than the gap between neighbours; on the arc its corners
+  went straight through the case beside it as soon as it was turned. A sweep test
+  (`a_turned_case_never_cuts_into_its_neighbours`) checks every angle from -180°
+  to 180° against the first neighbour.
 * **How many cases fit** — the fan is laid out in world units, and both a case's
   size in pixels and the spacing between cases come from the camera's field of
   view rather than from the window, so a wider window reveals more of the same
-  fan at the same sizes. That only holds while the fan is still spreading past
-  the edge of the view: a case past `ARC_MAX_ANGLE` stops moving sideways and
-  hides directly behind its neighbour, so a limit that arrives too early pins the
-  visible count whatever the window does — 1.15 rad pinned it at seven. The limit
-  is now 2.45 rad (140°), which is past the edge of a 16:9 window and lets the
-  whole twelve show: `visible_cases` works out the count for an aspect ratio, the
-  startup log reports it for the window you actually have, and a test holds both
-  ends of it (6 cases at 4:3, all 12 at 16:9).
+  fan at the same sizes. The fan's own limit caps it: past `ARC_MAX_ANGLE` cases
+  stop moving outwards, recede, and hide behind the case in front of them, which
+  is why the count stops there. `visible_cases` reports **11 of the 12** in a
+  16:9 window — the selection, five either side, the outermost a sliver at the
+  frame's edge, which is what concept-art/1.png shows — and 5 in a 4:3 one. The
+  startup log prints the count for the window you actually have, and a test holds
+  both ends.
 * **Mirror floor** — every case has a second, mirrored copy sitting under a
   translucent dark sheet (`reflect_in_floor`, `spawn_case`). The copies are
   flipped in Y, which is why the case materials are double sided, and they
@@ -192,6 +203,19 @@ The look follows `concept-art/1.png`:
   `Game`) and four action pills. Every dynamic piece goes through the `HudPart`
   enum, so one system updates all of it. The pills are decoration: nothing is
   wired up yet.
+* **Action row** — Play, Details, Settings and Add to Favorites are built to one
+  set of measurements: one width, one height, one 20 px icon slot, one gap
+  between icon and label, and one gap between pills, packed to the left so the
+  four icons line up in a column of even spacing rather than drifting with the
+  length of each label. That is the arrangement concept-art/1.png uses — its
+  icons sit evenly 0.122 of the frame width apart — so this is the same idea at
+  the width the longest label needs. Their icons — a play triangle, an info
+  mark, a gear and a star — are drawn procedurally into 64x64 masks
+  (`icon_texture`), the same way the backdrop is drawn, so they need no image
+  assets and no text glyphs the font might not carry. A test checks that all four
+  fill a similar area and keep their corners clear, because four icons drawn from
+  four different bits of maths is exactly the sort of thing that silently comes
+  out as a blob.
 
 ### Menu typeface
 
@@ -234,6 +258,24 @@ number: the cases themselves reach into the margins and are both bright and
 detailed, so on a screenshot it reports the coverflow along with the interface,
 and on the concept art it also picks up the backdrop's own band of light. Read
 the numbers with that in mind and it still beats guessing.
+
+### Measuring the row
+
+`scripts/measure_coverflow.py` does the same for the 3D half of the frame: the
+top of the tallest case, the floor line it stands on, how much of the frame's
+width the row occupies, and how wide the selection is — again as fractions, so a
+1672x941 concept art and a 1280x720 screenshot compare directly.
+
+The floor line is found as the steepest drop in the middle column's brightness
+after the case's peak, which is the boundary between the case and its dimmer
+reflection; the row's extent comes from how much brighter each column's case band
+is than the empty backdrop above it, which is far steadier than looking for
+edges — the artwork is full of edges and the thin end of the row is not.
+
+What it deliberately does not do is count the cases. Packed in a coverflow their
+edges touch and their far ends sit within a few pixels of each other, so the
+count comes from `visible_cases` — logged at startup and pinned by a test —
+rather than from the pixels.
 
 ## Box art
 
@@ -299,7 +341,7 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | `→` / `D` | Scroll right (next game) |
 | `←` / `A` | Scroll left (previous game) |
 | Left mouse + drag | Turn the selected case: sideways to swing its spine and back into view, up and down to tilt it. The turn is kept until another case is selected, and is clamped to half a turn each way |
-| Right stick | Turn the selected case, to the same limits as the drag. Turning and tilting run at the **same rate**; tilt is **inverted** against the mouse, so pushing up leans the case back |
+| Right stick | Turn the selected case, to the same limits as the drag. Turning and tilting run at the **same rate**, and pushing up leans the case back the same way dragging up does |
 | D-pad left/right | Scroll (one step per press) |
 | Left stick | Scroll (one step per push past the deadzone) |
 | `F11` | Toggle borderless fullscreen |
@@ -307,6 +349,10 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | `--capture [secs]` | CLI flag: save a frame to `shot.png` (next to the exe) and print the frame rate once a second |
 | `--assets <dir>` | CLI flag: use a different assets root |
 | `--help` | CLI flag: print usage |
+
+The app opens on the **middle** of the library rather than the first game, so the
+first frame shows the row the way it is designed to look — cases either side of
+the selection. `Selection`'s `Default` is where that is set.
 
 ## Debug overlay & vsync
 
@@ -331,8 +377,9 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 32 tests: geometry, coverflow layout and how much of it fits,
-                  #            drag and stick maths, frame-rate independence,
+cargo test-host   # 35 tests: geometry, coverflow layout and how much of it fits,
+                  #            how much of it the camera can see, the action row's
+                  #            icons, drag and stick maths, frame-rate independence,
                   #            asset lookup
 cargo lint        # clippy against the Windows target, and it is expected to be clean
 cargo fmt

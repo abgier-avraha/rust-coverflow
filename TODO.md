@@ -177,6 +177,24 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
 - [x] **(S)** `scripts/measure_hud.py`, which reports an interface's element boxes
       as fractions of the frame so a screenshot and the concept art can be
       compared directly
+- [x] **(S)** `scripts/measure_coverflow.py`, which does the same for the row
+      itself: the case band, the floor line, how much of the width it fills and
+      how wide the selection is
+- [x] **(M)** The coverflow is smaller, matching concept-art/1.png: its cases
+      start 13.8% down the frame and stand on a floor line at 58.7% (band 44.8%
+      of the frame), against 13.5% and 57.2% (43.8%) here. That is what gives the
+      title card and the action row room underneath instead of overlapping them
+- [x] **(M)** Vertically inverted the mouse drag, so dragging up leans a case back
+      and the mouse agrees with the right stick rather than fighting it
+- [x] **(M)** The selected case stands `SELECT_FORWARD` in front of the arc, so a
+      case turned by hand sweeps past its neighbours instead of through them.
+      Swept over every angle in a test
+- [x] **(M)** The row is spread wider (arc radius 4.6 -> 9.0 m, step 0.20 -> 0.14)
+      so it reaches the edges of the frame rather than piling up beside the
+      selection, and shows 11 of the 12 cases in 16:9 — the count in the concept
+      art — instead of all twelve bunched into the middle
+- [x] **(S)** The four action buttons share one size, one icon slot and one gap,
+      with procedurally drawn play / details / settings / star icons
 - [x] **(M)** Confirm shadows land correctly on the "shelf" plane
 - [ ] **(M)** Custom shader hook (per brief: extend a Bevy material) — spike
       at least one custom shader to prove the pipeline is open

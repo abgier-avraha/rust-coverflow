@@ -13,13 +13,19 @@ WHAT THIS IS
   The cases either side of the selected one are slightly out of focus, and the
   debug readout (F3) is in monospace.
 
+  It opens on the middle of the library, so you start with cases either side of
+  the selection - eleven of the twelve in a 16:9 window, the outermost pair a
+  sliver at the edges of the frame.
+
   The row fills the window: widen it, or press F11 for fullscreen, and more of
   the library comes into view.
 
   The row sits on an arc that curves away from the viewer, on a mirror floor
-  that reflects every case, in front of a glowing blue backdrop. The interface
-  along the top and bottom - platform badge, position in the library, game
-  title with its details, and the action pills - is drawn but NOT wired up yet.
+  that reflects every case, in front of a glowing blue backdrop. The selected
+  case stands a little in front of the row, so turning it cannot cut into its
+  neighbours. The interface along the top and bottom - platform badge, position
+  in the library, game title with its details, and the four action buttons with
+  their icons - is drawn but NOT wired up yet.
 
 HOW TO RUN
   Double-click rust-coverflow.exe
@@ -33,10 +39,10 @@ CONTROLS
   Right arrow / D    next game
   Left  arrow / A    previous game
   Left mouse + drag  turn the selected case - drag sideways to swing its spine
-                     and back into view, up and down to tilt it. The turn is
-                     kept until you move to another game.
-  Right stick        same thing on a gamepad (tilt is inverted there: pushing
-                     up leans the case back)
+                     and back into view, up and down to tilt it (up leans it
+                     back). The turn is kept until you move to another game.
+  Right stick        same thing on a gamepad, with the same limits and the same
+                     direction: pushing up leans the case back
   D-pad / left stick next and previous game
   F11                fullscreen
   F3                 toggle the debug overlay

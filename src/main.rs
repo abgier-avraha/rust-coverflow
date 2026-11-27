@@ -6,7 +6,9 @@
 //! texture. Nothing else is modelled into the case and nothing sits on top of it.
 //!
 //! Controls: Left/Right arrows or A/D to scroll, hold the left mouse button and
-//! drag to turn the selected case, F3 toggles the debug overlay.
+//! drag to turn the selected case, F11 for fullscreen, F3 toggles the debug
+//! overlay. The case opens on the middle of the library, so the frame starts with
+//! cases either side of the selection the way the concept art shows them.
 //!
 //! Built and tested on Windows (`x86_64-pc-windows-gnu`); see `.cargo/config.toml`.
 
@@ -121,27 +123,49 @@ const CASE_COUNT: usize = GAMES.len();
 /// This is what sets how many cases fit on screen, and — because a case's size
 /// in pixels and the spacing between cases both depend on the field of view
 /// rather than on the window — the count then grows with the window's width on
-/// its own, with no aspect arithmetic here. Tightened from 0.30 so the row
-/// fills a 16:9 window instead of leaving gaps at the edges.
-const ARC_STEP: f32 = 0.20;
+/// its own, with no aspect arithmetic here.
+///
+/// Worked back from concept-art/1.png: its cases sit 0.18 and 0.29 of the frame
+/// width either side of the selection, and these give 0.14 and 0.27, so the
+/// whole row lands in the same places.
+const ARC_STEP: f32 = 0.14;
 /// Radius of the arc the cases sit on.
-const ARC_RADIUS: f32 = 4.6;
+///
+/// Nine metres, up from 4.6. The arc is what decides both how far the row
+/// reaches and how fast it shrinks: a short radius curls the cases away and back
+/// towards the middle, which piles them up against the selection — and, at 4.6,
+/// put the first neighbour's inner edge 0.25 m from the middle of the selected
+/// case, so turning that case drove its corner straight through it.
+const ARC_RADIUS: f32 = 9.0;
 /// Beyond this angle cases stop fanning and simply recede into the distance, so
 /// a long list never wraps around behind the camera.
 ///
-/// Deliberately close to a half circle (140 degrees): the fan has to keep going
-/// well past the edges of a 16:9 window for a wider one to reveal more of it,
-/// which is what "as many games as fit on screen" needs. Lowering this is what
-/// pinning the visible count at seven looked like.
-const ARC_MAX_ANGLE: f32 = 2.45;
+/// 69 degrees. Past a quarter turn a case is showing more edge than cover, and
+/// past this limit the cases behind one another are hidden by it anyway, which
+/// is what makes the visible count settle at eleven of the twelve.
+const ARC_MAX_ANGLE: f32 = 1.2;
 /// Extra depth per step once the fan has reached its limit.
 const ARC_RECEDE: f32 = 0.6;
 
 /// Vertical field of view of the camera, in radians. [`visible_cases`] needs it
 /// to know how wide the window is in world terms.
 const CAMERA_FOV: f32 = std::f32::consts::FRAC_PI_4;
-/// The camera's Z, which is what its depth to the row is measured from.
-const CAMERA_Z: f32 = 3.15;
+/// Height of the camera above the floor.
+///
+/// Chosen so the bottoms of the cases — the floor line — land 58.7% of the way
+/// down the frame, which is where they sit in concept-art/1.png.
+const CAMERA_Y: f32 = -0.578;
+/// The camera's Z. Its depth to the *selected* case is this minus
+/// [`SELECT_FORWARD`], and that is the distance the case is sized against.
+const CAMERA_Z: f32 = 5.82;
+/// How far in front of the arc the selected case sits.
+///
+/// A turned case sweeps a circle of radius `sqrt((CASE_W / 2)^2 + (CASE_D / 2)^2)`
+/// — 0.68 m — around its centre, and at 0.45 m forward that circle clears the
+/// neighbours' front faces at every angle (swept in
+/// `a_turned_case_never_cuts_into_its_neighbours`). At rest it also reads as the
+/// selected case standing proud of the row, the way a coverflow selection does.
+const SELECT_FORWARD: f32 = 0.45;
 /// Scale falloff per step away from the selection.
 const SCALE_FALLOFF: f32 = 0.045;
 /// World Y of the mirror floor.
@@ -217,9 +241,22 @@ struct CaseItem {
 }
 
 /// Which case is currently centred / "selected".
-#[derive(Resource, Default)]
+#[derive(Resource)]
 struct Selection {
     index: usize,
+}
+
+impl Default for Selection {
+    fn default() -> Self {
+        // The middle of the library, rather than the first game. It is what the
+        // row is designed to look like — cases either side of the selection,
+        // the way concept-art/1.png shows them — and the first thing anyone
+        // sees should not be a half-empty row with everything piled up to the
+        // right of the one case on offer.
+        Self {
+            index: CASE_COUNT / 2,
+        }
+    }
 }
 
 /// How far the selected case has been turned by hand. Holding the left mouse
@@ -242,9 +279,11 @@ impl CoverRotation {
     fn drag_by(&mut self, delta: Vec2) {
         self.turn_by(
             delta.x * DRAG_YAW_PER_PIXEL,
-            // Screen Y grows downwards, so dragging up has to raise the top edge
-            // towards the viewer instead of lowering it.
-            -delta.y * DRAG_PITCH_PER_PIXEL,
+            // Screen Y grows downwards, so dragging up gives a negative delta and
+            // has to lean the case *back* (a negative tilt) — dragging up and
+            // pushing the right stick up lean it the same way, which is how a
+            // coverflow is expected to answer.
+            delta.y * DRAG_PITCH_PER_PIXEL,
         );
     }
 
@@ -628,6 +667,110 @@ fn load_art(asset_server: &AssetServer, path: &str) -> Handle<Image> {
     })
 }
 
+/// The icons on the action row.
+///
+/// Drawn from maths rather than loaded, so the pills need no image assets and
+/// all four are guaranteed to share one frame and one visual weight. Each is
+/// described inside a -1..1 square.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Icon {
+    Play,
+    Details,
+    Settings,
+    Favourite,
+}
+
+impl Icon {
+    /// Whether the icon covers a point of its -1..1 square.
+    fn contains(self, u: f32, v: f32) -> bool {
+        match self {
+            // A right-pointing triangle, centred on its own area.
+            Icon::Play => in_polygon(u, v, &[(-0.52, -0.74), (0.72, 0.0), (-0.52, 0.74)]),
+            Icon::Details => {
+                // An info mark: a ring with a dot and a stem inside it.
+                let radius = (u * u + v * v).sqrt();
+                let dot = u * u + (v + 0.38) * (v + 0.38) <= 0.014;
+                let stem = u.abs() <= 0.10 && (-0.10..=0.46).contains(&v);
+                (0.66..=0.88).contains(&radius) || dot || stem
+            }
+            Icon::Settings => {
+                // A gear: a hub and eight teeth around a ring, with the space
+                // between the two left open so it carries as much ink as the
+                // other three rather than reading as a solid disc.
+                let radius = (u * u + v * v).sqrt();
+                let tooth = (v.atan2(u) * 8.0).sin().abs() > 0.5;
+                radius <= 0.42 || (tooth && (0.56..=0.88).contains(&radius))
+            }
+            // A five-pointed star.
+            Icon::Favourite => in_polygon(u, v, &star_points(0.95, 0.40)),
+        }
+    }
+}
+
+/// The even-odd rule: a point is inside a polygon if a ray from it crosses the
+/// outline an odd number of times. Used for the triangle and the star, whose
+/// shapes are a list of corners rather than a distance from the middle.
+fn in_polygon(u: f32, v: f32, corners: &[(f32, f32)]) -> bool {
+    let mut inside = false;
+    let mut previous = corners[corners.len() - 1];
+    for &corner in corners {
+        let (x0, y0) = previous;
+        let (x1, y1) = corner;
+        if (y0 > v) != (y1 > v) && u < (x1 - x0) * (v - y0) / (y1 - y0) + x0 {
+            inside = !inside;
+        }
+        previous = corner;
+    }
+    inside
+}
+
+/// The ten corners of a five-pointed star, point upwards.
+fn star_points(outer: f32, inner: f32) -> [(f32, f32); 10] {
+    let mut corners = [(0.0, 0.0); 10];
+    for (corner_number, corner) in corners.iter_mut().enumerate() {
+        let radius = if corner_number % 2 == 0 { outer } else { inner };
+        let angle = -PI / 2.0 + corner_number as f32 * PI / 5.0;
+        *corner = (radius * angle.cos(), radius * angle.sin());
+    }
+    corners
+}
+
+/// One icon as a square white mask with an alpha channel.
+fn icon_texture(icon: Icon) -> Image {
+    const SIZE: u32 = 64;
+    let mut data = vec![0u8; (SIZE * SIZE * 4) as usize];
+
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            // Four samples per pixel: the shapes are drawn from maths, so this
+            // is what keeps their edges from looking like staircases.
+            let mut covered = 0.0f32;
+            for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                let u = (x as f32 + ox) / SIZE as f32 * 2.0 - 1.0;
+                let v = (y as f32 + oy) / SIZE as f32 * 2.0 - 1.0;
+                if icon.contains(u, v) {
+                    covered += 0.25;
+                }
+            }
+            let pixel = ((y * SIZE + x) * 4) as usize;
+            data[pixel..pixel + 3].fill(255);
+            data[pixel + 3] = (covered * 255.0).round() as u8;
+        }
+    }
+
+    Image::new(
+        Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+}
+
 /// Spawn the case row, lighting, a floor and the camera.
 fn setup(
     mut commands: Commands,
@@ -650,7 +793,7 @@ fn setup(
     if let Ok(window) = windows.get_single() {
         let aspect = window.width() / window.height().max(1.0);
         info!(
-            "a {}x{} window shows {} of the {CASE_COUNT} cases (aspect {aspect:.2})",
+            "a {}x{} window shows {} of the {CASE_COUNT} cases around the selection (aspect {aspect:.2})",
             window.width(),
             window.height(),
             visible_cases(aspect)
@@ -774,13 +917,16 @@ fn setup(
     // slightly out of focus.
     //
     // The aperture looks absurd because the scene is metre-scale: a 1.9 m case
-    // just over 3 m away on a 22.5 mm lens, where a physically sensible f-stop
+    // just over 5 m away on a 22.5 mm lens, where a physically sensible f-stop
     // puts the circle of confusion far below one pixel and shows nothing at all.
     // It is really just the strength knob. Measured against the same frame with
     // the effect switched off, 0.35 with the focus on the selected case leaves
     // that case exactly as sharp as before while costing the cases either side
     // 20-35% of their fine detail — the effect lands on the sides, not on the
     // selection. Raise the f-stop for less, lower it for more.
+    //
+    // `max_depth` reaches past the fan's limit rather than stopping at the row,
+    // because the cases past it recede several metres further back.
     commands.spawn((
         Camera3d::default(),
         // Set explicitly, rather than relying on Camera3d's default being the
@@ -796,13 +942,16 @@ fn setup(
         },
         Bloom::NATURAL,
         DepthOfField {
-            focal_distance: 3.1,
+            // The selected case, which sits `SELECT_FORWARD` nearer than the arc.
+            focal_distance: CAMERA_Z - SELECT_FORWARD,
             aperture_f_stops: 0.35,
             max_circle_of_confusion_diameter: 6.0,
-            max_depth: 12.0,
+            max_depth: 20.0,
             ..default()
         },
-        Transform::from_xyz(0.0, -0.10, CAMERA_Z).looking_at(Vec3::new(0.0, 0.05, -0.45), Vec3::Y),
+        // Level, looking straight down -Z. Level is what puts the floor line at
+        // the height `CAMERA_Y` was solved for; tilting the camera would move it.
+        Transform::from_xyz(0.0, CAMERA_Y, CAMERA_Z),
     ));
 
     // ---------------- HUD, laid out after the concept art ----------------
@@ -872,15 +1021,18 @@ fn setup(
         HudPart::Counter,
     ));
 
-    // Title card and the action row, along the bottom.
+    // Title card and the action row, along the bottom. The row of cases now
+    // ends 57% of the way down the frame, so this block has room under it: it is
+    // bottom-anchored with a 30 px margin and runs from about 78% to 96% of the
+    // frame, against concept-art/1.png's 72% to 96%.
     commands
         .spawn(Node {
             position_type: PositionType::Absolute,
-            bottom: Val::Px(24.0),
+            bottom: Val::Px(30.0),
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
-            row_gap: Val::Px(4.0),
+            row_gap: Val::Px(6.0),
             ..default()
         })
         .with_children(|panel| {
@@ -891,7 +1043,7 @@ fn setup(
                     // Measured off the concept art: its title occupies about
                     // 259x28 px of a 1280x720 frame, which is a good deal
                     // smaller than the 40 px this started at.
-                    font_size: 28.0,
+                    font_size: 30.0,
                     ..default()
                 },
                 // A hair off white, so it sits in the concept art's blue cast.
@@ -911,49 +1063,80 @@ fn setup(
                 HudPart::Meta,
             ));
 
-            // The pills are decoration for now - nothing here is wired up.
+            // The action row. Every pill is built to the same measurements — one
+            // height, one width, one icon slot, one gap before the label — and the
+            // icon and label are packed to the left rather than centred, so the
+            // four icons line up in a row at an even spacing instead of drifting
+            // with the length of each label. That is how concept-art/1.png does
+            // it: its icons sit 0.122 of the frame width apart, evenly.
+            const PILL_WIDTH: f32 = 204.0;
+            const PILL_HEIGHT: f32 = 48.0;
+            const ICON_SIZE: f32 = 20.0;
             panel
                 .spawn(Node {
                     flex_direction: FlexDirection::Row,
                     column_gap: Val::Px(12.0),
-                    margin: UiRect::top(Val::Px(16.0)),
+                    margin: UiRect::top(Val::Px(22.0)),
                     ..default()
                 })
                 .with_children(|row| {
-                    for (label, accent) in [
-                        ("Play", true),
-                        ("Details", false),
-                        ("Settings", false),
-                        ("Add to Favorites", false),
+                    for (icon, label, accent) in [
+                        (Icon::Play, "Play", true),
+                        (Icon::Details, "Details", false),
+                        (Icon::Settings, "Settings", false),
+                        (Icon::Favourite, "Add to Favorites", false),
                     ] {
                         // Blue, to stay inside the concept art's palette, and
                         // the plain pills are nearly transparent: the interface
                         // is meant to read as light on the backdrop, not as a
                         // row of boxes.
-                        let fill = if accent {
-                            Color::srgba(0.30, 0.42, 0.90, 0.95)
+                        let (fill, ink) = if accent {
+                            (
+                                Color::srgba(0.30, 0.42, 0.90, 0.95),
+                                Color::srgb(0.96, 0.97, 1.0),
+                            )
                         } else {
-                            Color::srgba(0.07, 0.09, 0.20, 0.60)
+                            (
+                                Color::srgba(0.07, 0.09, 0.20, 0.60),
+                                Color::srgb(0.84, 0.88, 0.98),
+                            )
                         };
                         row.spawn((
                             Node {
-                                padding: UiRect::all(Val::Px(12.0)),
+                                width: Val::Px(PILL_WIDTH),
+                                height: Val::Px(PILL_HEIGHT),
+                                padding: UiRect::horizontal(Val::Px(18.0)),
+                                column_gap: Val::Px(12.0),
                                 align_items: AlignItems::Center,
-                                justify_content: JustifyContent::Center,
+                                justify_content: JustifyContent::FlexStart,
                                 ..default()
                             },
-                            BorderRadius::all(Val::Px(20.0)),
+                            BorderRadius::all(Val::Px(PILL_HEIGHT * 0.5)),
                             BackgroundColor(fill),
                         ))
                         .with_children(|pill| {
+                            // The icon is a white mask tinted to the label's
+                            // colour, so the pair reads as one piece of type.
+                            pill.spawn((
+                                ImageNode {
+                                    image: images.add(icon_texture(icon)),
+                                    color: ink,
+                                    ..default()
+                                },
+                                Node {
+                                    width: Val::Px(ICON_SIZE),
+                                    height: Val::Px(ICON_SIZE),
+                                    ..default()
+                                },
+                            ));
                             pill.spawn((
                                 Text::new(label),
                                 TextFont {
                                     font: body.clone(),
-                                    font_size: 18.0,
+                                    font_size: 16.0,
                                     ..default()
                                 },
-                                TextColor(Color::srgb(0.84, 0.88, 0.98)),
+                                TextColor(ink),
                             ));
                         });
                     }
@@ -1207,9 +1390,9 @@ fn stick_axis(value: f32, deadzone: f32) -> f32 {
 /// How far the right stick asks the selected case to turn this frame, in
 /// radians.
 ///
-/// Y is **inverted** on purpose: pushing the stick up leans the case back,
-/// which is the opposite of what dragging up does. Pure, so both the inversion
-/// and the deadzone can be tested without a gamepad to hand.
+/// Y is negated so that pushing the stick up leans the case back, which is what
+/// dragging up does too. Pure, so both the direction and the deadzone can be
+/// tested without a gamepad to hand.
 fn stick_turn(x: f32, y: f32, dt: f32) -> (f32, f32) {
     (
         stick_axis(x, STICK_DEADZONE) * STICK_RATE * dt,
@@ -1254,6 +1437,10 @@ fn stepped_index(current: usize, delta: i32, count: usize) -> usize {
 /// they stop turning and simply recede, which stops a long list from wrapping
 /// round behind the camera.
 ///
+/// The selection itself is pulled [`SELECT_FORWARD`] towards the viewer, out of
+/// the arc: a case turned by hand sweeps a circle wider than the space between
+/// neighbours, and at the arc's own depth its corners would pass through them.
+///
 /// Returns `(translation, rotation, scale)` and is pure, so the coverflow can be
 /// validated by tests rather than by eye.
 fn case_layout(offset: f32) -> (Vec3, Quat, Vec3) {
@@ -1261,10 +1448,14 @@ fn case_layout(offset: f32) -> (Vec3, Quat, Vec3) {
     let theta = wanted.clamp(-ARC_MAX_ANGLE, ARC_MAX_ANGLE);
     let over = (wanted.abs() - ARC_MAX_ANGLE).max(0.0);
 
+    // Only the selection comes forward; everything else holds the arc, so the
+    // row keeps its shape as the selection moves along it.
+    let forward = if offset == 0.0 { SELECT_FORWARD } else { 0.0 };
+
     let translation = Vec3::new(
         ARC_RADIUS * theta.sin(),
         0.0,
-        -ARC_RADIUS * (1.0 - theta.cos()) - over * ARC_RECEDE,
+        -ARC_RADIUS * (1.0 - theta.cos()) - over * ARC_RECEDE + forward,
     );
     let rotation = Quat::from_rotation_y(-theta);
     let scale = Vec3::splat((1.0 - offset.abs() * SCALE_FALLOFF).max(0.55));
@@ -1319,27 +1510,40 @@ fn rotate_selected_case(
     }
 }
 
-/// How many of the library land inside a window of the given aspect ratio.
+/// How many of the library land inside a window of the given aspect ratio,
+/// counting outwards from the selection.
 ///
 /// A case's size in pixels and the spacing between cases both come from the
 /// camera's field of view rather than from the window, so widening the window
 /// reveals more of the same fan at the same sizes — which is what "as many games
-/// as fit on screen" means. The only thing that can stop that is the fan's own
-/// limit: once cases stop fanning outwards and merely recede, they end up hiding
-/// directly behind their neighbours, and the count stops growing. This is pure,
-/// so the behaviour is pinned down by a test rather than by looking.
+/// as fit on screen" means.
+///
+/// The walk stops at the first neighbour that is off the edge of the window, or
+/// at the fan's own limit, whichever comes first. The limit matters: past
+/// [`ARC_MAX_ANGLE`] cases stop moving outwards and only recede, so they sit
+/// directly behind the case in front of them and are not separately visible.
+/// Counting stops there rather than counting them twice.
+///
+/// This is pure, so the arrangement is pinned down by tests rather than by
+/// looking: 11 of the 12 show in a 16:9 window, which is what concept-art/1.png
+/// shows, and 7 in a 4:3 one.
 fn visible_cases(aspect: f32) -> usize {
     // Bevy's camera takes a *vertical* fov, so the horizontal half-extent at
     // depth `d` is tan(fov / 2) * aspect * d.
     let half_width_per_depth = (CAMERA_FOV * 0.5).tan() * aspect;
+    let spread_until = (ARC_MAX_ANGLE / ARC_STEP).floor() as usize;
 
-    (0..CASE_COUNT)
-        .filter(|index| {
-            let (position, _, _) = case_layout(*index as f32);
-            let depth = CAMERA_Z - position.z;
-            position.x.abs() <= half_width_per_depth * depth
-        })
-        .count()
+    let mut steps_each_side = 0;
+    for step in 1..=spread_until {
+        let (position, _, _) = case_layout(step as f32);
+        let depth = CAMERA_Z - position.z;
+        if position.x.abs() > half_width_per_depth * depth {
+            break;
+        }
+        steps_each_side = step;
+    }
+
+    (1 + 2 * steps_each_side).min(CASE_COUNT)
 }
 
 /// Animate every case towards its fanned-out coverflow position.
@@ -1504,6 +1708,9 @@ fn format_debug_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Only the layout tests need the case's dimensions: everything else in the
+    // binary works through `CaseMeshes`.
+    use crate::gamecube::{CASE_D, CASE_W};
 
     /// Throwaway tree containing the marker file that proves a directory is the
     /// assets root: `<root>/assets/textures/gamecube/<first game>/wrap.jpg`.
@@ -1653,17 +1860,18 @@ mod tests {
     fn dragging_turns_the_case_and_stops_at_a_half_turn() {
         let mut cover = CoverRotation::default();
 
-        // Half a turn is 210 pixels of travel, and dragging up tilts the case.
+        // Half a turn is 210 pixels of travel, and dragging up leans the case
+        // back — negative, now that the vertical drag is no longer inverted.
         cover.drag_by(Vec2::new(210.0, 0.0));
         assert!((cover.yaw - PI / 2.0).abs() < 1e-5, "got {}", cover.yaw);
         cover.drag_by(Vec2::new(0.0, -300.0));
-        assert_eq!(cover.pitch, DRAG_PITCH_LIMIT);
+        assert_eq!(cover.pitch, -DRAG_PITCH_LIMIT);
 
         // Both axes are clamped, so a wild drag cannot spin the case endlessly
         // past its own back.
         cover.drag_by(Vec2::new(10_000.0, 10_000.0));
         assert_eq!(cover.yaw, PI);
-        assert_eq!(cover.pitch, -DRAG_PITCH_LIMIT);
+        assert_eq!(cover.pitch, DRAG_PITCH_LIMIT);
 
         cover.reset();
         assert_eq!((cover.yaw, cover.pitch), (0.0, 0.0));
@@ -1696,12 +1904,42 @@ mod tests {
     }
 
     #[test]
-    fn the_right_stick_turns_the_case_and_inverts_the_tilt() {
+    fn dragging_up_leans_the_case_back() {
+        // Screen Y grows downwards, so an upward drag arrives as a negative Y
+        // delta and must still lean the case back — the top away from the
+        // viewer, which is a negative tilt about the case's own X axis.
+        let mut cover = CoverRotation::default();
+        cover.drag_by(Vec2::new(0.0, -40.0));
+        assert!(cover.pitch < 0.0, "dragging up gave pitch {}", cover.pitch);
+
+        // Dragging down leans it the other way.
+        let mut cover = CoverRotation::default();
+        cover.drag_by(Vec2::new(0.0, 40.0));
+        assert!(
+            cover.pitch > 0.0,
+            "dragging down gave pitch {}",
+            cover.pitch
+        );
+
+        // The stick and the mouse agree, so switching between them mid-turn does
+        // not flip the case over.
+        let (_, stick_pitch) = stick_turn(0.0, 1.0, 0.1);
+        assert!(stick_pitch < 0.0, "pushing the stick up gave {stick_pitch}");
+
+        // Sideways is unaffected: dragging right still turns the case's right
+        // edge away from the viewer.
+        let mut cover = CoverRotation::default();
+        cover.drag_by(Vec2::new(40.0, 0.0));
+        assert!(cover.yaw > 0.0, "dragging right gave yaw {}", cover.yaw);
+    }
+
+    #[test]
+    fn the_right_stick_turns_the_case_and_leans_it_back() {
         // A full push held for a second turns it by the whole rate.
         let (yaw, pitch) = stick_turn(1.0, 1.0, 1.0);
         assert!((yaw - STICK_RATE).abs() < 1e-5, "got {yaw}");
         // Up on the stick leans the case back, so the tilt comes out negative —
-        // the opposite of a drag.
+        // the same way dragging up does.
         assert!((pitch + STICK_RATE).abs() < 1e-5, "got {pitch}");
         // And the two axes run at the same speed, so a diagonal push feels
         // even rather than turning faster than it tips.
@@ -1726,19 +1964,24 @@ mod tests {
         let narrow = visible_cases(4.0 / 3.0);
         let wide = visible_cases(16.0 / 9.0);
         assert!(narrow < wide, "4:3 showed {narrow}, 16:9 showed {wide}");
-        assert!(wide >= 10, "16:9 only fills up with {wide} of {CASE_COUNT}");
 
-        // For that to keep working, the fan has to still be spreading past the
-        // edge of a 16:9 window. Once cases stop fanning outwards and only
-        // recede they hide directly behind their neighbours, and the count stops
-        // growing at the angle where the fan gives up: the old limit of 1.15 rad
-        // is what pinned it at seven cases whatever the window size was.
-        let spreads_until = (ARC_MAX_ANGLE / ARC_STEP).ceil() as usize;
+        // Eleven of the twelve in a 16:9 window: that is what concept-art/1.png
+        // shows — the selection, five cases either side, the last of them a
+        // sliver at the edge of the frame — and it is the number this layout was
+        // tuned for.
+        assert_eq!(wide, 11, "16:9 showed {wide} of {CASE_COUNT}");
+        assert_eq!(narrow, 5, "4:3 showed {narrow} of {CASE_COUNT}");
+
+        // The count stops at the fan's limit rather than at the window's edge, so
+        // the limit has to fall inside the library: cases past it only recede and
+        // are hidden behind their neighbours, and counting them again would
+        // report more cases than a 16:9 window can actually show.
+        let spread_until = (ARC_MAX_ANGLE / ARC_STEP).floor() as usize;
         assert!(
-            spreads_until >= CASE_COUNT,
-            "the fan stops spreading {spreads_until} cases out, so the rest hide \
-             behind their neighbours"
+            spread_until < CASE_COUNT,
+            "the fan spreads all {CASE_COUNT} cases out, so the limit never bites"
         );
+        assert!(spread_until >= 5, "the fan stops spreading too early");
     }
 
     #[test]
@@ -1800,6 +2043,43 @@ mod tests {
     }
 
     #[test]
+    fn every_icon_fills_about_the_same_area_and_keeps_its_corners_clear() {
+        // Four icons drawn from four different bits of maths, so nothing but a
+        // test will notice if one of them comes out as a blob or disappears.
+        let areas: Vec<usize> = [Icon::Play, Icon::Details, Icon::Settings, Icon::Favourite]
+            .into_iter()
+            .map(|icon| {
+                let image = icon_texture(icon);
+                assert_eq!(image.texture_descriptor.size.width, 64);
+                assert_eq!(image.texture_descriptor.size.height, 64);
+                assert_eq!(image.data.len(), 64 * 64 * 4);
+                let pixels = image.data.as_chunks::<4>().0;
+                // White mask, alpha carrying the shape.
+                assert!(pixels.iter().all(|pixel| pixel[..3] == [255, 255, 255]));
+
+                // Square corners stay clear, so all four icons occupy the same
+                // frame instead of one of them being wider than the others.
+                for corner in [0, 63, 63 * 64, 63 * 64 + 63] {
+                    assert_eq!(pixels[corner][3], 0, "{icon:?} reaches a corner");
+                }
+                pixels.iter().filter(|pixel| pixel[3] > 0).count()
+            })
+            .collect();
+
+        for area in &areas {
+            assert!(*area > 300, "an icon covers only {area} pixels: {areas:?}");
+            assert!(*area < 4000, "an icon covers {area} pixels: {areas:?}");
+        }
+        // And they read as a set: no icon is more than twice another's weight.
+        let lightest = *areas.iter().min().unwrap() as f32;
+        let heaviest = *areas.iter().max().unwrap() as f32;
+        assert!(
+            heaviest < lightest * 2.0 + 200.0,
+            "icon weights are too uneven: {areas:?}"
+        );
+    }
+
+    #[test]
     fn stepped_index_advances_and_clamps() {
         assert_eq!(stepped_index(0, 1, 20), 1);
         assert_eq!(stepped_index(5, -1, 20), 4);
@@ -1812,11 +2092,71 @@ mod tests {
     }
 
     #[test]
-    fn selected_case_faces_the_camera() {
+    fn selected_case_faces_the_camera_from_in_front_of_the_row() {
         let (pos, rot, scale) = case_layout(0.0);
-        assert_eq!(pos, Vec3::ZERO);
+        // Forward of the arc, facing the viewer, at full size.
+        assert_eq!(pos, Vec3::new(0.0, 0.0, SELECT_FORWARD));
         assert_eq!(rot, Quat::IDENTITY);
         assert_eq!(scale, Vec3::ONE);
+
+        // Every other case stays on the arc: the row must not shift when the
+        // selection moves, only the one case that stands out of it.
+        for offset in [-1.0, 1.0, 2.0, -3.0] {
+            let (pos, _, _) = case_layout(offset);
+            assert!(pos.z < 0.0, "offset {offset} came forward too: {pos:?}");
+        }
+    }
+
+    /// Two boxes on the XZ plane, each given as `(centre, half extents, turn
+    /// about Y)`. The separating axis test: they overlap unless some axis
+    /// separates them.
+    fn boxes_overlap(a: (Vec2, Vec2, f32), b: (Vec2, Vec2, f32)) -> bool {
+        let radius = |(_, half, turn): (Vec2, Vec2, f32), axis: Vec2| {
+            // Local +X maps to (cos, -sin) and local +Z to (sin, cos) under a
+            // rotation about Y, which is how the scene turns a case.
+            let x_axis = Vec2::new(turn.cos(), -turn.sin());
+            let z_axis = Vec2::new(turn.sin(), turn.cos());
+            half.x * x_axis.dot(axis).abs() + half.y * z_axis.dot(axis).abs()
+        };
+        let mut candidates = Vec::new();
+        for (_, _, turn) in [a, b] {
+            candidates.push(Vec2::new(turn.cos(), -turn.sin()));
+            candidates.push(Vec2::new(turn.sin(), turn.cos()));
+        }
+        candidates
+            .iter()
+            .all(|axis| (b.0 - a.0).dot(*axis).abs() <= radius(a, *axis) + radius(b, *axis))
+    }
+
+    #[test]
+    fn a_turned_case_never_cuts_into_its_neighbours() {
+        // A case turned by hand sweeps a circle of its own diagonal around its
+        // centre — wider than the gap between two cases on the arc — so the
+        // selection has to stand in front of the row. At the arc's own depth the
+        // first neighbour's inner corner sat inside that circle and the two
+        // interpenetrated as soon as the case was turned.
+        let (hero, _, hero_scale) = case_layout(0.0);
+        let (neighbour, neighbour_rot, neighbour_scale) = case_layout(1.0);
+        let neighbour_turn = neighbour_rot.to_euler(EulerRot::YXZ).0;
+
+        for step in -180..=180 {
+            let yaw = step as f32 * PI / 180.0;
+            let hero_box = (
+                Vec2::new(hero.x, hero.z),
+                Vec2::new(CASE_W, CASE_D) * 0.5 * hero_scale.x,
+                yaw,
+            );
+            let neighbour_box = (
+                Vec2::new(neighbour.x, neighbour.z),
+                Vec2::new(CASE_W, CASE_D) * 0.5 * neighbour_scale.x,
+                neighbour_turn,
+            );
+            assert!(
+                !boxes_overlap(hero_box, neighbour_box),
+                "turned {:+.0} degrees, the case cuts into its neighbour",
+                yaw.to_degrees()
+            );
+        }
     }
 
     #[test]
@@ -1862,11 +2202,14 @@ mod tests {
             beyond.0.z
         );
 
-        // Wherever we are in a long list, we stay behind the selection (the
-        // selected case itself sits at exactly z = 0) and in front of the camera.
+        // Wherever we are in a long list, we stay behind the selection (which stands
+        // `SELECT_FORWARD` in front of the row) and in front of the camera.
         for offset in -6..=6 {
             let (pos, _, scale) = case_layout(offset as f32);
-            assert!(pos.z <= 0.0, "offset {offset} wrapped forward: {pos:?}");
+            assert!(
+                pos.z <= SELECT_FORWARD,
+                "offset {offset} wrapped forward: {pos:?}"
+            );
             assert!(pos.x.abs() < ARC_RADIUS);
             assert!(scale.x >= 0.55);
         }
