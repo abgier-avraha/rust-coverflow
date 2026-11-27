@@ -7,15 +7,18 @@ coverflow, built to match `concept-art/1.png`. Every case carries its own
 scanned sleeve, and the selected case can be turned by hand to read its spine
 and back.
 
-Each case is generated procedurally in code (see `src/gamecube.rs`): a moulded
-plastic shell with rounded corners and chamfered faces, a **wrap-around printed
-sleeve** carrying front, spine and back in a single texture, a moulded **grip
-relief along the opening edge**, and a slightly warped transparent **shrink-wrap
-film** over the top.
+Each case is generated procedurally in code (see `src/gamecube.rs`): a
+square-cornered moulded plastic shell with chamfered faces, and a **wrap-around
+printed sleeve** carrying front, spine and back in a single texture and covering
+the whole face. Nothing else is modelled into the case and nothing sits on top of
+it — the pocket, lip, plastic border, grip relief and shrink-wrap film the
+earlier prototypes carried all read as clutter at coverflow distance, and have
+gone.
 
 Around them: a **fanned arc** on a **mirror floor** that reflects every case, a
-**glowing blue backdrop**, a low camera with bloom, and a HUD with the platform
-badge, library position, game title, details and action pills.
+**glowing blue backdrop**, a low camera with bloom and a slight depth of field,
+and a HUD with the platform badge, library position, game title, details and
+action pills.
 
 No emulator integration and no database yet, and the action pills are decoration.
 
@@ -115,31 +118,23 @@ every dimension is a constant at the top of the file. Real GameCube inserts are
 135 x 190 mm in a 14 mm shell, which in world units (1.0 = 10 cm) is
 `1.35 x 1.90 x 0.14`.
 
-* **Shell** — a rounded-rectangle profile lofted in Z, so the vertical corners
-  are rounded and the front and back faces are chamfered. Both faces are flat.
-  Earlier versions moulded a pocket for the cover, a lip around it and a grip
-  relief into the opening edge; seen at coverflow distance the first two read as
-  a cheap picture frame around the artwork and the third as damage, so all three
-  are gone.
+* **Shell** — a rounded-rectangle profile lofted in Z, with the corner radius
+  set to zero and the front and back faces chamfered, so it is a plain box with a
+  bevelled edge. Both faces are flat, with nothing moulded into them.
 * **Artwork** — one wrap-around sleeve mesh holding all three printed faces,
-  inset by the chamfer and nothing more, so the sleeve covers the whole flat
-  face and no plastic shows around it. The front and back are grids clamped into
-  a rounded rectangle (which gives the artwork rounded corners without a boolean
-  intersection) — insetting a rounded rectangle leaves its corner radius alone,
-  which is what lets the panels match the face exactly. The spine is a strip that
+  inset by the chamfer and nothing more, so the sleeve covers the whole face and
+  no plastic shows around it. The front and back are plain grids: the artwork is
+  mapped straight across the face, so the whole image is used and nothing is
+  cropped or squeezed into the corners — which is why the case is squared off,
+  since a rounded corner would cut the artwork off. The spine is a strip that
   follows the case's left-hand profile out over the chamfers, so the sleeve reads
   as continuous around the opening edge. A short sidecar, `wrap.uv`, says where
   each panel starts in the texture, so the renderer does not hard-code any pixel
   offsets.
-* **Shrink-wrap** — two subdivided, wrinkled faces stitched to a rim that is
-  derived from the faces' own boundary, so the film is watertight and overhangs
-  the case slightly. Wrinkles come from a deterministic sum-of-sines field
-  (rotated to avoid lining up with the edges), with extra amplitude bunched into
-  the corners where real film folds.
 
 Geometry is covered by unit tests (winding direction, inset-independent point
-counts, the sleeve covering the whole face with the plastic behind it flat, the
-film overhanging the case, and every mesh having consistent attributes).
+counts, the sleeve reaching the edge of the face with the plastic behind it flat,
+the spine wrapping the chamfers, and every mesh having consistent attributes).
 
 ## Presentation
 
@@ -162,9 +157,18 @@ The look follows `concept-art/1.png`:
   code: a soft band of light above the horizon plus long diagonal streaks. No
   HDR asset required.
 * **Lighting** — cool blue ambient, a warm key with cascades, a blue rim from
-  behind to catch the case edges, and a small front light for the film's
-  specular. The camera sits low and close, is HDR, and carries
-  `Bloom::NATURAL`.
+  behind to catch the case edges, and a small front light for a highlight on the
+  artwork. The camera sits low and close, is HDR, and carries `Bloom::NATURAL`.
+* **Depth of field** — the camera also carries a `DepthOfField` focused on the
+  selected case, so the cases either side fall slightly soft. Measured against
+  the same frame with the effect switched off, the selection keeps all of its
+  detail while its neighbours lose 20-35% of theirs. The aperture is a strength
+  knob rather than a physical one — the scene is metre-scale, so a real f-stop
+  would show nothing at all; the comment in `setup` explains it.
+* **Interface** — set in Poppins (see below) in the blue-white the concept art
+  measures, with the top of the screen a touch brighter than the bottom, and the
+  panels barely visible so it reads as light on the backdrop rather than as a row
+  of boxes. F3 drops a debug readout in underneath, in monospace.
 * **HUD** — platform badge top-left, `n / 12` top-right, then a centred title
   card with the game title, its genre/players/year (the `meta` field of each
   `Game`) and four action pills. Every dynamic piece goes through the `HudPart`
@@ -187,6 +191,11 @@ Text is not the only thing that moves smoothly: a case eases towards wherever
 the drag or the stick puts it (`SETTLE_RATE`, raised to `DRAG_SETTLE_RATE` while
 the mouse button is held), so the turn glides instead of snapping onto every
 input event.
+
+The debug overlay is the one exception to the typeface: it sets no `font` at
+all, which selects the monospace FiraMono that Bevy compiles into the binary, so
+its columns of numbers line up the way the padding in `format_debug_text`
+assumes.
 
 ## Box art
 
@@ -252,7 +261,7 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | `→` / `D` | Scroll right (next game) |
 | `←` / `A` | Scroll left (previous game) |
 | Left mouse + drag | Turn the selected case: sideways to swing its spine and back into view, up and down to tilt it. The turn is kept until another case is selected, and is clamped to half a turn each way |
-| Right stick | Turn the selected case, the same way and to the same limits as the drag |
+| Right stick | Turn the selected case, to the same limits as the drag (60% faster than a drag). Tilt is **inverted** against the mouse: pushing up leans the case back |
 | D-pad left/right | Scroll (one step per press) |
 | Left stick | Scroll (one step per push past the deadzone) |
 | `F3` | Toggle the debug overlay |
@@ -283,7 +292,7 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 32 tests: geometry, coverflow layout, drag and stick maths,
+cargo test-host   # 31 tests: geometry, coverflow layout, drag and stick maths,
                   #            frame-rate independence, asset lookup
 cargo lint        # clippy against the Windows target, and it is expected to be clean
 cargo fmt
@@ -319,13 +328,13 @@ Two modules:
   becomes a folder name.
 
 `src/gamecube.rs` — the procedural case geometry (see above), plus `CaseMeshes`,
-which builds the shell and film meshes once and one sleeve mesh per game.
+which builds the shell mesh once and one sleeve mesh per game.
 
 Tunable knobs: the constants at the top of both files — `GAMES`, `ARC_STEP`,
 `ARC_RADIUS`, `ARC_MAX_ANGLE`, `ARC_RECEDE`, `SCALE_FALLOFF`, the `DRAG_*`
 sensitivities, `SETTLE_RATE` / `DRAG_SETTLE_RATE` and the `STICK_*` values in
-`main.rs`; `CASE_W/H/D`, `CORNER_R`, `EDGE_BEVEL`, `ART_INSET`, `WRAP_*` and the
-grid resolutions in `gamecube.rs`.
+`main.rs`, plus the `DepthOfField` on the camera; `CASE_W/H/D`, `CORNER_R`,
+`EDGE_BEVEL`, `ART_INSET` and the panel grid resolution in `gamecube.rs`.
 
 ## Toolchain
 

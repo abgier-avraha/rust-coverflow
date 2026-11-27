@@ -1,10 +1,9 @@
 //! rust-coverflow — prototype 3.
 //!
 //! A coverflow of twelve GameCube cases, with the case generated procedurally
-//! (see [`gamecube`]): moulded plastic shell, a **wrap-around printed sleeve**
-//! carrying the front, spine and back in a single texture, a moulded grip relief
-//! along the opening edge, and a slightly warped transparent shrink-wrap film
-//! over the top.
+//! (see [`gamecube`]): a square-cornered moulded plastic shell and a
+//! **wrap-around printed sleeve** carrying the front, spine and back in a single
+//! texture. Nothing else is modelled into the case and nothing sits on top of it.
 //!
 //! Controls: Left/Right arrows or A/D to scroll, hold the left mouse button and
 //! drag to turn the selected case, F3 toggles the debug overlay.
@@ -18,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::bloom::Bloom;
+use bevy::core_pipeline::dof::DepthOfField;
 use bevy::diagnostic::{
     DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin,
 };
@@ -167,10 +167,11 @@ const DRAG_SETTLE_RATE: f32 = 20.0;
 
 /// How far a stick must be pushed before it counts as a push at all.
 const STICK_DEADZONE: f32 = 0.5;
-/// Radians per second of turn at full right-stick deflection.
-const STICK_TURN_RATE: f32 = 2.4;
-/// Radians per second of tilt at full right-stick deflection.
-const STICK_TILT_RATE: f32 = 1.5;
+/// Radians per second of turn at full right-stick deflection: 60% up on the
+/// first pass, which felt sluggish for swinging a case round to its back.
+const STICK_TURN_RATE: f32 = 3.8;
+/// Radians per second of tilt at full right-stick deflection, raised with it.
+const STICK_TILT_RATE: f32 = 2.4;
 
 /// Asset-server path of one game's sleeve.
 fn sleeve_asset(game: &Game) -> String {
@@ -641,19 +642,7 @@ fn setup(
             double_sided: true,
             ..default()
         });
-        // Thin, glossy film: enough sheen to read as shrink-wrap without hiding
-        // the artwork underneath.
-        let film = materials.add(StandardMaterial {
-            base_color: Color::srgba(0.92, 0.95, 1.0, 0.09),
-            perceptual_roughness: 0.08,
-            reflectance: 0.7,
-            alpha_mode: AlphaMode::Blend,
-            cull_mode: None,
-            double_sided: true,
-            ..default()
-        });
-
-        per_case.push((plastic, art_material, film));
+        per_case.push((plastic, art_material));
     }
 
     // Each case, and then its mirror image in the floor.
@@ -751,7 +740,18 @@ fn setup(
         Transform::from_xyz(0.0, 2.0, -6.0),
     ));
 
-    // Camera low and fairly close, with bloom to make the glow bleed.
+    // Camera low and fairly close, with bloom to make the glow bleed and a
+    // shallow depth of field so the cases either side of the selection fall
+    // slightly out of focus.
+    //
+    // The aperture looks absurd because the scene is metre-scale: a 1.9 m case
+    // just over 3 m away on a 22.5 mm lens, where a physically sensible f-stop
+    // puts the circle of confusion far below one pixel and shows nothing at all.
+    // It is really just the strength knob. Measured against the same frame with
+    // the effect switched off, 0.35 with the focus on the selected case leaves
+    // that case exactly as sharp as before while costing the cases either side
+    // 20-35% of their fine detail — the effect lands on the sides, not on the
+    // selection. Raise the f-stop for less, lower it for more.
     commands.spawn((
         Camera3d::default(),
         Camera {
@@ -759,6 +759,13 @@ fn setup(
             ..default()
         },
         Bloom::NATURAL,
+        DepthOfField {
+            focal_distance: 3.1,
+            aperture_f_stops: 0.35,
+            max_circle_of_confusion_diameter: 6.0,
+            max_depth: 12.0,
+            ..default()
+        },
         Transform::from_xyz(0.0, -0.10, 3.15).looking_at(Vec3::new(0.0, 0.05, -0.45), Vec3::Y),
     ));
 
@@ -781,7 +788,10 @@ fn setup(
                 ..default()
             },
             BorderRadius::all(Val::Px(18.0)),
-            BackgroundColor(Color::srgba(0.06, 0.07, 0.16, 0.75)),
+            // Barely there. In the concept art the interface sits almost
+            // directly on the backdrop: the badge's own pixels come out at about
+            // (204, 213, 245) with no fill behind them to speak of.
+            BackgroundColor(Color::srgba(0.05, 0.06, 0.14, 0.55)),
         ))
         .with_children(|badge| {
             badge.spawn((
@@ -791,7 +801,7 @@ fn setup(
                     font_size: 12.0,
                     ..default()
                 },
-                TextColor(Color::srgb(0.72, 0.78, 1.0)),
+                TextColor(Color::srgb(0.74, 0.79, 0.94)),
             ));
             badge.spawn((
                 Text::new("GameCube"),
@@ -800,7 +810,7 @@ fn setup(
                     font_size: 25.0,
                     ..default()
                 },
-                TextColor(Color::WHITE),
+                TextColor(Color::srgb(0.90, 0.93, 1.0)),
             ));
         });
 
@@ -812,7 +822,9 @@ fn setup(
             font_size: 20.0,
             ..default()
         },
-        TextColor(Color::srgb(0.85, 0.88, 1.0)),
+        // Dimmer than the badge, the way it measures in the concept art
+        // (about 178, 193, 227 against the badge's 204, 213, 245).
+        TextColor(Color::srgb(0.70, 0.76, 0.89)),
         Node {
             position_type: PositionType::Absolute,
             top: Val::Px(30.0),
@@ -841,7 +853,8 @@ fn setup(
                     font_size: 40.0,
                     ..default()
                 },
-                TextColor(Color::WHITE),
+                // A hair off white, so it sits in the concept art's blue cast.
+                TextColor(Color::srgb(0.94, 0.96, 1.0)),
                 HudPart::Title,
             ));
             panel.spawn((
@@ -851,7 +864,9 @@ fn setup(
                     font_size: 17.0,
                     ..default()
                 },
-                TextColor(Color::srgb(0.70, 0.75, 0.95)),
+                // The bottom of the interface is dimmer than the top in the
+                // concept art, which reads as the selection leading the eye.
+                TextColor(Color::srgb(0.58, 0.66, 0.88)),
                 HudPart::Meta,
             ));
 
@@ -870,10 +885,14 @@ fn setup(
                         ("Settings", false),
                         ("Add to Favorites", false),
                     ] {
+                        // Blue, to stay inside the concept art's palette, and
+                        // the plain pills are nearly transparent: the interface
+                        // is meant to read as light on the backdrop, not as a
+                        // row of boxes.
                         let fill = if accent {
-                            Color::srgba(0.42, 0.36, 0.92, 0.95)
+                            Color::srgba(0.30, 0.42, 0.90, 0.95)
                         } else {
-                            Color::srgba(0.10, 0.11, 0.20, 0.80)
+                            Color::srgba(0.07, 0.09, 0.20, 0.60)
                         };
                         row.spawn((
                             Node {
@@ -893,7 +912,7 @@ fn setup(
                                     font_size: 18.0,
                                     ..default()
                                 },
-                                TextColor(Color::WHITE),
+                                TextColor(Color::srgb(0.84, 0.88, 0.98)),
                             ));
                         });
                     }
@@ -918,10 +937,13 @@ fn setup(
     ));
 
     // Debug overlay, tucked under the counter so F3 can hide it.
+    //
+    // Setting no `font` at all selects the FiraMono that Bevy compiles in, which
+    // is what a debug readout wants: the columns of numbers line up, the way the
+    // padding in `format_debug_text` assumes they will.
     commands.spawn((
         Text::new(""),
         TextFont {
-            font: body.clone(),
             font_size: 15.0,
             ..default()
         },
@@ -943,11 +965,7 @@ fn setup(
 fn spawn_case(
     commands: &mut Commands,
     meshes: &CaseMeshes,
-    (plastic, art, film): (
-        Handle<StandardMaterial>,
-        Handle<StandardMaterial>,
-        Handle<StandardMaterial>,
-    ),
+    (plastic, art): (Handle<StandardMaterial>, Handle<StandardMaterial>),
     index: usize,
     title: &'static str,
     reflection: bool,
@@ -963,7 +981,6 @@ fn spawn_case(
         (meshes.shell.clone(), plastic),
         // The sleeve is per game, because its panel boundaries are baked in.
         (meshes.art[index].clone(), art.clone()),
-        (meshes.wrap.clone(), film),
     ];
 
     commands
@@ -1091,22 +1108,13 @@ fn gamepad_input(
         selection.index = stepped_index(selection.index, step, CASE_COUNT);
     }
 
-    // The right stick turns the case continuously, in radians per second. Up on
-    // a stick is positive, so pushing up tilts the top towards the viewer, the
-    // same way dragging up does.
-    let dt = time.delta_secs();
-    cover.turn_by(
-        stick_axis(
-            pad.get(GamepadAxis::RightStickX).unwrap_or(0.0),
-            STICK_DEADZONE,
-        ) * STICK_TURN_RATE
-            * dt,
-        stick_axis(
-            pad.get(GamepadAxis::RightStickY).unwrap_or(0.0),
-            STICK_DEADZONE,
-        ) * STICK_TILT_RATE
-            * dt,
+    // The right stick turns the case continuously, in radians per second.
+    let (yaw, pitch) = stick_turn(
+        pad.get(GamepadAxis::RightStickX).unwrap_or(0.0),
+        pad.get(GamepadAxis::RightStickY).unwrap_or(0.0),
+        time.delta_secs(),
     );
+    cover.turn_by(yaw, pitch);
 }
 
 /// A stick axis with its centre slop removed.
@@ -1121,6 +1129,19 @@ fn stick_axis(value: f32, deadzone: f32) -> f32 {
     } else {
         (magnitude - deadzone) / (1.0 - deadzone) * value.signum()
     }
+}
+
+/// How far the right stick asks the selected case to turn this frame, in
+/// radians.
+///
+/// Y is **inverted** on purpose: pushing the stick up leans the case back,
+/// which is the opposite of what dragging up does. Pure, so both the inversion
+/// and the deadzone can be tested without a gamepad to hand.
+fn stick_turn(x: f32, y: f32, dt: f32) -> (f32, f32) {
+    (
+        stick_axis(x, STICK_DEADZONE) * STICK_TURN_RATE * dt,
+        -stick_axis(y, STICK_DEADZONE) * STICK_TILT_RATE * dt,
+    )
 }
 
 /// Which way a stick is being pushed once it is past the deadzone: -1, 0 or 1.
@@ -1577,26 +1598,23 @@ mod tests {
     }
 
     #[test]
-    fn the_right_stick_turns_the_case_the_way_a_drag_does() {
+    fn the_right_stick_turns_the_case_and_inverts_the_tilt() {
+        // A full push held for a second turns it by the whole rate.
+        let (yaw, pitch) = stick_turn(1.0, 1.0, 1.0);
+        assert!((yaw - STICK_TURN_RATE).abs() < 1e-5, "got {yaw}");
+        // Up on the stick leans the case back, so the tilt comes out negative —
+        // the opposite of a drag.
+        assert!((pitch + STICK_TILT_RATE).abs() < 1e-5, "got {pitch}");
+
+        // A light touch is ignored entirely.
+        assert_eq!(stick_turn(0.2, -0.2, 1.0), (0.0, 0.0));
+
+        // And what it asks for stops at the same limits the mouse uses.
         let mut cover = CoverRotation::default();
-
-        // A full push held for a second turns it by the whole settle rate.
-        cover.turn_by(STICK_TURN_RATE, 0.0);
-        assert!(
-            (cover.yaw - STICK_TURN_RATE).abs() < 1e-5,
-            "got {}",
-            cover.yaw
-        );
-
-        // Pushing the stick up tilts the top towards the viewer, which is the
-        // same sign as dragging up.
-        cover.turn_by(0.0, STICK_TILT_RATE * 0.1);
-        assert!(cover.pitch > 0.0, "got {}", cover.pitch);
-
-        // And it stops at the same limits the mouse does.
-        cover.turn_by(100.0, 100.0);
+        let (yaw, pitch) = stick_turn(1.0, 1.0, 100.0);
+        cover.turn_by(yaw, pitch);
         assert_eq!(cover.yaw, PI);
-        assert_eq!(cover.pitch, DRAG_PITCH_LIMIT);
+        assert_eq!(cover.pitch, -DRAG_PITCH_LIMIT);
     }
 
     #[test]

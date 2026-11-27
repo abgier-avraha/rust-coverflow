@@ -151,11 +151,18 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
       still render blank — a visible placeholder texture is still to do
 
 ### 2d. PBR + reflections + shadows (milestone step 4)
-- [x] **(M)** PBR materials tuned: plastic sheen, matte printed cover, glossy
-      transparent film, specular on the moulded grip
+- [x] **(M)** PBR materials tuned: plastic sheen and a matte printed cover. The
+      glossy transparent film and the grip relief are **gone on review** — a
+      translucent sheet over the artwork read as a wrapper nobody asked for, so
+      the case is now just shell and sleeve
 - [ ] **(M)** Reflections (IBL-based, optional screen-space) on the shell —
-      **next step**: without an environment map the plastic and the film only
-      catch direct highlights, which is why they read slightly flat
+      **next step**: without an environment map the plastic only catches direct
+      highlights, which is why it reads slightly flat
+- [x] **(S)** Depth of field on the camera, focused on the selection, so the
+      cases either side soften (measured: 20-35% less fine detail, selection
+      unchanged)
+- [x] **(S)** Debug overlay in monospace (Bevy's built-in FiraMono), so its
+      columns of numbers line up
 - [x] **(M)** Confirm shadows land correctly on the "shelf" plane
 - [ ] **(M)** Custom shader hook (per brief: extend a Bevy material) — spike
       at least one custom shader to prove the pipeline is open

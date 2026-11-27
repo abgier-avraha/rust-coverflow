@@ -10,15 +10,13 @@
 //! Units are "1.0 = 10 cm", so a real 135 x 190 x 14 mm case is 1.35 x 1.90
 //! x 0.14.
 //!
-//! Three meshes make up a case:
+//! Two meshes make up a case:
 //!
-//! * [`CaseMeshes::shell`] - the moulded plastic, including the rounded
-//!   corners, the chamfered faces and the modelled opening grip.
+//! * [`CaseMeshes::shell`] - the moulded plastic: a square-cornered box with
+//!   chamfered faces and nothing else moulded into it.
 //! * [`CaseMeshes::art`] - the printed sleeve panels. The panel boundaries are
 //!   baked into the UVs, so there is one of these per game rather than one per
 //!   case: each game's sleeve may be split slightly differently.
-//! * [`CaseMeshes::wrap`] - a slightly warped, transparent shrink-wrap film
-//!   that follows the case with wrinkly, bunched corners.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -33,7 +31,12 @@ pub const CASE_H: f32 = 1.90;
 pub const CASE_D: f32 = 0.14;
 
 /// Radius of the vertical corners.
-const CORNER_R: f32 = 0.045;
+///
+/// Zero. The printed sleeve is a plain rectangle, and this is squared off to
+/// match it, so the artwork is never cropped into a rounded corner. Raising it
+/// means rounding the sleeve's corners to the same radius, or the artwork's
+/// corners would hang past the case.
+const CORNER_R: f32 = 0.0;
 /// Chamfer running around the front and back faces.
 const EDGE_BEVEL: f32 = 0.022;
 /// The printed cover sits a hair proud of the plastic beneath it.
@@ -50,34 +53,18 @@ const ART_LIFT: f32 = 0.002;
 /// distance. All of it is gone.
 const ART_INSET: f32 = EDGE_BEVEL;
 
-/// How far the shrink-wrap film stands off the case.
+/// Points sampled around each corner and along each edge.
 ///
-/// This must stay **greater than** [`ART_LIFT`], or the film and the printed
-/// sleeve end up at the same depth on the spine and z-fight.
-const WRAP_GAP: f32 = 0.006;
-
-/// The invariant above, checked while the crate compiles rather than while the
-/// tests run: both sides are constants, so a test has nothing to vary.
-const _: () = assert!(
-    ART_LIFT < WRAP_GAP,
-    "the printed sleeve must sit inside the shrink-wrap film or the two z-fight"
-);
-/// How far the film puffs out in the middle of each face.
-const WRAP_PILLOW: f32 = 0.005;
-/// Amplitude of the wrinkle displacement.
-const WRAP_WRINKLE: f32 = 0.0024;
-
-/// Points sampled around each rounded corner.
+/// With square corners every arc point lands on the same spot; the count is kept
+/// because it is what makes every inset produce the same number of points, which
+/// is what lets the rings be lofted together one to one.
 const ARC_STEPS: usize = 6;
-/// Points sampled along each straight edge.
 const SIDE_STEPS: usize = 10;
-/// Total points around a rounded-rectangle outline.
+/// Total points around an outline.
 const OUTLINE_POINTS: usize = 4 * (ARC_STEPS + SIDE_STEPS);
-/// Grid density of the cover panels and of the wrap's faces.
+/// Grid density of the cover panels.
 const PANEL_COLS: usize = 22;
 const PANEL_ROWS: usize = 30;
-const WRAP_COLS: usize = 30;
-const WRAP_ROWS: usize = 42;
 
 /// Where each face of the case samples the wrap-around artwork.
 ///
@@ -113,21 +100,6 @@ impl WrapUv {
     pub fn front(&self) -> (f32, f32) {
         (self.front_start, 1.0)
     }
-}
-
-/// Deterministic wrinkle field used to warp the shrink-wrap. Sums of sines
-/// keep it dependency-free and perfectly repeatable, and the frequencies stay
-/// low enough for the wrap grid to resolve them.
-fn wrinkles(p: Vec2, seed: f32) -> f32 {
-    // Sample part of the field along a rotated axis so the creases do not line
-    // up with the edges of the case.
-    let r = Vec2::new(p.x * 0.87 - p.y * 0.49, p.x * 0.49 + p.y * 0.87);
-
-    let low = (p.x * 7.3 + seed + 1.1).sin() * (p.y * 5.1 - seed * 0.4 - 0.6).cos();
-    let mid = (r.x * 23.0 + seed).sin() * (r.y * 19.0 - seed * 0.3).cos();
-    let fine = (r.x * 41.0 - seed * 1.7).sin() * (r.y * 37.0 + seed * 0.2).cos();
-
-    low * 1.3 + mid * 0.6 + fine * 0.35
 }
 
 /// A rounded-rectangle outline in the XY plane, wound anticlockwise.
@@ -167,27 +139,6 @@ fn outline(w: f32, h: f32, r: f32, inset: f32) -> Vec<Vec2> {
 
     debug_assert_eq!(points.len(), OUTLINE_POINTS);
     points
-}
-
-/// Pull a point inside a rounded rectangle. Applying this to a plain grid lets
-/// a grid fill a rounded shape: out-of-bounds samples collapse onto the
-/// boundary.
-fn clamp_to_rounded_rect(p: Vec2, w: f32, h: f32, r: f32) -> Vec2 {
-    let hw = w * 0.5;
-    let hh = h * 0.5;
-    let r = r.min(hw).min(hh).max(0.0);
-
-    let corner_x = p.x.abs() - (hw - r);
-    let corner_y = p.y.abs() - (hh - r);
-    if corner_x > 0.0 && corner_y > 0.0 {
-        let dir = Vec2::new(p.x.signum() * corner_x, p.y.signum() * corner_y).normalize_or_zero();
-        Vec2::new(
-            p.x.signum() * (hw - r) + dir.x * r,
-            p.y.signum() * (hh - r) + dir.y * r,
-        )
-    } else {
-        Vec2::new(p.x.clamp(-hw, hw), p.y.clamp(-hh, hh))
-    }
 }
 
 /// Accumulates triangles, then computes smooth normals on the way out.
@@ -325,19 +276,14 @@ fn panel_u((u0, u1): (f32, f32), front: bool, across: f32) -> f32 {
     }
 }
 
-/// Add one printed panel: a grid clamped into a rounded rectangle, sampling the
+/// Add one printed panel: a plain grid over the whole face, sampling the
 /// `u0..u1` slice of the wrap texture.
 ///
-/// `front` chooses the winding as well as the U direction (see [`panel_u`]).
-fn panel_grid(
-    builder: &mut Builder,
-    w: f32,
-    h: f32,
-    r: f32,
-    z: f32,
-    front: bool,
-    (u0, u1): (f32, f32),
-) {
+/// Every grid point is inside the panel, so the artwork is mapped straight
+/// across it: the whole image is used and nothing is cropped or squeezed into
+/// the corners. `front` chooses the winding as well as the U direction (see
+/// [`panel_u`]).
+fn panel_grid(builder: &mut Builder, w: f32, h: f32, z: f32, front: bool, (u0, u1): (f32, f32)) {
     let hw = w * 0.5;
     let hh = h * 0.5;
 
@@ -347,14 +293,11 @@ fn panel_grid(
         for col in 0..=PANEL_COLS {
             let ux = col as f32 / PANEL_COLS as f32;
             let uy = row as f32 / PANEL_ROWS as f32;
-            let p = Vec2::new(-hw + ux * w, -hh + uy * h);
-            let q = clamp_to_rounded_rect(p, w, h, r);
 
-            // UVs come from the clamped point, so the artwork edges line up with
-            // the panel edges and only the corners get trimmed. Texture V runs
-            // downwards, hence `hh - q.y`.
-            let u = panel_u((u0, u1), front, (q.x + hw) / w);
-            line.push(builder.push(Vec3::new(q.x, q.y, z), Vec2::new(u, (hh - q.y) / h)));
+            // Texture V runs downwards, hence `1 - uy`.
+            let u = panel_u((u0, u1), front, ux);
+            let p = Vec3::new(-hw + ux * w, -hh + uy * h, z);
+            line.push(builder.push(p, Vec2::new(u, 1.0 - uy)));
         }
         grid.push(line);
     }
@@ -419,138 +362,18 @@ fn spine_panel(builder: &mut Builder, (u0, u1): (f32, f32)) {
 fn build_art(uv: WrapUv) -> Mesh {
     let mut builder = Builder::default();
 
-    // Exactly the flat face of the shell: the case size less the chamfer, and
-    // the same corner radius, because insetting a rounded rectangle leaves its
-    // radius alone. Anything smaller would show plastic around the artwork.
+    // Exactly the flat face of the shell: the case size less the chamfer.
+    // Anything smaller would show plastic around the artwork.
     let w = CASE_W - 2.0 * ART_INSET;
     let h = CASE_H - 2.0 * ART_INSET;
-    let r = CORNER_R;
 
     // Both faces of the shell are flat, so both panels sit just proud of them.
     let front_z = CASE_D * 0.5 + ART_LIFT;
     let back_z = -(CASE_D * 0.5 + ART_LIFT);
 
-    panel_grid(&mut builder, w, h, r, front_z, true, uv.front());
-    panel_grid(&mut builder, w, h, r, back_z, false, uv.back());
+    panel_grid(&mut builder, w, h, front_z, true, uv.front());
+    panel_grid(&mut builder, w, h, back_z, false, uv.back());
     spine_panel(&mut builder, uv.spine());
-
-    builder.build()
-}
-
-/// Shrink-wrap displacement for a face, shared by the face grids and the rim so
-/// the two stay watertight.
-fn wrap_offset(p: Vec2, hw: f32, hh: f32, seed: f32) -> f32 {
-    // The film bunches up where it has to fold around a corner.
-    let corners = (p.x.abs() / hw).powi(6) * (p.y.abs() / hh).powi(6);
-    WRAP_WRINKLE * (1.0 + 3.0 * corners) * wrinkles(p, seed)
-}
-
-/// Height of the film at `p`, for the front (`face = 1.0`) or back (`-1.0`).
-fn wrap_z(p: Vec2, hw: f32, hh: f32, base_z: f32, face: f32, puff: f32, seed: f32) -> f32 {
-    // Both faces are flat now that the pocket, the lip and the grip have gone,
-    // so this is just the pillow and the wrinkles.
-    let d = WRAP_PILLOW * puff + wrap_offset(p, hw, hh, seed);
-    base_z + face * d
-}
-
-/// Build one warped face of the film and return its boundary loop, wound
-/// anticlockwise, which the rim is stitched onto.
-fn wrap_face(
-    builder: &mut Builder,
-    w: f32,
-    h: f32,
-    r: f32,
-    base_z: f32,
-    face: f32,
-    seed: f32,
-) -> Vec<u32> {
-    let hw = w * 0.5;
-    let hh = h * 0.5;
-
-    let mut grid: Vec<Vec<u32>> = Vec::with_capacity(WRAP_ROWS + 1);
-    for row in 0..=WRAP_ROWS {
-        let mut line = Vec::with_capacity(WRAP_COLS + 1);
-        for col in 0..=WRAP_COLS {
-            let ux = col as f32 / WRAP_COLS as f32;
-            let uy = row as f32 / WRAP_ROWS as f32;
-            let p = Vec2::new(-hw + ux * w, -hh + uy * h);
-            let q = clamp_to_rounded_rect(p, w, h, r);
-
-            // Puffs out in the middle of the face and settles flat at the rim.
-            let puff = (PI * ux).sin() * (PI * uy).sin();
-            let z = wrap_z(q, hw, hh, base_z, face, puff, seed);
-            line.push(builder.push(Vec3::new(q.x, q.y, z), Vec2::ZERO));
-        }
-        grid.push(line);
-    }
-
-    for row in 0..WRAP_ROWS {
-        for col in 0..WRAP_COLS {
-            let a = grid[row][col];
-            let b = grid[row][col + 1];
-            let c = grid[row + 1][col + 1];
-            let d = grid[row + 1][col];
-            if face > 0.0 {
-                builder.quad(a, b, c, d);
-            } else {
-                builder.quad(a, d, c, b);
-            }
-        }
-    }
-
-    let mut boundary = Vec::with_capacity(2 * (WRAP_COLS + WRAP_ROWS));
-    // Bottom edge left-to-right, then up the right, back along the top and down
-    // the left, so the loop is anticlockwise.
-    boundary.extend(grid[0].iter().copied());
-    boundary.extend(grid[1..].iter().map(|line| line[WRAP_COLS]));
-    boundary.extend(grid[WRAP_ROWS][..WRAP_COLS].iter().rev().copied());
-    boundary.extend(grid[1..WRAP_ROWS].iter().rev().map(|line| line[0]));
-    boundary
-}
-
-/// The shrink-wrap film: two warped faces joined by a rim stitched to their
-/// boundaries, so the film is watertight and slightly overhangs the case.
-fn build_wrap() -> Mesh {
-    let g = WRAP_GAP;
-    let hd = CASE_D * 0.5 + g;
-    let w = CASE_W + 2.0 * g;
-    let h = CASE_H + 2.0 * g;
-    let r = CORNER_R + g;
-
-    let mut builder = Builder::default();
-    let front = wrap_face(&mut builder, w, h, r, hd, 1.0, 0.0);
-    // A different seed so the two sides do not wrinkle identically.
-    let back = wrap_face(&mut builder, w, h, r, -hd, -1.0, 13.7);
-
-    // The rim reuses the faces' own boundary points, so it meets them exactly
-    // instead of leaving a seam.
-    let points: Vec<Vec2> = front
-        .iter()
-        .map(|&i| {
-            let p = Vec3::from(builder.positions[i as usize]);
-            Vec2::new(p.x, p.y)
-        })
-        .collect();
-
-    let count = points.len();
-    let mid: Vec<u32> = (0..count)
-        .map(|k| {
-            // Outward normal of the boundary polygon, averaged across the two
-            // edges that meet at this vertex.
-            let prev = points[(k + count - 1) % count];
-            let cur = points[k];
-            let next = points[(k + 1) % count];
-            let e1 = cur - prev;
-            let e2 = next - cur;
-            let out = Vec2::new(e1.y, -e1.x).normalize_or_zero()
-                + Vec2::new(e2.y, -e2.x).normalize_or_zero();
-            let p = cur + out.normalize_or_zero() * 0.0015;
-            builder.push(Vec3::new(p.x, p.y, 0.0), Vec2::ZERO)
-        })
-        .collect();
-
-    builder.loft(&back, &mid);
-    builder.loft(&mid, &front);
 
     builder.build()
 }
@@ -565,7 +388,6 @@ pub struct CaseMeshes {
     /// One printed sleeve per game, in the same order as the library, because
     /// [`WrapUv`] is baked into the mesh's UVs.
     pub art: Vec<Handle<Mesh>>,
-    pub wrap: Handle<Mesh>,
 }
 
 impl CaseMeshes {
@@ -577,7 +399,6 @@ impl CaseMeshes {
                 .iter()
                 .map(|uv| meshes.add(build_art(*uv)))
                 .collect(),
-            wrap: meshes.add(build_wrap()),
         }
     }
 }
@@ -596,7 +417,7 @@ mod tests {
 
     #[test]
     fn outline_point_count_is_inset_independent() {
-        for inset in [-WRAP_GAP, 0.0, EDGE_BEVEL, 2.0 * EDGE_BEVEL, 0.05] {
+        for inset in [-EDGE_BEVEL, 0.0, EDGE_BEVEL, 2.0 * EDGE_BEVEL, 0.05] {
             let points = outline(CASE_W, CASE_H, CORNER_R, inset);
             assert_eq!(points.len(), OUTLINE_POINTS, "inset {inset}");
         }
@@ -665,15 +486,6 @@ mod tests {
             .map(|p| p[2])
             .fold(f32::MIN, f32::max);
         assert!((proudest - (hd + ART_LIFT)).abs() < 1e-6, "got {proudest}");
-    }
-
-    #[test]
-    fn the_wrap_overhangs_the_case() {
-        let points = positions(&build_wrap());
-        let widest = points.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
-        let deepest = points.iter().map(|p| p[2]).fold(f32::MIN, f32::min);
-        assert!(widest >= CASE_W * 0.5 + WRAP_GAP * 0.5);
-        assert!(deepest <= -(CASE_D * 0.5 + WRAP_GAP * 0.5));
     }
 
     fn normals(mesh: &Mesh) -> Vec<[f32; 3]> {
@@ -761,7 +573,7 @@ mod tests {
 
     #[test]
     fn meshes_are_well_formed() {
-        for mesh in [build_shell(), build_art(WrapUv::FALLBACK), build_wrap()] {
+        for mesh in [build_shell(), build_art(WrapUv::FALLBACK)] {
             let vertex_count = mesh.count_vertices();
             assert!(vertex_count > 0);
             assert!(mesh.attribute(Mesh::ATTRIBUTE_NORMAL).is_some());
