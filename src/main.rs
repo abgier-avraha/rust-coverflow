@@ -553,10 +553,14 @@ fn setup(
 
     // Mirror floor. The cases are opaque so they draw first; this translucent
     // dark sheet then blends over their reflections.
+    //
+    // Alpha 0.42 rather than a guess: scripts/measure_concept.py reads the
+    // reflection in concept-art/1.png as about 0.58 of the case's brightness,
+    // so the sheet should let roughly that much through.
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(140.0, 70.0))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgba(0.03, 0.04, 0.09, 0.58),
+            base_color: Color::srgba(0.03, 0.04, 0.09, 0.42),
             perceptual_roughness: 0.12,
             reflectance: 0.8,
             alpha_mode: AlphaMode::Blend,
