@@ -195,6 +195,34 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
       art — instead of all twelve bunched into the middle
 - [x] **(S)** The four action buttons share one size, one icon slot and one gap,
       with procedurally drawn play / details / settings / star icons
+- [x] **(M)** The artwork keeps its colour: 19% of the source scan's chroma had
+      survived the lighting, because a saturated blue ambient multiplies the
+      albedo and a saturated blue rim does the same to the edges. The ambient is
+      now nearly neutral, the sleeves' reflectance and roughness are lower (0.12
+      at 0.68) and the selection's grey emissive lift is halved — measured, 56% of
+      the chroma and 94% of the brightness now come through
+- [x] **(M)** The backdrop is lit like the concept art's: median luminance over
+      the top of the frame 24 -> 46 against the concept's 52, with the glow
+      band's peak at 132 against its 136
+- [x] **(M)** A scrim behind the title card. The selected case's reflection runs
+      through that block, and the meta line measured 1.99:1 against it — with a
+      transparent-to-dark gradient behind it, and the two dimmest inks lifted,
+      the worst case is 4.98:1 (meta) and 5.43:1 (controls hint), both clear of AA
+- [x] **(M)** Hover, focus and press states for the action row: real `Button`s
+      with `Interaction`, an `Outline` focus ring for pad players, Tab/Shift+Tab
+      focus order, Enter/Space press flash, and d-pad down/up to move the focus in
+      and out of the row. One pure `pill_look` decides all four states, and a test
+      holds that they are distinguishable and legible
+- [x] **(S)** The controls hint no longer runs through the Play pill: it sat at
+      the same height as the action row at 1280 wide and overlapped it by
+      169 x 14 px. It now has its own line above the row, at 12 px rather than 15
+- [x] **(S)** Icons drawn at 32 px instead of 64 (they are shown at 20), a
+      four-toothed gear and a fatter info mark so the shapes survive the
+      downscale, and a smooth sampler instead of Bevy's default nearest filter
+- [x] **(S)** One 30 px margin for the whole interface, instead of 22/26/30/38
+      depending on which corner you looked at
+- [x] **(S)** The title card fades in over 0.16 s after a selection change, so the
+      text stops snapping in ahead of the row's glide
 - [x] **(M)** Confirm shadows land correctly on the "shelf" plane
 - [ ] **(M)** Custom shader hook (per brief: extend a Bevy material) — spike
       at least one custom shader to prove the pipeline is open

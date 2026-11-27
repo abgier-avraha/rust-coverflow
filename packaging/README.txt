@@ -25,7 +25,9 @@ WHAT THIS IS
   case stands a little in front of the row, so turning it cannot cut into its
   neighbours. The interface along the top and bottom - platform badge, position
   in the library, game title with its details, and the four action buttons with
-  their icons - is drawn but NOT wired up yet.
+  their icons - is drawn but NOT wired up yet: the buttons light up when you
+  hover them or move the focus onto them with Tab or the d-pad, but pressing one
+  only flashes - nothing is connected behind it.
 
 HOW TO RUN
   Double-click rust-coverflow.exe
@@ -43,7 +45,10 @@ CONTROLS
                      back). The turn is kept until you move to another game.
   Right stick        same thing on a gamepad, with the same limits and the same
                      direction: pushing up leans the case back
-  D-pad / left stick next and previous game
+  D-pad / left stick next and previous game (in the action row, the d-pad moves
+                     between the buttons instead)
+  Tab / Shift+Tab    move between the action buttons
+  Enter / Space      press the focused button (it flashes; nothing is wired up)
   F11                fullscreen
   F3                 toggle the debug overlay
 

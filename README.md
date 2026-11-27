@@ -179,15 +179,20 @@ The look follows `concept-art/1.png`:
   code: a soft band of light above the horizon plus long diagonal streaks. No
   HDR asset required.
 * **Lighting** — cool blue ambient, a warm key with cascades, a blue rim from
-  behind to catch the case edges. The camera sits low and close, is HDR, and
-  carries `Bloom::NATURAL`. The artwork is lit like printed paper — a low
-  reflectance and a fairly rough surface — and the ambient is kept low, because
-  ambient light arrives on the sleeve as flat lift. That matters most in the
-  middle of the row, where the selected case used to read as a pale version of
-  its own cover: measured against the source scan, the hero panel used to render
-  1.52x as bright as the artwork and is now 1.28x. The point light that used to
-  sit in front of the row, added for the film and the grip relief, is gone with
-  them.
+  behind to catch the case edges. The camera sits low, is HDR, and carries
+  `Bloom::NATURAL`. The artwork is lit like printed paper — a low reflectance and
+  a rough surface — and the ambient is kept low and *nearly neutral*, because
+  ambient light multiplies the albedo: a saturated blue ambient and the blue rim
+  were filtering the sleeves, and the selected case measured as carrying only 19%
+  of its own scan's chroma, reading warm grey where the scan is vivid orange.
+  With the tint taken out of the ambient (0.72/0.78/0.94 at 40), the reflectances
+  lowered (0.12 at roughness 0.68) and the selection's emissive lift halved, the
+  same measurement gives 56% of the chroma and 94% of the brightness.
+* **Background** — one lit sphere behind the row. Measured over the top of the
+  frame its luminance is a median of 46 against the concept art's 52, where it
+  used to be 24: the cases were floating in a room half as lit as the one they
+  were drawn in, and the glow that is supposed to silhouette the case edges was
+  underexposed.
 * **Depth of field** — the camera also carries a `DepthOfField` focused on the
   selected case, so the cases either side fall slightly soft. Measured against
   the same frame with the effect switched off, the selection keeps all of its
@@ -201,21 +206,54 @@ The look follows `concept-art/1.png`:
 * **HUD** — platform badge top-left, `n / 12` top-right, then a centred title
   card with the game title, its genre/players/year (the `meta` field of each
   `Game`) and four action pills. Every dynamic piece goes through the `HudPart`
-  enum, so one system updates all of it. The pills are decoration: nothing is
-  wired up yet.
+  enum, so one system updates all of it.
+* **Margins and rhythm** — one margin, `HUD_MARGIN` (30 px), for the badge, the
+  counter, the title card and the controls hint, and one text inset that the
+  badge's padding produces. Gaps inside the card are 6 px (title to meta) and
+  22 px (meta to the action row).
+* **The title card sits on a scrim** — a vertical gradient, transparent at the
+  top and dark at the bottom, behind the whole bottom block. The reflection of
+  the selected case runs straight through that block, and measured over the
+  brightest part of it the meta line fell to 1.99:1 — unreadable — with the
+  controls hint at 2.03:1. With the scrim, and the two dimmest inks lifted, the
+  worst case over each element's own row is 5.70:1 (title), 4.98:1 (meta),
+  5.43:1 (hint) and 7.53:1 (pill labels), so every one of them clears AA against
+  whatever game happens to be selected. The scrim's ramp starts at zero alpha on
+  purpose: a hard top edge would show as a seam across the floor.
+* **Text fades with the row** — `update_hud` still swaps the strings in one
+  frame, but `HudFade` starts the card at zero and brings it back over 0.16 s, so
+  the words arrive with the cases instead of ahead of them. Each element keeps
+  its own colour in `HudInk`, so the fade restores that rather than guessing.
 * **Action row** — Play, Details, Settings and Add to Favorites are built to one
   set of measurements: one width, one height, one 20 px icon slot, one gap
   between icon and label, and one gap between pills, packed to the left so the
   four icons line up in a column of even spacing rather than drifting with the
   length of each label. That is the arrangement concept-art/1.png uses — its
   icons sit evenly 0.122 of the frame width apart — so this is the same idea at
-  the width the longest label needs. Their icons — a play triangle, an info
-  mark, a gear and a star — are drawn procedurally into 64x64 masks
-  (`icon_texture`), the same way the backdrop is drawn, so they need no image
-  assets and no text glyphs the font might not carry. A test checks that all four
-  fill a similar area and keep their corners clear, because four icons drawn from
-  four different bits of maths is exactly the sort of thing that silently comes
-  out as a blob.
+  the width the longest label needs.
+* **Action states** — the pills are real `Button`s, and one system
+  (`apply_action_row`) decides what all four look like, so they cannot drift
+  apart. A pill at rest, hovered, focused and pressed each has its own fill, and
+  hover and focus add an `Outline` ring — the ring is the whole cue for a player
+  holding a pad, who has no pointer to follow. Tab and Shift+Tab walk the row and
+  engage it, Enter or Space flashes the focused pill, and on a pad d-pad down
+  engages the row so left and right move between pills instead of scrolling the
+  library. The state table is pure (`pill_look`) and tested: no two states share
+  a fill, pressing wins over everything, and every label clears AA against its
+  own fill — the primary pill's fill is darker than the concept art's blue for
+  exactly that reason, since white on the original measured 4.46:1.
+  Bevy 0.15 cannot change the pointer icon (`CursorOptions` gained an icon field
+  in 0.16), so the hover cue is the fill and the ring rather than a hand cursor.
+* **Icons** — a play triangle, an info mark, a four-toothed gear and a star,
+  drawn procedurally into 32 px masks (`icon_texture`) the way the backdrop is
+  drawn, so they need no image assets and no glyphs the font might not carry.
+  They are 32 px rather than 64 because they are shown at 20: at 64 the
+  downscale threw away the four-sample anti-aliasing, and eight gear teeth came
+  out four pixels apart, which reads as a knobbly ring. A smooth sampler
+  (`smooth_sampler`) replaces Bevy's default nearest filter, and a test checks
+  all four fill a similar area and keep their corners clear, because four icons
+  drawn from four different bits of maths is exactly the sort of thing that
+  silently comes out as a blob.
 
 ### Menu typeface
 
@@ -342,8 +380,11 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | `←` / `A` | Scroll left (previous game) |
 | Left mouse + drag | Turn the selected case: sideways to swing its spine and back into view, up and down to tilt it. The turn is kept until another case is selected, and is clamped to half a turn each way |
 | Right stick | Turn the selected case, to the same limits as the drag. Turning and tilting run at the **same rate**, and pushing up leans the case back the same way dragging up does |
-| D-pad left/right | Scroll (one step per press) |
+| D-pad left/right | Scroll (one step per press) — or move between the action pills while the row has the focus |
+| `Tab` / `Shift+Tab` | Move between the action pills, and give the row the focus |
+| `Enter` / `Space` | Press the focused pill (a flash: nothing is wired up yet) |
 | Left stick | Scroll (one step per push past the deadzone) |
+| D-pad down / up | Take the focus into the action row / hand it back to the library |
 | `F11` | Toggle borderless fullscreen |
 | `F3` | Toggle the debug overlay (hidden to begin with) |
 | `--capture [secs]` | CLI flag: save a frame to `shot.png` (next to the exe) and print the frame rate once a second |
@@ -377,10 +418,11 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 35 tests: geometry, coverflow layout and how much of it fits,
+cargo test-host   # 38 tests: geometry, coverflow layout and how much of it fits,
                   #            how much of it the camera can see, the action row's
-                  #            icons, drag and stick maths, frame-rate independence,
-                  #            asset lookup
+                  #            four states and its focus order, the scrim, the
+                  #            icons, drag and stick maths, frame-rate
+                  #            independence, asset lookup
 cargo lint        # clippy against the Windows target, and it is expected to be clean
 cargo fmt
 ```

@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::bloom::Bloom;
 use bevy::core_pipeline::dof::DepthOfField;
+
 use bevy::diagnostic::{
     DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin,
 };
@@ -32,6 +33,7 @@ use bevy::render::alpha::AlphaMode;
 use bevy::render::camera::{ClearColor, PerspectiveProjection, Projection};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+use bevy::ui::widget::NodeImageMode;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
 
 use gamecube::{CaseMeshes, WrapUv, CASE_H};
@@ -216,6 +218,35 @@ const STICK_DEADZONE: f32 = 0.5;
 /// to its back.
 const STICK_RATE: f32 = 3.8;
 
+/// Margin from the edge of the frame to the interface, on all four sides.
+const HUD_MARGIN: f32 = 30.0;
+/// Padding inside the platform badge.
+const BADGE_PADDING: f32 = 14.0;
+/// Where the first line of interface text starts, measured from the frame edge.
+const HUD_TEXT_INSET: f32 = HUD_MARGIN + BADGE_PADDING;
+/// Height of the scrim behind the title card.
+const SCRIM_HEIGHT: f32 = 290.0;
+/// How dark the scrim is at the bottom of the frame.
+const SCRIM_DEPTH: f32 = 0.72;
+
+/// The action row's fill at rest: dark, and translucent enough that the
+/// backdrop still reads through it. Measured over the frame's own background it
+/// is a 15% step rather than the 8% it used to be, which was invisible.
+const PILL_REST: Srgba = Srgba::new(0.10, 0.12, 0.26, 0.75);
+/// The primary action's fill. Darkened from (0.30, 0.42, 0.90): white on that
+/// measured 4.46:1, two hundredths under the 4.5:1 that AA asks of 16 px text.
+const PILL_ACCENT: Srgba = Srgba::new(0.24, 0.35, 0.80, 0.98);
+/// What a pill's fill moves to while the pointer is over it.
+const PILL_HOVER: Srgba = Srgba::new(0.24, 0.30, 0.50, 0.88);
+/// What it moves to while it is being pressed, whatever its usual fill.
+const PILL_PRESS: Srgba = Srgba::new(0.16, 0.24, 0.62, 1.0);
+/// Label and icon colour on the dark pills.
+const PILL_INK: Srgba = Srgba::new(0.86, 0.90, 0.99, 1.0);
+/// Label and icon colour on the primary pill, and on anything being pressed.
+const PILL_INK_STRONG: Srgba = Srgba::new(0.97, 0.98, 1.0, 1.0);
+/// The focus ring, which is the only cue a gamepad player gets.
+const PILL_RING: Srgba = Srgba::new(0.55, 0.72, 1.0, 0.95);
+
 /// Asset-server path of one game's sleeve.
 fn sleeve_asset(game: &Game) -> String {
     format!("{SLEEVE_DIR}/{}/{SLEEVE_FILE}", game.slug)
@@ -321,6 +352,32 @@ enum HudPart {
 /// Marker for the debug overlay (top-right).
 #[derive(Component)]
 struct DebugOverlay;
+
+/// The colour a HUD text element fades towards.
+///
+/// Kept beside `TextColor` rather than read back out of it, so a fade can restore
+/// the element's own ink instead of guessing at it.
+#[derive(Component)]
+struct HudInk(Color);
+
+/// How far the title card has faded in since the selection last changed: 0 the
+/// frame after a change, 1 once it has settled.
+///
+/// `update_hud` replaces the strings instantly, so without this the words arrive
+/// in one frame while the cases take about a tenth of a second to glide — two
+/// different kinds of motion in the same gesture. Fading the card in makes the
+/// text arrive with the row instead of ahead of it.
+#[derive(Resource)]
+struct HudFade(f32);
+
+impl Default for HudFade {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
+/// How long the title card takes to fade in, in seconds.
+const HUD_FADE_SECONDS: f32 = 0.16;
 
 const USAGE: &str = "\
 rust-coverflow - GameCube case coverflow prototype
@@ -613,6 +670,9 @@ fn main() {
     .add_plugins((FrameTimeDiagnosticsPlugin, EntityCountDiagnosticsPlugin))
     .init_resource::<Selection>()
     .init_resource::<CoverRotation>()
+    .init_resource::<ActionRow>()
+    .init_resource::<PointerOn>()
+    .init_resource::<HudFade>()
     // Deep space blue behind the glow, rather than the default grey.
     .insert_resource(ClearColor(Color::srgb(0.015, 0.02, 0.05)))
     // Hidden to begin with: F3 is a development readout, not part of the
@@ -624,6 +684,10 @@ fn main() {
         Update,
         (
             scroll_input,
+            // The row's focus has to be settled before the pad is read, so the
+            // d-pad knows whether it is scrolling the library or moving between
+            // the pills this frame.
+            action_row_input,
             gamepad_input,
             toggle_fullscreen,
             // Both turn the selected case, and `layout_cases` has to see the
@@ -631,6 +695,9 @@ fn main() {
             rotate_selected_case,
             layout_cases,
             update_hud,
+            fade_hud,
+            track_pointer,
+            apply_action_row,
             toggle_debug_overlay,
             update_debug_overlay,
         )
@@ -687,22 +754,25 @@ impl Icon {
             // A right-pointing triangle, centred on its own area.
             Icon::Play => in_polygon(u, v, &[(-0.52, -0.74), (0.72, 0.0), (-0.52, 0.74)]),
             Icon::Details => {
-                // An info mark: a ring with a dot and a stem inside it.
+                // An info mark: a ring with a dot and a stem inside it. The dot
+                // and the stem are deliberately fat: at 20 px on screen a 2.4 px
+                // dot is a smudge, and these shapes have to survive that.
                 let radius = (u * u + v * v).sqrt();
-                let dot = u * u + (v + 0.38) * (v + 0.38) <= 0.014;
-                let stem = u.abs() <= 0.10 && (-0.10..=0.46).contains(&v);
-                (0.66..=0.88).contains(&radius) || dot || stem
+                let dot = u * u + (v + 0.36) * (v + 0.36) <= 0.028;
+                let stem = u.abs() <= 0.14 && (-0.06..=0.46).contains(&v);
+                (0.64..=0.88).contains(&radius) || dot || stem
             }
             Icon::Settings => {
-                // A gear: a hub and eight teeth around a ring, with the space
-                // between the two left open so it carries as much ink as the
-                // other three rather than reading as a solid disc.
+                // A gear, four teeth rather than eight. Eight teeth around a
+                // 20 px icon is four pixels per tooth and gap together, which
+                // reads as a knobbly ring rather than a gear; four of them land
+                // at about eight pixels each and survive the downscale.
                 let radius = (u * u + v * v).sqrt();
-                let tooth = (v.atan2(u) * 8.0).sin().abs() > 0.5;
-                radius <= 0.42 || (tooth && (0.56..=0.88).contains(&radius))
+                let tooth = (v.atan2(u) * 4.0).sin().abs() > 0.42;
+                radius <= 0.40 || (tooth && (0.54..=0.88).contains(&radius))
             }
             // A five-pointed star.
-            Icon::Favourite => in_polygon(u, v, &star_points(0.95, 0.40)),
+            Icon::Favourite => in_polygon(u, v, &star_points(0.95, 0.42)),
         }
     }
 }
@@ -735,9 +805,176 @@ fn star_points(outer: f32, inner: f32) -> [(f32, f32); 10] {
     corners
 }
 
+/// The action row, in order. The first is the primary action, which is the one
+/// the concept art draws filled.
+const ACTIONS: [(Icon, &str); 4] = [
+    (Icon::Play, "Play"),
+    (Icon::Details, "Details"),
+    (Icon::Settings, "Settings"),
+    (Icon::Favourite, "Add to Favorites"),
+];
+
+/// One of the action pills.
+#[derive(Component, Clone, Copy)]
+struct Pill {
+    index: usize,
+}
+
+/// A pill's label. Carries the index so the row's state can be applied to it.
+#[derive(Component)]
+struct PillLabel(usize);
+
+/// A pill's icon. Same.
+#[derive(Component)]
+struct PillIcon(usize);
+
+/// Where the keyboard or gamepad is in the action row.
+///
+/// The pointer needs none of this — `Interaction` reports hover and press on
+/// each pill by itself — but a player with a pad in their hands has no pointer
+/// to move, and until this existed there was no way to reach the buttons at all.
+#[derive(Resource, Default)]
+struct ActionRow {
+    /// Which pill the focus ring is on.
+    focused: usize,
+    /// Whether the keyboard or pad is in the row. While it is, the d-pad moves
+    /// between pills instead of scrolling the library.
+    engaged: bool,
+    /// A pill pressed from the keyboard or pad, and how long the flash has left.
+    flash: Option<(usize, f32)>,
+}
+
+/// Which pill the pointer is over, and which it is holding down.
+#[derive(Resource, Default)]
+struct PointerOn {
+    hovered: Option<usize>,
+    pressed: Option<usize>,
+}
+
+/// How long a press from the keyboard or pad flashes for, in seconds.
+const PILL_FLASH: f32 = 0.14;
+
+/// What a pill looks like in one state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PillLook {
+    fill: Srgba,
+    ink: Srgba,
+    ring: Srgba,
+    ring_width: f32,
+}
+
+/// Resolve one pill's state into a fill, an ink colour and a focus ring.
+///
+/// Four states, in order of precedence: pressed, hovered, focused, at rest. The
+/// ring is what carries "focus" for a player who has no pointer, and it doubles
+/// as the hover cue — before this, a pill at rest was an 8% step away from the
+/// frame behind it, which is to say invisible. Pure, so every state can be
+/// checked without a running interface.
+fn pill_look(primary: bool, hovered: bool, focused: bool, pressed: bool) -> PillLook {
+    let (fill, ink) = if pressed {
+        (PILL_PRESS, PILL_INK_STRONG)
+    } else if hovered {
+        (PILL_HOVER, PILL_INK_STRONG)
+    } else if primary {
+        (PILL_ACCENT, PILL_INK_STRONG)
+    } else {
+        (PILL_REST, PILL_INK)
+    };
+
+    let (ring, ring_width) = if pressed || focused {
+        (PILL_RING, 2.0)
+    } else if hovered {
+        (PILL_RING.with_alpha(0.45), 1.0)
+    } else {
+        (PILL_RING.with_alpha(0.0), 0.0)
+    };
+
+    PillLook {
+        fill,
+        ink,
+        ring,
+        ring_width,
+    }
+}
+
+/// The next pill in the row, wrapping at both ends. Pure, so the wrap can be
+/// tested.
+fn next_focus(current: usize, count: usize, backwards: bool) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    if backwards {
+        (current + count - 1) % count
+    } else {
+        (current + 1) % count
+    }
+}
+
+/// A sampler that filters smoothly, for every texture drawn at one size and
+/// shown at another.
+///
+/// Bevy's default sampler is *nearest*, which throws away the anti-aliasing
+/// `icon_texture` pays for (four samples per pixel) and bands a gradient. The
+/// sleeves already ask for linear filtering for the same reason.
+fn smooth_sampler() -> ImageSampler {
+    ImageSampler::Descriptor(ImageSamplerDescriptor {
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        ..default()
+    })
+}
+
+/// A vertical scrim: transparent at the top, dark at the bottom.
+///
+/// It sits behind the title card, because the reflection of the selected case
+/// runs straight through that block and text over artwork cannot be relied on to
+/// stay legible: measured on the frame, the meta line fell to 1.99:1 against the
+/// brightest part of the reflection and the 20 px counter would have gone the
+/// same way on a brighter sleeve. A scrim fixes it for every sleeve at once,
+/// where brightening the text would only fix this one.
+fn scrim_texture(height: u32) -> Image {
+    const WIDTH: u32 = 4;
+    let mut data = vec![0u8; (WIDTH * height * 4) as usize];
+
+    for y in 0..height {
+        // Near-linear, and starting from nothing: a squared ramp left the meta
+        // line — which sits over the brightest part of the reflection — at only
+        // 9% coverage, which was no coverage at all. Starting from zero is also
+        // what stops the scrim's top edge showing as a seam across the floor.
+        let v = y as f32 / (height - 1).max(1) as f32;
+        let alpha = (v.powf(1.2) * SCRIM_DEPTH * 255.0).round() as u8;
+        for x in 0..WIDTH {
+            let pixel = ((y * WIDTH + x) * 4) as usize;
+            data[pixel] = 2;
+            data[pixel + 1] = 3;
+            data[pixel + 2] = 10;
+            data[pixel + 3] = alpha;
+        }
+    }
+
+    let mut image = Image::new(
+        Extent3d {
+            width: WIDTH,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = smooth_sampler();
+    image
+}
+
 /// One icon as a square white mask with an alpha channel.
+///
+/// Drawn at 32 px because that is what it is shown at, near enough: 64 px down
+/// to 20 threw away most of the anti-aliasing, and a smooth sampler now carries
+/// the rest.
 fn icon_texture(icon: Icon) -> Image {
-    const SIZE: u32 = 64;
+    const SIZE: u32 = 32;
     let mut data = vec![0u8; (SIZE * SIZE * 4) as usize];
 
     for y in 0..SIZE {
@@ -758,7 +995,7 @@ fn icon_texture(icon: Icon) -> Image {
         }
     }
 
-    Image::new(
+    let mut image = Image::new(
         Extent3d {
             width: SIZE,
             height: SIZE,
@@ -768,7 +1005,9 @@ fn icon_texture(icon: Icon) -> Image {
         data,
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
-    )
+    );
+    image.sampler = smooth_sampler();
+    image
 }
 
 /// Spawn the case row, lighting, a floor and the camera.
@@ -814,12 +1053,15 @@ fn setup(
             ..default()
         });
         // Every case carries its own scanned sleeve. Rendered as printed paper:
-        // a low reflectance and a fairly rough surface, so the specular sheen
-        // does not lay a veil of white over the artwork in the middle of the row.
+        // a low reflectance and a rough surface, so the specular does not lay a
+        // veil of white over the artwork in the middle of the row. Both numbers
+        // were pushed further after measuring the result: a white specular lobe
+        // over saturated ink is a desaturating filter, and at 0.30 reflectance the
+        // selected case was carrying half the chroma of its own scan.
         let art_material = materials.add(StandardMaterial {
             base_color_texture: Some(load_art(&asset_server, &sleeve_asset(game))),
-            perceptual_roughness: 0.55,
-            reflectance: 0.30,
+            perceptual_roughness: 0.68,
+            reflectance: 0.12,
             cull_mode: None,
             double_sided: true,
             ..default()
@@ -841,19 +1083,24 @@ fn setup(
         }
     }
 
-    // Bluish ambient, so the unlit sides pick up the room's colour. Kept low:
-    // ambient light lands on the printed sleeve as flat lift, which is what
-    // washes the artwork towards a pale version of itself.
+    // Ambient, high and cool but almost neutral. It used to be a saturated blue
+    // at (0.42, 0.52, 0.90), and ambient light multiplies the albedo, so a blue
+    // that strong was strangling the artwork: measured against its own scan, the
+    // selected case carried only 19% of the source's chroma and read as warm grey
+    // where the scan is vivid orange. Chroma is the whole point of a printed
+    // sleeve, so the tint is now a pale one — still cooler than white, so the
+    // unlit sides pick up the room's colour, but no longer a filter over the art.
     commands.insert_resource(AmbientLight {
-        color: Color::srgb(0.42, 0.52, 0.90),
-        brightness: 55.0,
+        color: Color::srgb(0.78, 0.82, 0.94),
+        brightness: 40.0,
     });
 
-    // Key light, with cascades tightened for a case-sized scene.
+    // Key light, with cascades tightened for a case-sized scene. Nearly white:
+    // this is what carries the artwork's colour and brightness.
     commands.spawn((
         DirectionalLight {
-            illuminance: 4_200.0,
-            color: Color::srgb(1.0, 0.97, 0.93),
+            illuminance: 4_800.0,
+            color: Color::srgb(1.0, 0.98, 0.95),
             shadows_enabled: true,
             ..default()
         },
@@ -867,11 +1114,12 @@ fn setup(
         Transform::from_xyz(4.0, 8.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
-    // A cool rim from behind, which is what makes the case edges glow.
+    // A cool rim from behind, which is what makes the case edges glow. Pale
+    // rather than saturated, for the same reason as the ambient.
     commands.spawn((
         DirectionalLight {
-            illuminance: 3_400.0,
-            color: Color::srgb(0.55, 0.70, 1.0),
+            illuminance: 3_000.0,
+            color: Color::srgb(0.66, 0.78, 1.0),
             shadows_enabled: false,
             ..default()
         },
@@ -960,14 +1208,16 @@ fn setup(
     let body = asset_server.load(FONT_REGULAR);
     let heading = asset_server.load(FONT_BOLD);
 
-    // Platform badge, top-left.
+    // Platform badge, top-left. The panel sits on the interface's one margin,
+    // so its text starts `HUD_TEXT_INSET` in — the same line as the counter on
+    // the other side.
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(22.0),
-                left: Val::Px(26.0),
-                padding: UiRect::all(Val::Px(14.0)),
+                top: Val::Px(HUD_MARGIN),
+                left: Val::Px(HUD_MARGIN),
+                padding: UiRect::all(Val::Px(BADGE_PADDING)),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 ..default()
@@ -999,7 +1249,7 @@ fn setup(
             ));
         });
 
-    // Position in the library, top-right.
+    // Position in the library, top-right, on the badge's text line.
     commands.spawn((
         Text::new(""),
         TextFont {
@@ -1010,25 +1260,41 @@ fn setup(
         // Dimmer than the badge, the way it measures in the concept art
         // (about 178, 193, 227 against the badge's 204, 213, 245).
         TextColor(Color::srgb(0.70, 0.76, 0.89)),
+        HudInk(Color::srgb(0.70, 0.76, 0.89)),
         Node {
             position_type: PositionType::Absolute,
-            // The concept art puts the top-right text about 6-9% down a
-            // 720-tall frame, which is 43-65 px.
-            top: Val::Px(38.0),
-            right: Val::Px(30.0),
+            top: Val::Px(HUD_TEXT_INSET),
+            right: Val::Px(HUD_MARGIN),
             ..default()
         },
         HudPart::Counter,
     ));
 
-    // Title card and the action row, along the bottom. The row of cases now
-    // ends 57% of the way down the frame, so this block has room under it: it is
-    // bottom-anchored with a 30 px margin and runs from about 78% to 96% of the
-    // frame, against concept-art/1.png's 72% to 96%.
+    // The scrim the title card sits on. Spawned before the card so it stays
+    // behind it, and tall enough to cover the block plus the reflection that
+    // runs through it.
+    commands.spawn((
+        ImageNode {
+            image: images.add(scrim_texture(256)),
+            image_mode: NodeImageMode::Stretch,
+            ..default()
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(0.0),
+            right: Val::Px(0.0),
+            bottom: Val::Px(0.0),
+            height: Val::Px(SCRIM_HEIGHT),
+            ..default()
+        },
+    ));
+
+    // Title card and the action row, along the bottom, on the scrim and on the
+    // same margin as the rest of the interface.
     commands
         .spawn(Node {
             position_type: PositionType::Absolute,
-            bottom: Val::Px(30.0),
+            bottom: Val::Px(HUD_MARGIN),
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
@@ -1041,13 +1307,13 @@ fn setup(
                 TextFont {
                     font: heading.clone(),
                     // Measured off the concept art: its title occupies about
-                    // 259x28 px of a 1280x720 frame, which is a good deal
-                    // smaller than the 40 px this started at.
+                    // 259x28 px of a 1280x720 frame.
                     font_size: 30.0,
                     ..default()
                 },
                 // A hair off white, so it sits in the concept art's blue cast.
                 TextColor(Color::srgb(0.94, 0.96, 1.0)),
+                HudInk(Color::srgb(0.94, 0.96, 1.0)),
                 HudPart::Title,
             ));
             panel.spawn((
@@ -1058,17 +1324,27 @@ fn setup(
                     ..default()
                 },
                 // The bottom of the interface is dimmer than the top in the
-                // concept art, which reads as the selection leading the eye.
-                TextColor(Color::srgb(0.58, 0.66, 0.88)),
+                // concept art, which reads as the selection leading the eye —
+                // but not so dim that it disappears over artwork. This line sits
+                // straight on top of the selected case's reflection, so it is
+                // bright enough to clear AA even against that.
+                TextColor(Color::srgb(0.78, 0.83, 0.97)),
+                HudInk(Color::srgb(0.78, 0.83, 0.97)),
                 HudPart::Meta,
             ));
 
             // The action row. Every pill is built to the same measurements — one
             // height, one width, one icon slot, one gap before the label — and the
-            // icon and label are packed to the left rather than centred, so the
-            // four icons line up in a row at an even spacing instead of drifting
-            // with the length of each label. That is how concept-art/1.png does
-            // it: its icons sit 0.122 of the frame width apart, evenly.
+            // icon and label are packed to the left, so the four icons line up at
+            // an even spacing instead of drifting with the length of each label.
+            // That is how concept-art/1.png lays them out: its icons sit 0.122 of
+            // the frame width apart, evenly.
+            //
+            // They are real `Button`s now, so the pointer can report hover and
+            // press through `Interaction`, and each carries an `Outline` for the
+            // focus ring that a player without a pointer needs. The colours are
+            // not set here: `apply_action_row` resolves them from the state every
+            // frame, so there is one place that decides what a pill looks like.
             const PILL_WIDTH: f32 = 204.0;
             const PILL_HEIGHT: f32 = 48.0;
             const ICON_SIZE: f32 = 20.0;
@@ -1080,28 +1356,12 @@ fn setup(
                     ..default()
                 })
                 .with_children(|row| {
-                    for (icon, label, accent) in [
-                        (Icon::Play, "Play", true),
-                        (Icon::Details, "Details", false),
-                        (Icon::Settings, "Settings", false),
-                        (Icon::Favourite, "Add to Favorites", false),
-                    ] {
-                        // Blue, to stay inside the concept art's palette, and
-                        // the plain pills are nearly transparent: the interface
-                        // is meant to read as light on the backdrop, not as a
-                        // row of boxes.
-                        let (fill, ink) = if accent {
-                            (
-                                Color::srgba(0.30, 0.42, 0.90, 0.95),
-                                Color::srgb(0.96, 0.97, 1.0),
-                            )
-                        } else {
-                            (
-                                Color::srgba(0.07, 0.09, 0.20, 0.60),
-                                Color::srgb(0.84, 0.88, 0.98),
-                            )
-                        };
+                    for (index, (icon, label)) in ACTIONS.iter().enumerate() {
+                        let look = pill_look(index == 0, false, false, false);
                         row.spawn((
+                            Button,
+                            Pill { index },
+                            Interaction::default(),
                             Node {
                                 width: Val::Px(PILL_WIDTH),
                                 height: Val::Px(PILL_HEIGHT),
@@ -1112,15 +1372,20 @@ fn setup(
                                 ..default()
                             },
                             BorderRadius::all(Val::Px(PILL_HEIGHT * 0.5)),
-                            BackgroundColor(fill),
+                            BackgroundColor(look.fill.into()),
+                            Outline {
+                                width: Val::Px(look.ring_width),
+                                offset: Val::Px(2.0),
+                                color: look.ring.into(),
+                            },
                         ))
                         .with_children(|pill| {
                             // The icon is a white mask tinted to the label's
                             // colour, so the pair reads as one piece of type.
                             pill.spawn((
                                 ImageNode {
-                                    image: images.add(icon_texture(icon)),
-                                    color: ink,
+                                    image: images.add(icon_texture(*icon)),
+                                    color: look.ink.into(),
                                     ..default()
                                 },
                                 Node {
@@ -1128,34 +1393,40 @@ fn setup(
                                     height: Val::Px(ICON_SIZE),
                                     ..default()
                                 },
+                                PillIcon(index),
                             ));
                             pill.spawn((
-                                Text::new(label),
+                                Text::new(*label),
                                 TextFont {
                                     font: body.clone(),
                                     font_size: 16.0,
                                     ..default()
                                 },
-                                TextColor(ink),
+                                TextColor(look.ink.into()),
+                                PillLabel(index),
                             ));
                         });
                     }
                 });
         });
 
-    // Controls reminder, bottom-left.
+    // Controls reminder. It used to sit in the bottom-left corner, on the same
+    // lines as the action row, which at 1280 wide put 169 x 14 px of it straight
+    // through the Play pill. It now sits on its own line above the row, at 12 px
+    // rather than 15 — it is documentation, not interface, and it should not
+    // compete with the pill labels it used to be one pixel off.
     commands.spawn((
-        Text::new("Arrows / A D  scroll     Drag or right stick  turn     F3  debug"),
+        Text::new("Arrows / left stick  scroll     Drag / right stick  turn     F3  debug"),
         TextFont {
             font: body.clone(),
-            font_size: 15.0,
+            font_size: 12.0,
             ..default()
         },
-        TextColor(Color::srgb(0.58, 0.62, 0.78)),
+        TextColor(Color::srgb(0.80, 0.84, 0.95)),
         Node {
             position_type: PositionType::Absolute,
-            bottom: Val::Px(26.0),
-            left: Val::Px(26.0),
+            bottom: Val::Px(96.0),
+            left: Val::Px(HUD_MARGIN),
             ..default()
         },
     ));
@@ -1174,8 +1445,8 @@ fn setup(
         TextColor(Color::srgb(0.65, 1.0, 0.65)),
         Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(62.0),
-            right: Val::Px(30.0),
+            top: Val::Px(HUD_TEXT_INSET + 32.0),
+            right: Val::Px(HUD_MARGIN),
             ..default()
         },
         DebugOverlay,
@@ -1246,16 +1517,20 @@ fn backdrop_texture(width: u32, height: u32) -> Image {
             let u = x as f32 / (width - 1).max(1) as f32;
 
             // A broad band of light just above the horizon the cases sit on.
-            let band = (1.0 - (v - 0.42).abs() * 2.4).max(0.0).powi(2);
+            let band = (1.0 - (v - 0.42).abs() * 2.0).max(0.0).powi(2);
 
             // Long diagonal streaks, so it is not just a gradient.
             let a = ((u * 4.0 - v * 1.2) * PI).sin().abs();
             let b = ((u * 9.0 + v * 2.0) * PI * 0.5).sin().abs();
             let streak = (a * b).powf(6.0);
 
-            let glow = band * 0.9 + streak * 0.8;
-            let base = Vec3::new(0.02, 0.03, 0.08);
-            let lit = Vec3::new(0.28, 0.34, 0.85);
+            let glow = band * 1.0 + streak * 0.9;
+            // Lifted from (0.02, 0.03, 0.08) and (0.28, 0.34, 0.85) with a wider
+            // band: measured over the same region, the concept art's backdrop has
+            // a median luminance of 52 where this had 24, so the cases were
+            // floating in a room half as lit as the one they were drawn in.
+            let base = Vec3::new(0.05, 0.07, 0.16);
+            let lit = Vec3::new(0.34, 0.42, 0.95);
             let colour = (base + lit * glow).clamp(Vec3::ZERO, Vec3::ONE);
 
             let index = ((y * width + x) * 4) as usize;
@@ -1334,6 +1609,7 @@ fn toggle_fullscreen(
 fn gamepad_input(
     time: Res<Time>,
     gamepads: Query<&Gamepad>,
+    row: Res<ActionRow>,
     mut selection: ResMut<Selection>,
     mut cover: ResMut<CoverRotation>,
     mut pushed: Local<i32>,
@@ -1354,11 +1630,16 @@ fn gamepad_input(
     }
     *pushed = direction;
 
-    if pad.just_pressed(GamepadButton::DPadRight) {
-        step += 1;
-    }
-    if pad.just_pressed(GamepadButton::DPadLeft) {
-        step -= 1;
+    // The d-pad scrolls the library, unless the action row has the focus — then
+    // left and right move between the pills instead, so one control does not do
+    // two things at once. The left stick always scrolls.
+    if !row.engaged {
+        if pad.just_pressed(GamepadButton::DPadRight) {
+            step += 1;
+        }
+        if pad.just_pressed(GamepadButton::DPadLeft) {
+            step -= 1;
+        }
     }
     if step != 0 {
         selection.index = stepped_index(selection.index, step, CASE_COUNT);
@@ -1584,11 +1865,14 @@ fn layout_cases(
         transform.scale = transform.scale.lerp(target_scale, t);
 
         // Light up the sleeve of the selected case, gently. This adds flat
-        // brightness to the artwork, so a strong lift is another way the middle
-        // of the row ends up looking washed out.
+        // brightness to the artwork in a nearly neutral colour, which is also a
+        // desaturating filter over it, so the lift is small and now carries only
+        // the difference in brightness between the selection and its neighbours —
+        // they are dimmer because they are further away, not because they are
+        // painted differently.
         if let Some(mat) = materials.get_mut(&case.art) {
             mat.emissive = if chosen {
-                LinearRgba::rgb(0.045, 0.05, 0.06)
+                LinearRgba::rgb(0.022, 0.024, 0.028)
             } else {
                 LinearRgba::rgb(0.0, 0.0, 0.0)
             };
@@ -1600,11 +1884,16 @@ fn layout_cases(
 fn update_hud(
     selection: Res<Selection>,
     cases: Query<&CaseItem>,
+    mut fade: ResMut<HudFade>,
     mut parts: Query<(&mut Text, &HudPart)>,
 ) {
     if !selection.is_changed() {
         return;
     }
+
+    // Start the card's fade from nothing, so the new words arrive with the row
+    // instead of snapping in ahead of it.
+    fade.0 = 0.0;
 
     // Reflections share their case's index, so pick the real one.
     let title = cases
@@ -1620,6 +1909,129 @@ fn update_hud(
             HudPart::Meta => meta.to_string(),
             HudPart::Counter => counter.clone(),
         };
+    }
+}
+
+/// Track what the pointer is doing over the action row.
+///
+/// `Interaction` lives on the pills themselves, but their appearance is resolved
+/// in one place, so this funnels it into a resource. `bevy_ui`'s picking backend
+/// keeps `Interaction` up to date for every `Button`; nothing else here needs to
+/// know the pointer exists.
+fn track_pointer(interactions: Query<(&Pill, &Interaction)>, mut pointer: ResMut<PointerOn>) {
+    pointer.hovered = None;
+    pointer.pressed = None;
+    for (pill, interaction) in &interactions {
+        match interaction {
+            Interaction::Hovered => pointer.hovered = Some(pill.index),
+            Interaction::Pressed => {
+                pointer.hovered = Some(pill.index);
+                pointer.pressed = Some(pill.index);
+            }
+            Interaction::None => {}
+        }
+    }
+}
+
+/// Keyboard and gamepad navigation of the action row.
+///
+/// Tab and Shift+Tab move between the pills and engage the row; Enter, Space or
+/// the pad's bottom button presses the focused one, which flashes its press
+/// colour. The row is decoration — nothing is wired to it yet — so a flash is the
+/// honest amount of feedback to give rather than pretending something happened.
+///
+/// On a pad the d-pad moves the focus while the row is engaged and scrolls the
+/// library while it is not, so one control does both without a modifier key. The
+/// left stick always scrolls.
+fn action_row_input(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    mut row: ResMut<ActionRow>,
+) {
+    // Count the flash down first, so a press from the previous frame is cleared.
+    if let Some((_, left)) = &mut row.flash {
+        *left -= time.delta_secs();
+    }
+
+    let mut steps: i32 = 0;
+    if keys.just_pressed(KeyCode::Tab) {
+        row.engaged = true;
+        let backwards = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+        steps += if backwards { -1 } else { 1 };
+    }
+    let mut press = keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space);
+
+    if let Some(pad) = gamepads.iter().next() {
+        if pad.just_pressed(GamepadButton::DPadDown) {
+            row.engaged = true;
+        }
+        if pad.just_pressed(GamepadButton::DPadUp) {
+            row.engaged = false;
+        }
+        if row.engaged {
+            if pad.just_pressed(GamepadButton::DPadRight) {
+                steps += 1;
+            }
+            if pad.just_pressed(GamepadButton::DPadLeft) {
+                steps -= 1;
+            }
+            press |= pad.just_pressed(GamepadButton::South);
+        }
+    }
+
+    for _ in 0..steps.unsigned_abs() {
+        row.focused = next_focus(row.focused, ACTIONS.len(), steps < 0);
+    }
+    if press {
+        row.flash = Some((row.focused, PILL_FLASH));
+    }
+}
+
+/// Paint the action row from its state.
+///
+/// One system owns what a pill looks like, so the four of them cannot drift apart,
+/// and the pointer and the pad are resolved through the same function.
+fn apply_action_row(
+    row: Res<ActionRow>,
+    pointer: Res<PointerOn>,
+    mut pills: Query<(&Pill, &mut BackgroundColor, &mut Outline)>,
+    mut labels: Query<(&PillLabel, &mut TextColor)>,
+    mut icons: Query<(&PillIcon, &mut ImageNode)>,
+) {
+    let look = |index: usize| -> PillLook {
+        let pressed = pointer.pressed == Some(index)
+            || row
+                .flash
+                .is_some_and(|(flash, left)| flash == index && left > 0.0);
+        let hovered = pointer.hovered == Some(index);
+        let focused = row.engaged && row.focused == index;
+        pill_look(index == 0, hovered, focused, pressed)
+    };
+
+    for (pill, mut fill, mut outline) in &mut pills {
+        let look = look(pill.index);
+        fill.0 = look.fill.into();
+        outline.width = Val::Px(look.ring_width);
+        outline.color = look.ring.into();
+    }
+    for (label, mut text) in &mut labels {
+        text.0 = look(label.0).ink.into();
+    }
+    for (icon, mut image) in &mut icons {
+        image.color = look(icon.0).ink.into();
+    }
+}
+
+/// Fade the title card in after the selection changes.
+fn fade_hud(
+    time: Res<Time>,
+    mut fade: ResMut<HudFade>,
+    mut texts: Query<(&HudInk, &mut TextColor), With<HudPart>>,
+) {
+    fade.0 = (fade.0 + time.delta_secs() / HUD_FADE_SECONDS).min(1.0);
+    for (ink, mut colour) in &mut texts {
+        colour.0 = ink.0.with_alpha(fade.0);
     }
 }
 
@@ -2046,37 +2458,139 @@ mod tests {
     fn every_icon_fills_about_the_same_area_and_keeps_its_corners_clear() {
         // Four icons drawn from four different bits of maths, so nothing but a
         // test will notice if one of them comes out as a blob or disappears.
+        const SIZE: u32 = 32;
         let areas: Vec<usize> = [Icon::Play, Icon::Details, Icon::Settings, Icon::Favourite]
             .into_iter()
             .map(|icon| {
                 let image = icon_texture(icon);
-                assert_eq!(image.texture_descriptor.size.width, 64);
-                assert_eq!(image.texture_descriptor.size.height, 64);
-                assert_eq!(image.data.len(), 64 * 64 * 4);
+                assert_eq!(image.texture_descriptor.size.width, SIZE);
+                assert_eq!(image.texture_descriptor.size.height, SIZE);
+                assert_eq!(image.data.len() as u32, SIZE * SIZE * 4);
                 let pixels = image.data.as_chunks::<4>().0;
                 // White mask, alpha carrying the shape.
                 assert!(pixels.iter().all(|pixel| pixel[..3] == [255, 255, 255]));
 
                 // Square corners stay clear, so all four icons occupy the same
                 // frame instead of one of them being wider than the others.
-                for corner in [0, 63, 63 * 64, 63 * 64 + 63] {
+                let last = (SIZE - 1) as usize;
+                for corner in [0, last, last * SIZE as usize, last * SIZE as usize + last] {
                     assert_eq!(pixels[corner][3], 0, "{icon:?} reaches a corner");
                 }
                 pixels.iter().filter(|pixel| pixel[3] > 0).count()
             })
             .collect();
 
+        let total = (SIZE * SIZE) as usize;
         for area in &areas {
-            assert!(*area > 300, "an icon covers only {area} pixels: {areas:?}");
-            assert!(*area < 4000, "an icon covers {area} pixels: {areas:?}");
+            // At least a tenth of the square and no more than half of it: the
+            // icons are 20 px on screen, so anything thinner vanishes and
+            // anything fatter closes up.
+            assert!(
+                *area > total / 10,
+                "an icon covers only {area} of {total} pixels: {areas:?}"
+            );
+            assert!(
+                *area < total / 2,
+                "an icon covers {area} of {total} pixels: {areas:?}"
+            );
         }
         // And they read as a set: no icon is more than twice another's weight.
         let lightest = *areas.iter().min().unwrap() as f32;
         let heaviest = *areas.iter().max().unwrap() as f32;
         assert!(
-            heaviest < lightest * 2.0 + 200.0,
+            heaviest < lightest * 2.0,
             "icon weights are too uneven: {areas:?}"
         );
+    }
+
+    /// WCAG 2.x relative luminance of a colour, for the contrast checks below.
+    fn relative_luminance(colour: Srgba) -> f32 {
+        let channel = |c: f32| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(colour.red)
+            + 0.7152 * channel(colour.green)
+            + 0.0722 * channel(colour.blue)
+    }
+
+    fn contrast_ratio(a: Srgba, b: Srgba) -> f32 {
+        let (x, y) = (relative_luminance(a), relative_luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn every_action_pill_state_is_distinguishable_and_legible() {
+        let rest = pill_look(false, false, false, false);
+        let hovered = pill_look(false, true, false, false);
+        let focused = pill_look(false, false, true, false);
+        let pressed = pill_look(false, false, false, true);
+        let primary = pill_look(true, false, false, false);
+
+        // No two states share a fill, or a player cannot tell what the pointer
+        // or the pad is doing.
+        assert_ne!(rest.fill, hovered.fill, "hover must change the fill");
+        assert_ne!(rest.fill, pressed.fill, "a press must change the fill");
+        assert_ne!(rest.ink, hovered.ink, "hover must lift the label");
+
+        // Pressing wins over everything, whichever pill it happens to be.
+        assert_eq!(pressed.fill, PILL_PRESS);
+        assert_eq!(pill_look(true, true, true, true).fill, PILL_PRESS);
+
+        // The ring is what a player without a pointer has to see, so focus and
+        // press get the full one and hover a thinner one.
+        assert_eq!(rest.ring_width, 0.0);
+        assert_eq!(hovered.ring_width, 1.0);
+        assert_eq!(focused.ring_width, 2.0);
+        assert_eq!(pressed.ring_width, 2.0);
+        assert!(focused.ring.alpha > hovered.ring.alpha);
+
+        // Legibility: every label clears AA (4.5:1) against its own fill. The
+        // primary pill used to sit at 4.46:1, which is why its fill is darker
+        // than the blue in the concept art.
+        for look in [rest, hovered, focused, pressed, primary] {
+            let ratio = contrast_ratio(look.ink, look.fill);
+            assert!(
+                ratio >= 4.5,
+                "{look:?} only reaches {ratio:.2}:1 between its label and its fill"
+            );
+        }
+    }
+
+    #[test]
+    fn focus_walks_the_row_and_wraps_at_both_ends() {
+        assert_eq!(next_focus(0, 4, false), 1);
+        assert_eq!(next_focus(3, 4, false), 0);
+        assert_eq!(next_focus(0, 4, true), 3);
+        assert_eq!(next_focus(2, 4, true), 1);
+        // Degenerate: an empty row must not divide by zero or panic.
+        assert_eq!(next_focus(0, 0, false), 0);
+    }
+
+    #[test]
+    fn the_scrim_is_clear_at_the_top_and_dark_at_the_bottom() {
+        let image = scrim_texture(64);
+        assert_eq!(image.texture_descriptor.size.height, 64);
+        let pixels = image.data.as_chunks::<4>().0;
+        let alpha = |row: usize| pixels[row * 4][3];
+
+        // Nothing at the top, where it meets the cases; dense at the bottom,
+        // where the text is.
+        assert_eq!(alpha(0), 0, "the scrim starts opaque");
+        assert!(alpha(63) > 140, "the scrim ends too clear: {}", alpha(63));
+        // And it only ever gets darker on the way down, or the ramp would show
+        // as a seam across the title.
+        for row in 1..64 {
+            assert!(
+                alpha(row) >= alpha(row - 1),
+                "alpha fell at row {row}: {} then {}",
+                alpha(row - 1),
+                alpha(row)
+            );
+        }
     }
 
     #[test]
