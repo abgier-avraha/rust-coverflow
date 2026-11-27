@@ -18,9 +18,9 @@ gone.
 Around them: a **fanned arc** on a **mirror floor** that reflects every case, a
 **glowing blue backdrop**, a low camera with bloom and a slight depth of field,
 and a HUD with the platform badge, library position, game title, details and
-action pills.
+actions.
 
-No emulator integration and no database yet, and the action pills are decoration.
+No emulator integration and no database yet, and the actions are decoration.
 
 ## Build & run
 
@@ -144,28 +144,40 @@ The look follows `concept-art/1.png`:
   (`case_layout`). The sideways offset and the turn both stop at
   `ARC_MAX_ANGLE`; past that a case only recedes, so a long library never wraps
   around behind the camera. `case_layout` is pure, so this is unit-tested.
-* **Composition** — the row is sized so that the tallest case occupies the same
-  band of the frame as it does in the concept art. Measured with
-  `scripts/measure_coverflow.py`: the concept's cases start 13.8% down the frame
-  and stand on a floor line at 58.7%, a band 44.8% of the frame tall; here they
-  start at 13.5% and stand at 57.2%, a band 43.8% tall. The gap underneath is
-  what the title card and the action row live in.
+* **Composition** — the row is sized so that a case occupies the same band of the
+  frame as it does in the concept art, and the cases are set to `CASE_SCALE`,
+  nine tenths of a real case, because that is what it takes: measured off
+  `concept-art/1.png`, its hero case stands 360 px of 941 tall, or 38.3% of the
+  frame, where a full-size case at this camera distance came out at 42.7%. At
+  nine tenths it stands 38.4%, with its floor line at 57.6% against the concept
+  art's 58.7%, and the tops of the cases at 20.4% against the concept art's own
+  20.4% — the band is shorter than it was, and what it gives up is the gap the
+  title card and the action row live in.
 * **Selection stands forward** — the selected case sits `SELECT_FORWARD` (0.45 m)
-  in front of the arc. A case turned by hand sweeps a circle of its own diagonal,
-  0.68 m, which is wider than the gap between neighbours; on the arc its corners
-  went straight through the case beside it as soon as it was turned. A sweep test
-  (`a_turned_case_never_cuts_into_its_neighbours`) checks every angle from -180°
-  to 180° against the first neighbour.
+  in front of the arc, which reads as a coverflow selection standing proud of the
+  row. What keeps a case turned by hand from cutting into its neighbour, though,
+  is the arc's own width: at `ARC_RADIUS` the first neighbour's centre is 1.59 m
+  out against 1.19 m of combined half widths, so the two separate on the X axis
+  at any angle. A case turned by hand sweeps a circle around its centre, and
+  *tilting* it makes that circle much bigger — 1.04 m at the full
+  `DRAG_PITCH_LIMIT`, against 0.68 m for a case merely turned — which is why the
+  sweep test
+  (`a_turned_case_never_cuts_into_its_neighbours`) sweeps the tilt as well as the
+  turn, and asserts the clearance rather than just the absence of a collision.
+  It used to sweep the turn alone, and passed while a tilted case was going
+  straight through its neighbour.
 * **How many cases fit** — the fan is laid out in world units, and both a case's
   size in pixels and the spacing between cases come from the camera's field of
   view rather than from the window, so a wider window reveals more of the same
-  fan at the same sizes. The fan's own limit caps it: past `ARC_MAX_ANGLE` cases
-  stop moving outwards, recede, and hide behind the case in front of them, which
-  is why the count stops there. `visible_cases` reports **11 of the 12** in a
-  16:9 window — the selection, five either side, the outermost a sliver at the
-  frame's edge, which is what concept-art/1.png shows — and 5 in a 4:3 one. The
-  startup log prints the count for the window you actually have, and a test holds
-  both ends.
+  fan at the same sizes. `visible_cases` reports **7 of the 12** in a 16:9 window
+  — the selection and three either side — and 5 in a 4:3 one. Seven is what
+  concept-art/1.png shows, and the spacing is why: its cases sit 0.18 of the
+  frame width apart, so a fourth neighbour would fall off the edge of the drawing
+  as well. The startup log prints the count for the window you actually have, and
+  a test holds both ends. The fan's own limit (`ARC_MAX_ANGLE`, 7.5 steps out)
+  deliberately falls *outside* the window's edge, so it never caps the count from
+  inside the frame — for a while it did, at 1.15 rad, and pinned the row at seven
+  cases whatever the window did.
 * **Mirror floor** — every case has a second, mirrored copy sitting under a
   translucent dark sheet (`reflect_in_floor`, `spawn_case`). The copies are
   flipped in Y, which is why the case materials are double sided, and they
@@ -188,6 +200,22 @@ The look follows `concept-art/1.png`:
   With the tint taken out of the ambient (0.72/0.78/0.94 at 40), the reflectances
   lowered (0.12 at roughness 0.68) and the selection's emissive lift halved, the
   same measurement gives 56% of the chroma and 94% of the brightness.
+* **Glow around the selection** — the selected case carries a glow: a 256 px
+  radial gradient (`halo_texture`) on a quad 1.55 times the case's size, sitting
+  0.09 of the case's size behind it, so the case's own silhouette cuts the middle
+  out of it and what is seen is the spill around its edges. It is an *emissive*
+  map rather than a translucent sheet — the material is black, with no
+  reflectance and no specular, so the quad contributes light and nothing else —
+  and it blends with `AlphaMode::Add`, which in Bevy 0.15 is the one mode that
+  actually adds rather than veiling what is behind it. The copy in the floor is
+  the same quad mirrored, at 55% brightness; dimming that one by hand rather than
+  letting the floor's own sheet do it is deliberate, because translucent surfaces
+  are sorted by distance and the copy draws after the floor, not under it. The
+  brightness is set by measurement rather than taste: build with `HALO_EMISSIVE`
+  at zero, render the same frame, and subtract — which showed the first pass
+  lifting the space above the selection by 1.5 of 255, which is to say not at
+  all, against the 8.1 it lifts by now, peaking at 45, with the reflection 3.0
+  brighter.
 * **Background** — one lit sphere behind the row. Measured over the top of the
   frame its luminance is a median of 46 against the concept art's 52, where it
   used to be 24: the cases were floating in a room half as lit as the one they
@@ -205,49 +233,64 @@ The look follows `concept-art/1.png`:
   of boxes. F3 drops a debug readout in underneath, in monospace.
 * **HUD** — platform badge top-left, `n / 12` top-right, then a centred title
   card with the game title, its genre/players/year (the `meta` field of each
-  `Game`) and four action pills. Every dynamic piece goes through the `HudPart`
-  enum, so one system updates all of it.
+  `Game`) and the four actions in a row beneath it. Every dynamic piece goes
+  through the `HudPart` enum, so one system updates all of it.
 * **Margins and rhythm** — one margin, `HUD_MARGIN` (30 px), for the badge, the
-  counter, the title card and the controls hint, and one text inset that the
-  badge's padding produces. Gaps inside the card are 6 px (title to meta) and
-  22 px (meta to the action row).
+  counter and the controls hint, and one text inset that the badge's padding
+  produces. The card is anchored 8% of the way up from the bottom edge rather
+  than on that margin, because concept-art/1.png puts its action row at 0.89 to
+  0.93 of the frame height: this card is 0.16 of the frame tall, so that lands
+  the row at 0.88 to 0.92 and the title at about 0.76, with the cases' floor line
+  at 0.58 and a fifth of the frame clear between the two. The controls hint is
+  back in the bottom-left corner, where it is clear of a row that now sits higher
+  and across the middle.
 * **The title card sits on a scrim** — a vertical gradient, transparent at the
   top and dark at the bottom, behind the whole bottom block. The reflection of
   the selected case runs straight through that block, and measured over the
   brightest part of it the meta line fell to 1.99:1 — unreadable — with the
   controls hint at 2.03:1. With the scrim, and the two dimmest inks lifted, the
   worst case over each element's own row is 5.70:1 (title), 4.98:1 (meta),
-  5.43:1 (hint) and 7.53:1 (pill labels), so every one of them clears AA against
-  whatever game happens to be selected. The scrim's ramp starts at zero alpha on
+  5.43:1 (hint), so every one of them clears AA against whatever game happens to
+  be selected. The action labels sit on that same scrim now that their fills are
+  gone: they measured 7.53:1 while they had fills of their own, and the fill was
+  most of what that number was worth. The scrim's ramp starts at zero alpha on
   purpose: a hard top edge would show as a seam across the floor.
 * **Text fades with the row** — `update_hud` still swaps the strings in one
   frame, but `HudFade` starts the card at zero and brings it back over 0.16 s, so
   the words arrive with the cases instead of ahead of them. Each element keeps
   its own colour in `HudInk`, so the fade restores that rather than guessing.
-* **Action row** — Play, Details, Settings and Add to Favorites are built to one
-  set of measurements: one width, one height, one 20 px icon slot, one gap
-  between icon and label, and one gap between pills, packed to the left so the
-  four icons line up in a column of even spacing rather than drifting with the
-  length of each label. That is the arrangement concept-art/1.png uses — its
-  icons sit evenly 0.122 of the frame width apart — so this is the same idea at
-  the width the longest label needs.
-* **Action states** — the pills are real `Button`s, and one system
+* **Action row** — Play, Details, Settings and Add to Favorites are bare
+  icon-and-label pairs divided by a hairline rule, with no fill and no rounded
+  box behind them: that is how concept-art/1.png draws them, and a pill around
+  each one read as four buttons floating over the artwork rather than as part of
+  the interface. All four are one size — 140 x 26 px, an 18 px icon, a 7 px gap
+  and a 13 px label, packed to the left — so the icons land at an even spacing
+  instead of drifting with the length of each label, and the rules between them
+  are 1 x 20 px. The pitch is the concept art's own: 0.122 of the frame width,
+  which is 156 px at 1280 and is what 140 + 7.5 + 1 + 7.5 comes to, so the row
+  spans 0.26 to 0.74 of the frame against the concept art's measured 0.25 to
+  0.73. None of those widths is a guess: 13 px Poppins renders the longest label,
+  "Add to Favorites", at 104.9 px, which leaves 4 px of slack in the 140.
+* **Action states** — they are real `Button`s, and one system
   (`apply_action_row`) decides what all four look like, so they cannot drift
-  apart. A pill at rest, hovered, focused and pressed each has its own fill, and
-  hover and focus add an `Outline` ring — the ring is the whole cue for a player
-  holding a pad, who has no pointer to follow. Tab and Shift+Tab walk the row and
-  engage it, Enter or Space flashes the focused pill, and on a pad d-pad down
-  engages the row so left and right move between pills instead of scrolling the
-  library. The state table is pure (`pill_look`) and tested: no two states share
-  a fill, pressing wins over everything, and every label clears AA against its
-  own fill — the primary pill's fill is darker than the concept art's blue for
-  exactly that reason, since white on the original measured 4.46:1.
+  apart. With no fill to change, a state shows in the ink and in a rule under the
+  item: nothing at all at rest, a thin pale rule under the pointer, the focus
+  ring's own rule when the keyboard or a pad owns the row — the only cue a player
+  with a pad and no pointer gets — and the accent blue, thicker, while it is
+  pressed. The primary action is the one that wears the accent colour at rest,
+  which is what the concept art does with its Play label. Tab and Shift+Tab walk
+  the row and engage it, Enter or Space flashes the focused action, and on a pad
+  d-pad down engages the row so left and right move between the actions instead
+  of scrolling the library. The state table is pure (`item_look`) and tested: no
+  two states come out alike, pressing wins over everything, and every ink clears
+  AA against the scrim it sits on — 8.7:1 for the accent blue, and better for the
+  whites.
   Bevy 0.15 cannot change the pointer icon (`CursorOptions` gained an icon field
-  in 0.16), so the hover cue is the fill and the ring rather than a hand cursor.
+  in 0.16), so the hover cue is the ink and the rule rather than a hand cursor.
 * **Icons** — a play triangle, an info mark, a four-toothed gear and a star,
   drawn procedurally into 32 px masks (`icon_texture`) the way the backdrop is
   drawn, so they need no image assets and no glyphs the font might not carry.
-  They are 32 px rather than 64 because they are shown at 20: at 64 the
+  They are 32 px rather than 64 because they are shown at 18: at 64 the
   downscale threw away the four-sample anti-aliasing, and eight gear teeth came
   out four pixels apart, which reads as a knobbly ring. A smooth sampler
   (`smooth_sampler`) replaces Bevy's default nearest filter, and a test checks
@@ -271,6 +314,30 @@ Text is not the only thing that moves smoothly: a case eases towards wherever
 the drag or the stick puts it (`SETTLE_RATE`, raised to `DRAG_SETTLE_RATE` while
 the mouse button is held), so the turn glides instead of snapping onto every
 input event.
+
+### Scrolling
+
+Arrow keys, A/D, the d-pad and the left stick each move one case per push, and
+all four repeat if they are held: nothing for the first third of a second, so a
+tap is exactly one case (`SCROLL_DELAY`), and then a rate that climbs from 7 to
+26 steps a second over the next second (`SCROLL_START_RATE`, `SCROLL_MAX_RATE`,
+`SCROLL_RAMP`). Two seconds of holding crosses a twelve-case library more than
+twice over, which is the point of it — crossing it a case at a time is eleven
+presses. The leftover fraction of a step is carried from frame to frame rather
+than rounded off, so the ramp is smooth at any frame rate, and turning round
+restarts the delay instead of spending the other direction's half-step.
+
+The mouse wheel scrolls the library as well: one case per notch, up going back
+through it, the way a wheel up behaves in every list anyone has used. It keeps
+the fraction of a notch too, so a touchpad's smaller deltas add up rather than
+being thrown away one at a time, and no single frame can cross more than three
+cases however hard the wheel is spun (`WHEEL_MAX_STEPS`), with nothing left
+banked up after a flick that hit that cap.
+
+Both are pure functions of their own state (`held_scroll_steps`, `wheel_steps`),
+so the ramp and the notch are tested without a keyboard or a wheel to hand —
+including that a tap moves nothing at all through the repeat, because the arrow
+key's own press is what moves that one case.
 
 The debug overlay is the one exception to the typeface: it sets no `font` at
 all, which selects the monospace FiraMono that Bevy compiles into the binary, so
@@ -376,14 +443,15 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 
 | Key | Action |
 | --- | --- |
-| `→` / `D` | Scroll right (next game) |
-| `←` / `A` | Scroll left (previous game) |
-| Left mouse + drag | Turn the selected case: sideways to swing its spine and back into view, up and down to tilt it. The turn is kept until another case is selected, and is clamped to half a turn each way |
-| Right stick | Turn the selected case, to the same limits as the drag. Turning and tilting run at the **same rate**, and pushing up leans the case back the same way dragging up does |
-| D-pad left/right | Scroll (one step per press) — or move between the action pills while the row has the focus |
-| `Tab` / `Shift+Tab` | Move between the action pills, and give the row the focus |
-| `Enter` / `Space` | Press the focused pill (a flash: nothing is wired up yet) |
-| Left stick | Scroll (one step per push past the deadzone) |
+| `→` / `D` | Scroll right (next game). Held down it starts repeating after a third of a second and speeds up from there |
+| `←` / `A` | Scroll left (previous game), the same way |
+| Mouse wheel | Scroll through the library, one game per notch. Up goes back through it |
+| Left mouse + drag | Turn the selected case: sideways to swing its spine and back into view, up and down to tilt it. Dragging up leans the case **forward** — the top towards the viewer — which is deliberately the other way up from the stick. The turn is kept until another case is selected, and is clamped to half a turn each way |
+| Right stick | Turn the selected case, to the same limits as the drag. Turning and tilting run at the **same rate**, and pushing up leans the case back |
+| D-pad left/right | Scroll (one step per press, repeating while held) — or move between the actions while the row has the focus |
+| `Tab` / `Shift+Tab` | Move between the actions, and give the row the focus |
+| `Enter` / `Space` | Press the focused action (a flash: nothing is wired up yet) |
+| Left stick | Scroll (one step per push past the deadzone, then repeating and speeding up while it is held) |
 | D-pad down / up | Take the focus into the action row / hand it back to the library |
 | `F11` | Toggle borderless fullscreen |
 | `F3` | Toggle the debug overlay (hidden to begin with) |
@@ -418,7 +486,7 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 38 tests: geometry, coverflow layout and how much of it fits,
+cargo test-host   # 41 tests: geometry, coverflow layout and how much of it fits,
                   #            how much of it the camera can see, the action row's
                   #            four states and its focus order, the scrim, the
                   #            icons, drag and stick maths, frame-rate

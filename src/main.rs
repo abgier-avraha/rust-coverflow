@@ -27,6 +27,7 @@ use bevy::diagnostic::{
 use bevy::ecs::entity::Entities;
 use bevy::image::{ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
+use bevy::input::mouse::MouseWheel;
 use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
@@ -36,7 +37,7 @@ use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::ui::widget::NodeImageMode;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
 
-use gamecube::{CaseMeshes, WrapUv, CASE_H};
+use gamecube::{CaseMeshes, WrapUv, CASE_H, CASE_W};
 
 /// One entry in the GameCube library.
 struct Game {
@@ -127,24 +128,34 @@ const CASE_COUNT: usize = GAMES.len();
 /// rather than on the window — the count then grows with the window's width on
 /// its own, with no aspect arithmetic here.
 ///
-/// Worked back from concept-art/1.png: its cases sit 0.18 and 0.29 of the frame
-/// width either side of the selection, and these give 0.14 and 0.27, so the
-/// whole row lands in the same places.
-const ARC_STEP: f32 = 0.14;
+/// Worked back from concept-art/1.png: its cases sit 0.18 of the frame width
+/// either side of the selection, which is what this step gives. Eleven cases at
+/// that spacing would need a window half as wide again as the concept art is —
+/// the row simply is not that dense, and the count that falls out of this step
+/// is the seven the concept art actually shows.
+const ARC_STEP: f32 = 0.16;
 /// Radius of the arc the cases sit on.
 ///
-/// Nine metres, up from 4.6. The arc is what decides both how far the row
-/// reaches and how fast it shrinks: a short radius curls the cases away and back
-/// towards the middle, which piles them up against the selection — and, at 4.6,
-/// put the first neighbour's inner edge 0.25 m from the middle of the selected
-/// case, so turning that case drove its corner straight through it.
-const ARC_RADIUS: f32 = 9.0;
+/// Ten metres, up from 4.6 first and 9 after that. The arc decides both how far
+/// the row reaches and how fast it shrinks: a short radius curls the cases away
+/// and back towards the middle, which piles them up against the selection — and,
+/// at 4.6, put the first neighbour's inner edge 0.25 m from the middle of the
+/// selected case, so turning that case drove its corner straight through it.
+///
+/// At ten metres with [`ARC_STEP`] the first neighbour's centre is 1.59 m out,
+/// which is further than the two cases' half widths add up to (1.19 m) — so the
+/// two separate on the X axis alone, at any tilt. That is what stops a case
+/// turned by hand from cutting into its neighbour: at nine metres the two only
+/// separated front-to-back, and a case tilted 0.9 rad sweeps a circle of 1.04 m
+/// — wider than the 0.45 m of clearance that axis had.
+const ARC_RADIUS: f32 = 10.0;
 /// Beyond this angle cases stop fanning and simply recede into the distance, so
 /// a long list never wraps around behind the camera.
 ///
 /// 69 degrees. Past a quarter turn a case is showing more edge than cover, and
-/// past this limit the cases behind one another are hidden by it anyway, which
-/// is what makes the visible count settle at eleven of the twelve.
+/// past this limit the cases behind one another are hidden by it anyway. It
+/// falls at 7.5 steps of [`ARC_STEP`], which is past the last case the window
+/// shows, so it never cuts the visible row short.
 const ARC_MAX_ANGLE: f32 = 1.2;
 /// Extra depth per step once the fan has reached its limit.
 const ARC_RECEDE: f32 = 0.6;
@@ -152,26 +163,70 @@ const ARC_RECEDE: f32 = 0.6;
 /// Vertical field of view of the camera, in radians. [`visible_cases`] needs it
 /// to know how wide the window is in world terms.
 const CAMERA_FOV: f32 = std::f32::consts::FRAC_PI_4;
+/// Size of a case, as a fraction of a real one (1.35 x 1.90 x 0.14 m).
+///
+/// Nine tenths. concept-art/1.png draws its cases 0.383 of the frame tall where
+/// a real case at this camera distance comes out at 0.427, and that difference
+/// is the room the title and the action row get underneath: the cases are
+/// shorter, the floor line stays where it is, and the row as a whole sits lower
+/// in the frame. Only the case's world size changes; the mesh, and so the
+/// artwork's proportions, are untouched.
+const CASE_SCALE: f32 = 0.9;
 /// Height of the camera above the floor.
 ///
-/// Chosen so the bottoms of the cases — the floor line — land 58.7% of the way
-/// down the frame, which is where they sit in concept-art/1.png.
-const CAMERA_Y: f32 = -0.578;
+/// A case is centred on the origin, so its middle sits at world Y 0 and the
+/// camera is below it: the row is seen slightly from underneath, the way boxes
+/// on a table are. Solved so the row lands where concept-art/1.png puts it —
+/// its cases' bottoms 58.7% of the way down the frame and their tops at 20.4%,
+/// which with [`CASE_SCALE`] and this camera distance is a band 0.383 of the
+/// frame tall, against the concept art's own 360 px of 941.
+const CAMERA_Y: f32 = -0.47;
 /// The camera's Z. Its depth to the *selected* case is this minus
 /// [`SELECT_FORWARD`], and that is the distance the case is sized against.
 const CAMERA_Z: f32 = 5.82;
 /// How far in front of the arc the selected case sits.
 ///
-/// A turned case sweeps a circle of radius `sqrt((CASE_W / 2)^2 + (CASE_D / 2)^2)`
-/// — 0.68 m — around its centre, and at 0.45 m forward that circle clears the
-/// neighbours' front faces at every angle (swept in
-/// `a_turned_case_never_cuts_into_its_neighbours`). At rest it also reads as the
-/// selected case standing proud of the row, the way a coverflow selection does.
+/// The selected case standing proud of the row is what a coverflow looks like,
+/// and it is also what keeps a case turned by hand off its neighbours. At
+/// [`ARC_RADIUS`] the two cases separate on the X axis alone — 1.59 m of spacing
+/// against 1.19 m of combined half widths — so this is no longer load-bearing
+/// for that; it holds the selection in front of the row at rest, and leaves
+/// 0.45 m of depth clearance on top of the room the fan already has.
 const SELECT_FORWARD: f32 = 0.45;
 /// Scale falloff per step away from the selection.
 const SCALE_FALLOFF: f32 = 0.045;
-/// World Y of the mirror floor.
-const FLOOR_Y: f32 = -CASE_H * 0.5 - 0.015;
+/// World Y of the mirror floor: the bottom of a case at [`CASE_SCALE`], plus a
+/// hair, so the reflection starts just below the case rather than at it.
+const FLOOR_Y: f32 = -CASE_H * 0.5 * CASE_SCALE - 0.015;
+
+/// How much larger than the case the glow around it is, so it spills out past
+/// the case's silhouette instead of hiding behind it.
+const HALO_SPAN: f32 = 1.55;
+/// How far behind a case its glow sits, as a fraction of the case's size.
+const HALO_DEPTH: f32 = 0.09;
+/// The glow's colour, before the emissive multiplier: a cool white-blue.
+const HALO_COLOUR: Vec3 = Vec3::new(0.55, 0.72, 1.0);
+/// How brightly that glow burns, and how much of it the copy in the floor keeps.
+///
+/// Above 1.0 on purpose: the camera is HDR and carries `Bloom::NATURAL`, and a
+/// glow that never clears 1.0 has nothing for the bloom pass to grab. The
+/// numbers are set by measurement rather than taste — build with this at zero,
+/// render the same frame, and subtract, which is how it was found that the first
+/// pass lifted the space above the selection by only 1.5 of 255, against the
+/// four or five levels a glow needs to read as one. Most of the quad is hidden
+/// behind the case, so the light that is actually seen is the tail of the
+/// falloff: at the case's edge this burns about 2.3 of the way clear of 1.0.
+/// The copy under the floor is dimmer by hand rather than by the floor's own
+/// sheet, because a translucent surface is sorted by distance and this one is
+/// drawn after the floor, not under it.
+const HALO_EMISSIVE: LinearRgba = LinearRgba::rgb(1.80, 3.00, 7.20);
+const HALO_REFLECTION: f32 = 0.55;
+/// The exponent of the glow's falloff.
+///
+/// Near 1 rather than the square of a gradient: the part of the glow worth
+/// seeing is the annulus between the case's own edge and the edge of the quad,
+/// and a steeper curve leaves that annulus dark.
+const HALO_FALLOFF: f32 = 1.2;
 
 /// Folder under `assets/` holding one directory per game's sleeve.
 const SLEEVE_DIR: &str = "textures/gamecube";
@@ -218,6 +273,29 @@ const STICK_DEADZONE: f32 = 0.5;
 /// to its back.
 const STICK_RATE: f32 = 3.8;
 
+/// How long a direction has to be held before it starts repeating, in seconds.
+///
+/// Without a delay a held key would run away the instant it was touched; with
+/// one, a tap moves exactly one case and holding still means "keep going".
+const SCROLL_DELAY: f32 = 0.35;
+/// Steps a second a held direction moves when it starts repeating, and the rate
+/// it climbs to.
+///
+/// Crossing a twelve-case library a case at a time is eleven presses, so holding
+/// left or right has to get somewhere: this crosses the whole library in under a
+/// second once it is up to speed, from a start slow enough to stop on a case.
+const SCROLL_START_RATE: f32 = 7.0;
+const SCROLL_MAX_RATE: f32 = 26.0;
+/// How long the climb from the first rate to the second takes, in seconds.
+const SCROLL_RAMP: f32 = 1.1;
+/// How far the wheel has to turn to move one case: one notch, which is what a
+/// mouse wheel reports as a line. A touchpad reports fractions of that, and they
+/// add up to a step rather than being thrown away.
+const WHEEL_STEP: f32 = 1.0;
+/// The most cases one frame of wheel movement can cross, however hard the wheel
+/// is spun, so a jumpy driver cannot teleport the row.
+const WHEEL_MAX_STEPS: i32 = 3;
+
 /// Margin from the edge of the frame to the interface, on all four sides.
 const HUD_MARGIN: f32 = 30.0;
 /// Padding inside the platform badge.
@@ -229,23 +307,31 @@ const SCRIM_HEIGHT: f32 = 290.0;
 /// How dark the scrim is at the bottom of the frame.
 const SCRIM_DEPTH: f32 = 0.72;
 
-/// The action row's fill at rest: dark, and translucent enough that the
-/// backdrop still reads through it. Measured over the frame's own background it
-/// is a 15% step rather than the 8% it used to be, which was invisible.
-const PILL_REST: Srgba = Srgba::new(0.10, 0.12, 0.26, 0.75);
-/// The primary action's fill. Darkened from (0.30, 0.42, 0.90): white on that
-/// measured 4.46:1, two hundredths under the 4.5:1 that AA asks of 16 px text.
-const PILL_ACCENT: Srgba = Srgba::new(0.24, 0.35, 0.80, 0.98);
-/// What a pill's fill moves to while the pointer is over it.
-const PILL_HOVER: Srgba = Srgba::new(0.24, 0.30, 0.50, 0.88);
-/// What it moves to while it is being pressed, whatever its usual fill.
-const PILL_PRESS: Srgba = Srgba::new(0.16, 0.24, 0.62, 1.0);
-/// Label and icon colour on the dark pills.
-const PILL_INK: Srgba = Srgba::new(0.86, 0.90, 0.99, 1.0);
-/// Label and icon colour on the primary pill, and on anything being pressed.
-const PILL_INK_STRONG: Srgba = Srgba::new(0.97, 0.98, 1.0, 1.0);
-/// The focus ring, which is the only cue a gamepad player gets.
-const PILL_RING: Srgba = Srgba::new(0.55, 0.72, 1.0, 0.95);
+/// Colour of the scrim behind the title card, and so the darkest ground any of
+/// the interface's ink sits on. Named, because the contrast checks are made
+/// against a known colour rather than a guess.
+const SCRIM_INK: Srgba = Srgba::new(2.0 / 255.0, 3.0 / 255.0, 10.0 / 255.0, 1.0);
+
+/// An action's label and icon at rest.
+///
+/// There is no fill behind them any more: concept-art/1.png draws the actions as
+/// bare icon-and-label pairs sitting on the scrim, with a hairline rule between
+/// them, and a filled rounded action around each one read as a button floating
+/// over the artwork rather than as part of the interface.
+const ITEM_INK: Srgba = Srgba::new(0.86, 0.90, 0.99, 1.0);
+/// The same, while the pointer, a key or a pad is on it.
+const ITEM_INK_STRONG: Srgba = Srgba::new(0.97, 0.98, 1.0, 1.0);
+/// The primary action's own colour, and what a press flashes.
+///
+/// Brighter than the blue a filled action used to want: the ratio was tuned to
+/// clear AA against a fill of its own, where this one sits on the scrim like
+/// every other label, so it can hold the concept art's own accent colour.
+const ITEM_ACCENT: Srgba = Srgba::new(0.45, 0.66, 1.0, 1.0);
+/// The rule under an item with the focus, which is the only cue a player with a
+/// pad and no pointer gets.
+const ITEM_RING: Srgba = Srgba::new(0.60, 0.76, 1.0, 0.95);
+/// The hairline rule between two actions.
+const SEPARATOR_INK: Srgba = Srgba::new(0.72, 0.79, 0.95, 0.22);
 
 /// Asset-server path of one game's sleeve.
 fn sleeve_asset(game: &Game) -> String {
@@ -268,6 +354,17 @@ struct CaseItem {
     /// The sleeve material, lit up while this case is selected.
     art: Handle<StandardMaterial>,
     /// True for the mirrored copy that sits under the floor.
+    reflection: bool,
+}
+
+/// The glow around the selected case, or the copy of it under the floor.
+///
+/// One entity, moved to whichever case is selected each frame, rather than one
+/// per case: only one can ever be visible, and a translucent quad per case would
+/// be twelve more objects to sort every frame for nothing.
+#[derive(Component)]
+struct Halo {
+    /// True for the copy in the floor.
     reflection: bool,
 }
 
@@ -307,14 +404,19 @@ struct CoverRotation {
 
 impl CoverRotation {
     /// Fold one frame of cursor movement in.
+    ///
+    /// Sideways is unchanged: dragging right turns the case's right edge away
+    /// from the viewer. The tilt is the other way up from the stick's, on
+    /// purpose. Dragging up now leans the case *forward*, so the top of the
+    /// cover comes towards the viewer as the pointer rises — which is how a
+    /// surface answers a finger dragged up it, and how this control felt before
+    /// the two were made to agree. The right stick goes on leaning the case back
+    /// when pushed up (see [`stick_turn`]), so the two controls are two
+    /// different gestures rather than one repeated in two places.
     fn drag_by(&mut self, delta: Vec2) {
         self.turn_by(
             delta.x * DRAG_YAW_PER_PIXEL,
-            // Screen Y grows downwards, so dragging up gives a negative delta and
-            // has to lean the case *back* (a negative tilt) — dragging up and
-            // pushing the right stick up lean it the same way, which is how a
-            // coverflow is expected to answer.
-            delta.y * DRAG_PITCH_PER_PIXEL,
+            -delta.y * DRAG_PITCH_PER_PIXEL,
         );
     }
 
@@ -672,6 +774,7 @@ fn main() {
     .init_resource::<CoverRotation>()
     .init_resource::<ActionRow>()
     .init_resource::<PointerOn>()
+    .init_resource::<ScrollRepeat>()
     .init_resource::<HudFade>()
     // Deep space blue behind the glow, rather than the default grey.
     .insert_resource(ClearColor(Color::srgb(0.015, 0.02, 0.05)))
@@ -686,7 +789,7 @@ fn main() {
             scroll_input,
             // The row's focus has to be settled before the pad is read, so the
             // d-pad knows whether it is scrolling the library or moving between
-            // the pills this frame.
+            // the actions this frame.
             action_row_input,
             gamepad_input,
             toggle_fullscreen,
@@ -694,6 +797,9 @@ fn main() {
             // result in the same frame or the drag lags a frame behind.
             rotate_selected_case,
             layout_cases,
+            // After the row has been laid out, so the glow sits on where the
+            // selected case has actually reached rather than where it is going.
+            track_halo,
             update_hud,
             fade_hud,
             track_pointer,
@@ -736,7 +842,7 @@ fn load_art(asset_server: &AssetServer, path: &str) -> Handle<Image> {
 
 /// The icons on the action row.
 ///
-/// Drawn from maths rather than loaded, so the pills need no image assets and
+/// Drawn from maths rather than loaded, so the actions need no image assets and
 /// all four are guaranteed to share one frame and one visual weight. Each is
 /// described inside a -1..1 square.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -814,37 +920,42 @@ const ACTIONS: [(Icon, &str); 4] = [
     (Icon::Favourite, "Add to Favorites"),
 ];
 
-/// One of the action pills.
+/// One of the actions in the row.
 #[derive(Component, Clone, Copy)]
-struct Pill {
+struct Action {
     index: usize,
 }
 
-/// A pill's label. Carries the index so the row's state can be applied to it.
+/// An action's label. Carries the index so the row's state can be applied to it.
 #[derive(Component)]
-struct PillLabel(usize);
+struct ActionLabel(usize);
 
-/// A pill's icon. Same.
+/// An action's icon. Same.
 #[derive(Component)]
-struct PillIcon(usize);
+struct ActionIcon(usize);
+
+/// The rule under one of the actions: drawn, resized and recoloured by the same
+/// system that paints the labels, so a state cannot reach one and miss the other.
+#[derive(Component)]
+struct ActionRule(usize);
 
 /// Where the keyboard or gamepad is in the action row.
 ///
 /// The pointer needs none of this — `Interaction` reports hover and press on
-/// each pill by itself — but a player with a pad in their hands has no pointer
+/// each action by itself — but a player with a pad in their hands has no pointer
 /// to move, and until this existed there was no way to reach the buttons at all.
 #[derive(Resource, Default)]
 struct ActionRow {
-    /// Which pill the focus ring is on.
+    /// Which action the focus ring is on.
     focused: usize,
     /// Whether the keyboard or pad is in the row. While it is, the d-pad moves
-    /// between pills instead of scrolling the library.
+    /// between actions instead of scrolling the library.
     engaged: bool,
-    /// A pill pressed from the keyboard or pad, and how long the flash has left.
+    /// A action pressed from the keyboard or pad, and how long the flash has left.
     flash: Option<(usize, f32)>,
 }
 
-/// Which pill the pointer is over, and which it is holding down.
+/// Which action the pointer is over, and which it is holding down.
 #[derive(Resource, Default)]
 struct PointerOn {
     hovered: Option<usize>,
@@ -852,52 +963,52 @@ struct PointerOn {
 }
 
 /// How long a press from the keyboard or pad flashes for, in seconds.
-const PILL_FLASH: f32 = 0.14;
+const ACTION_FLASH: f32 = 0.14;
 
-/// What a pill looks like in one state.
+/// What an action looks like in one state.
+///
+/// There is no fill: a state shows in the colour of the label and icon, and in
+/// the thickness and colour of the rule under them. That is what the concept art
+/// offers, and it is also what lets four bare items read as one row without four
+/// boxes to sit in.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct PillLook {
-    fill: Srgba,
+struct ItemLook {
+    /// Colour of the label and the icon.
     ink: Srgba,
-    ring: Srgba,
-    ring_width: f32,
+    /// Colour of the rule beneath the item.
+    rule: Srgba,
+    /// Thickness of that rule, in pixels. Zero at rest, so nothing is drawn.
+    rule_height: f32,
 }
 
-/// Resolve one pill's state into a fill, an ink colour and a focus ring.
+/// Resolve one action's state into an ink colour and a rule.
 ///
-/// Four states, in order of precedence: pressed, hovered, focused, at rest. The
-/// ring is what carries "focus" for a player who has no pointer, and it doubles
-/// as the hover cue — before this, a pill at rest was an 8% step away from the
-/// frame behind it, which is to say invisible. Pure, so every state can be
-/// checked without a running interface.
-fn pill_look(primary: bool, hovered: bool, focused: bool, pressed: bool) -> PillLook {
-    let (fill, ink) = if pressed {
-        (PILL_PRESS, PILL_INK_STRONG)
+/// Four states, in order of precedence: pressed, focused, hovered, at rest —
+/// plus the primary action's own colour at rest. Pressed wins over everything,
+/// so clicking the item that already has the focus still reads as a press, and a
+/// rule is drawn for the three states a player needs feedback for and not for
+/// the fourth. Pure, so every state can be checked without a running interface.
+fn item_look(primary: bool, hovered: bool, focused: bool, pressed: bool) -> ItemLook {
+    let (ink, rule, rule_height) = if pressed {
+        (ITEM_INK_STRONG, ITEM_ACCENT, 3.0)
+    } else if focused {
+        (ITEM_INK_STRONG, ITEM_RING, 2.0)
     } else if hovered {
-        (PILL_HOVER, PILL_INK_STRONG)
+        (ITEM_INK_STRONG, ITEM_RING.with_alpha(0.45), 1.5)
     } else if primary {
-        (PILL_ACCENT, PILL_INK_STRONG)
+        (ITEM_ACCENT, ITEM_RING.with_alpha(0.0), 0.0)
     } else {
-        (PILL_REST, PILL_INK)
+        (ITEM_INK, ITEM_RING.with_alpha(0.0), 0.0)
     };
 
-    let (ring, ring_width) = if pressed || focused {
-        (PILL_RING, 2.0)
-    } else if hovered {
-        (PILL_RING.with_alpha(0.45), 1.0)
-    } else {
-        (PILL_RING.with_alpha(0.0), 0.0)
-    };
-
-    PillLook {
-        fill,
+    ItemLook {
         ink,
-        ring,
-        ring_width,
+        rule,
+        rule_height,
     }
 }
 
-/// The next pill in the row, wrapping at both ends. Pure, so the wrap can be
+/// The next action in the row, wrapping at both ends. Pure, so the wrap can be
 /// tested.
 fn next_focus(current: usize, count: usize, backwards: bool) -> usize {
     if count == 0 {
@@ -946,9 +1057,9 @@ fn scrim_texture(height: u32) -> Image {
         let alpha = (v.powf(1.2) * SCRIM_DEPTH * 255.0).round() as u8;
         for x in 0..WIDTH {
             let pixel = ((y * WIDTH + x) * 4) as usize;
-            data[pixel] = 2;
-            data[pixel + 1] = 3;
-            data[pixel + 2] = 10;
+            data[pixel] = (SCRIM_INK.red * 255.0).round() as u8;
+            data[pixel + 1] = (SCRIM_INK.green * 255.0).round() as u8;
+            data[pixel + 2] = (SCRIM_INK.blue * 255.0).round() as u8;
             data[pixel + 3] = alpha;
         }
     }
@@ -999,6 +1110,54 @@ fn icon_texture(icon: Icon) -> Image {
         Extent3d {
             width: SIZE,
             height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = smooth_sampler();
+    image
+}
+
+/// The glow around the selection: a soft blue radiance, brightest in the middle
+/// and nothing at all by the edge of its square.
+///
+/// Drawn rather than loaded, like the icons and the backdrop. It is used as an
+/// *emissive* map on a quad that sits behind the selected case, so the light
+/// spills around the case's silhouette without touching the artwork on the front
+/// of it, and the falloff reaches zero at a radius of 1 — inside the corners,
+/// which are at the square root of two — so the quad has no visible edge.
+fn halo_texture(size: u32) -> Image {
+    let mut data = vec![0u8; (size * size * 4) as usize];
+
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / size as f32 * 2.0 - 1.0;
+            let v = (y as f32 + 0.5) / size as f32 * 2.0 - 1.0;
+            let falloff = (1.0 - (u * u + v * v).sqrt())
+                .clamp(0.0, 1.0)
+                .powf(HALO_FALLOFF);
+
+            let index = ((y * size + x) * 4) as usize;
+            for (channel, value) in [HALO_COLOUR.x, HALO_COLOUR.y, HALO_COLOUR.z]
+                .into_iter()
+                .enumerate()
+            {
+                data[index + channel] = (value * falloff * 255.0).round() as u8;
+            }
+            // Opaque: the shape is carried by the colour, because an additive
+            // blend multiplies the colour by the alpha and then leaves the frame
+            // behind it alone.
+            data[index + 3] = 255;
+        }
+    }
+
+    let mut image = Image::new(
+        Extent3d {
+            width: size,
+            height: size,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
@@ -1081,6 +1240,49 @@ fn setup(
                 reflection,
             );
         }
+    }
+
+    // The glow around the selection, and its copy in the floor. A flat quad, so
+    // it faces the camera without being re-oriented every frame, and larger than
+    // the case times `HALO_SPAN` so the light spills out around its edges.
+    let halo = images.add(halo_texture(256));
+    for reflection in [false, true] {
+        let brightness = if reflection { HALO_REFLECTION } else { 1.0 };
+        commands.spawn((
+            Mesh3d(
+                meshes.add(
+                    Plane3d::default()
+                        .mesh()
+                        .size(CASE_W * HALO_SPAN, CASE_H * HALO_SPAN),
+                ),
+            ),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                // Black, so the quad contributes only its own light, with no
+                // specular at all: this is a glow, and a lit surface would put a
+                // highlight on it.
+                base_color: Color::BLACK,
+                reflectance: 0.0,
+                perceptual_roughness: 1.0,
+                emissive: LinearRgba::rgb(
+                    HALO_EMISSIVE.red * brightness,
+                    HALO_EMISSIVE.green * brightness,
+                    HALO_EMISSIVE.blue * brightness,
+                ),
+                emissive_texture: Some(halo.clone()),
+                // The one blend mode that adds: everything behind the glow keeps
+                // its brightness and the glow is laid over the top of it.
+                alpha_mode: AlphaMode::Add,
+                cull_mode: None,
+                double_sided: true,
+                ..default()
+            })),
+            // A `Plane3d` lies flat and faces up; this turns it to face the
+            // camera. `track_halo` moves this and never touches its rotation.
+            Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+            Halo { reflection },
+            NotShadowCaster,
+            NotShadowReceiver,
+        ));
     }
 
     // Ambient, high and cool but almost neutral. It used to be a saturated blue
@@ -1289,16 +1491,24 @@ fn setup(
         },
     ));
 
-    // Title card and the action row, along the bottom, on the scrim and on the
-    // same margin as the rest of the interface.
+    // Title card and the action row, along the bottom, on the scrim.
+    //
+    // The card is anchored near the bottom edge rather than on the corners' own
+    // margin of 30 px. Measured off concept-art/1.png, its action row sits at
+    // 0.89 to 0.93 of the frame height, and its four items span 0.25 to 0.73 of
+    // the width; the block here is 0.16 of the frame tall, so anchoring its
+    // bottom 8% up puts the row at 0.88 to 0.92 and the title at about 0.76. With
+    // the cases' floor line at 0.58, that leaves a fifth of the frame clear
+    // between the row and the words underneath it — which is the room the row's
+    // smaller size is for.
     commands
         .spawn(Node {
             position_type: PositionType::Absolute,
-            bottom: Val::Px(HUD_MARGIN),
+            bottom: Val::Percent(8.0),
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
-            row_gap: Val::Px(6.0),
+            row_gap: Val::Px(8.0),
             ..default()
         })
         .with_children(|panel| {
@@ -1306,9 +1516,13 @@ fn setup(
                 Text::new(""),
                 TextFont {
                     font: heading.clone(),
-                    // Measured off the concept art: its title occupies about
-                    // 259x28 px of a 1280x720 frame.
-                    font_size: 30.0,
+                    // Measured off the concept art, and then off the shipped
+                    // font: its title occupies 259x28 px of a 1280x720 frame, and
+                    // "Star Fox Adventures" in Poppins Bold at 25 px measures
+                    // 258.5 px. At the 30 px this used to be it came out 310 px —
+                    // 20% wide, and the widest title ("Tiger Woods PGA Tour
+                    // 2003") 419 px.
+                    font_size: 25.0,
                     ..default()
                 },
                 // A hair off white, so it sits in the concept art's blue cast.
@@ -1333,56 +1547,86 @@ fn setup(
                 HudPart::Meta,
             ));
 
-            // The action row. Every pill is built to the same measurements — one
-            // height, one width, one icon slot, one gap before the label — and the
-            // icon and label are packed to the left, so the four icons line up at
-            // an even spacing instead of drifting with the length of each label.
-            // That is how concept-art/1.png lays them out: its icons sit 0.122 of
-            // the frame width apart, evenly.
+            // The action row: four items of one size, evenly spaced, with a
+            // hairline rule between each pair. No fill and no rounded box —
+            // concept-art/1.png draws the actions as bare icon-and-label pairs on
+            // the scrim, divided by vertical rules, and a action around each one
+            // read as four buttons floating over the artwork.
             //
-            // They are real `Button`s now, so the pointer can report hover and
-            // press through `Interaction`, and each carries an `Outline` for the
-            // focus ring that a player without a pointer needs. The colours are
-            // not set here: `apply_action_row` resolves them from the state every
-            // frame, so there is one place that decides what a pill looks like.
-            const PILL_WIDTH: f32 = 204.0;
-            const PILL_HEIGHT: f32 = 48.0;
-            const ICON_SIZE: f32 = 20.0;
+            // One width for all four, with the contents packed to the left, so
+            // the icons land at an even spacing instead of drifting with the
+            // length of each label. The pitch is what concept-art/1.png uses:
+            // 0.122 of the frame width, which is 156 px at 1280 and is what
+            // 140 + 7.5 + 1 + 7.5 comes to. The widths are not guesses — 13 px
+            // Poppins renders the longest label, "Add to Favorites", at 104.9 px,
+            // so 140 px leaves 4 px of slack for it.
+            const ITEM_WIDTH: f32 = 140.0;
+            const ITEM_HEIGHT: f32 = 26.0;
+            const ITEM_GAP: f32 = 7.5;
+            const ICON_SIZE: f32 = 18.0;
+            const LABEL_SIZE: f32 = 13.0;
+            const SEPARATOR_WIDTH: f32 = 1.0;
+            const SEPARATOR_HEIGHT: f32 = 20.0;
             panel
                 .spawn(Node {
                     flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(12.0),
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(ITEM_GAP),
                     margin: UiRect::top(Val::Px(22.0)),
                     ..default()
                 })
                 .with_children(|row| {
                     for (index, (icon, label)) in ACTIONS.iter().enumerate() {
-                        let look = pill_look(index == 0, false, false, false);
+                        if index > 0 {
+                            // The rule between two actions: taller than the
+                            // labels and much taller than it is wide, so it
+                            // reads as a divider rather than a border.
+                            row.spawn((
+                                Node {
+                                    width: Val::Px(SEPARATOR_WIDTH),
+                                    height: Val::Px(SEPARATOR_HEIGHT),
+                                    ..default()
+                                },
+                                BackgroundColor(SEPARATOR_INK.into()),
+                            ));
+                        }
+
+                        let look = item_look(index == 0, false, false, false);
                         row.spawn((
                             Button,
-                            Pill { index },
+                            Action { index },
                             Interaction::default(),
                             Node {
-                                width: Val::Px(PILL_WIDTH),
-                                height: Val::Px(PILL_HEIGHT),
-                                padding: UiRect::horizontal(Val::Px(18.0)),
-                                column_gap: Val::Px(12.0),
+                                width: Val::Px(ITEM_WIDTH),
+                                height: Val::Px(ITEM_HEIGHT),
+                                padding: UiRect::left(Val::Px(6.0)),
+                                column_gap: Val::Px(7.0),
                                 align_items: AlignItems::Center,
                                 justify_content: JustifyContent::FlexStart,
                                 ..default()
                             },
-                            BorderRadius::all(Val::Px(PILL_HEIGHT * 0.5)),
-                            BackgroundColor(look.fill.into()),
-                            Outline {
-                                width: Val::Px(look.ring_width),
-                                offset: Val::Px(2.0),
-                                color: look.ring.into(),
-                            },
                         ))
-                        .with_children(|pill| {
+                        .with_children(|item| {
+                            // The rule sits inside the item, along its bottom
+                            // edge: nothing is drawn at rest, and a hover, the
+                            // focus or a press has somewhere to show that costs
+                            // no box. Absolute, so it takes no space in the row
+                            // and the label stays vertically centred.
+                            item.spawn((
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    left: Val::Px(0.0),
+                                    right: Val::Px(0.0),
+                                    bottom: Val::Px(0.0),
+                                    height: Val::Px(look.rule_height),
+                                    ..default()
+                                },
+                                BackgroundColor(look.rule.into()),
+                                ActionRule(index),
+                            ));
                             // The icon is a white mask tinted to the label's
                             // colour, so the pair reads as one piece of type.
-                            pill.spawn((
+                            item.spawn((
                                 ImageNode {
                                     image: images.add(icon_texture(*icon)),
                                     color: look.ink.into(),
@@ -1393,30 +1637,33 @@ fn setup(
                                     height: Val::Px(ICON_SIZE),
                                     ..default()
                                 },
-                                PillIcon(index),
+                                ActionIcon(index),
                             ));
-                            pill.spawn((
+                            item.spawn((
                                 Text::new(*label),
                                 TextFont {
                                     font: body.clone(),
-                                    font_size: 16.0,
+                                    font_size: LABEL_SIZE,
                                     ..default()
                                 },
                                 TextColor(look.ink.into()),
-                                PillLabel(index),
+                                ActionLabel(index),
                             ));
                         });
                     }
                 });
         });
 
-    // Controls reminder. It used to sit in the bottom-left corner, on the same
-    // lines as the action row, which at 1280 wide put 169 x 14 px of it straight
-    // through the Play pill. It now sits on its own line above the row, at 12 px
-    // rather than 15 — it is documentation, not interface, and it should not
-    // compete with the pill labels it used to be one pixel off.
+    // Controls reminder, in the bottom-left corner. It has been here before: it
+    // used to run straight through the Play action, which is why it was moved up
+    // onto its own line — and now that the action row has gone up to where the
+    // concept art puts it, the corner is clear again. 12 px rather than 15: it is
+    // documentation, not interface, and the action labels are 13.
     commands.spawn((
-        Text::new("Arrows / left stick  scroll     Drag / right stick  turn     F3  debug"),
+        Text::new(
+            "Arrows / stick  scroll, hold to speed up     Wheel  scroll     \
+             Drag / right stick  turn     F11  fullscreen     F3  debug",
+        ),
         TextFont {
             font: body.clone(),
             font_size: 12.0,
@@ -1425,7 +1672,7 @@ fn setup(
         TextColor(Color::srgb(0.80, 0.84, 0.95)),
         Node {
             position_type: PositionType::Absolute,
-            bottom: Val::Px(96.0),
+            bottom: Val::Px(HUD_MARGIN),
             left: Val::Px(HUD_MARGIN),
             ..default()
         },
@@ -1554,14 +1801,122 @@ fn backdrop_texture(width: u32, height: u32) -> Image {
     )
 }
 
-/// Horizontal scrolling: Left/Right arrows or A/D move the selection.
-fn scroll_input(keys: Res<ButtonInput<KeyCode>>, mut selection: ResMut<Selection>) {
+/// A direction being held, and how long it has been held for.
+///
+/// Arrow keys, A/D, the d-pad and the left stick all scroll, and all of them
+/// should speed up while they are held rather than moving one case per press.
+/// One of these per input, so a keyboard and a pad cannot interfere with each
+/// other's timers.
+#[derive(Resource, Default)]
+struct ScrollRepeat {
+    /// Which way it is being held: -1, 0 or 1.
+    direction: i32,
+    /// How long it has been held, in seconds.
+    held: f32,
+    /// Steps earned but not yet taken, so the ramp is smooth rather than
+    /// rounding down to nothing on a long frame and jumping on the next.
+    carried: f32,
+}
+
+/// How many steps a second a held direction moves, `held` seconds in.
+///
+/// Nothing at all for the first [`SCROLL_DELAY`], then a rate that climbs from
+/// [`SCROLL_START_RATE`] to [`SCROLL_MAX_RATE`] over [`SCROLL_RAMP`] seconds.
+/// Pure, so the shape of the ramp can be tested without a keyboard.
+fn held_scroll_rate(held: f32) -> f32 {
+    if held < SCROLL_DELAY {
+        return 0.0;
+    }
+    let climb = ((held - SCROLL_DELAY) / SCROLL_RAMP).clamp(0.0, 1.0);
+    SCROLL_START_RATE + (SCROLL_MAX_RATE - SCROLL_START_RATE) * climb
+}
+
+/// One frame of a held direction: the steps to move, and which way round.
+///
+/// The delay and the ramp are the whole point: a tap moves one case because the
+/// rate is zero for the first [`SCROLL_DELAY`] seconds, and a hold crosses the
+/// library because the rate climbs. Pure but for its own state, so a held key
+/// can be simulated a frame at a time in a test.
+fn held_scroll_steps(state: &mut ScrollRepeat, wanted: i32, dt: f32) -> i32 {
+    if wanted == 0 {
+        *state = ScrollRepeat::default();
+        return 0;
+    }
+    if wanted != state.direction {
+        // Turning round starts the delay again, and drops the part of a step
+        // owed the other way rather than spending it in the new direction.
+        state.direction = wanted;
+        state.held = 0.0;
+        state.carried = 0.0;
+    }
+    state.held += dt;
+
+    state.carried += held_scroll_rate(state.held) * dt;
+    let steps = state.carried.floor();
+    state.carried -= steps;
+    steps as i32 * wanted
+}
+
+/// One frame of wheel movement: how many cases the selection should move.
+///
+/// A positive delta is the wheel turning up, which goes back through the
+/// library, so the steps come out negative — the same way the left arrow key
+/// works. The fraction of a notch is kept, so a touchpad's smaller deltas add up
+/// rather than being discarded one at a time.
+fn wheel_steps(carried: &mut f32, delta: f32) -> i32 {
+    if !delta.is_finite() {
+        return 0;
+    }
+    *carried += delta;
+
+    let steps = ((*carried / WHEEL_STEP).trunc() as i32).clamp(-WHEEL_MAX_STEPS, WHEEL_MAX_STEPS);
+    *carried -= steps as f32 * WHEEL_STEP;
+    // A flick that hit the cap must not leave the rest of itself banked up, or
+    // the row would carry on moving after the wheel had stopped.
+    if steps.abs() == WHEEL_MAX_STEPS {
+        *carried = 0.0;
+    }
+    -steps
+}
+
+/// Which way the scroll keys are being held: -1, 0 or 1. Both at once is
+/// nothing, rather than whichever happens to be tested first.
+fn held_key_direction(keys: &ButtonInput<KeyCode>) -> i32 {
+    let left = keys.pressed(KeyCode::ArrowLeft) || keys.pressed(KeyCode::KeyA);
+    let right = keys.pressed(KeyCode::ArrowRight) || keys.pressed(KeyCode::KeyD);
+    match (left, right) {
+        (true, false) => -1,
+        (false, true) => 1,
+        _ => 0,
+    }
+}
+
+/// Horizontal scrolling: the arrow keys or A/D, the mouse wheel, and a direction
+/// held down long enough to speed up.
+fn scroll_input(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut wheel: EventReader<MouseWheel>,
+    mut repeat: ResMut<ScrollRepeat>,
+    mut carried: Local<f32>,
+    mut selection: ResMut<Selection>,
+) {
     let mut delta: i32 = 0;
+
+    // A tap moves exactly one case, on the frame it is pressed, rather than
+    // waiting out the repeat's delay.
     if keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::KeyD) {
         delta += 1;
     }
     if keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA) {
         delta -= 1;
+    }
+    delta += held_scroll_steps(&mut repeat, held_key_direction(&keys), time.delta_secs());
+
+    // The wheel scrolls the library too: up goes back through it, which is what
+    // a wheel up does in every list anyone has ever used.
+    for event in wheel.read() {
+        delta += wheel_steps(&mut carried, event.y);
     }
 
     if delta != 0 {
@@ -1613,26 +1968,29 @@ fn gamepad_input(
     mut selection: ResMut<Selection>,
     mut cover: ResMut<CoverRotation>,
     mut pushed: Local<i32>,
+    mut repeat: Local<ScrollRepeat>,
 ) {
     let Some(pad) = gamepads.iter().next() else {
         return;
     };
 
-    // One step per push, like the arrow keys, rather than a repeat: the stick
-    // has to come back through the deadzone before it steps again.
-    let direction = stick_direction(
+    // One step per push, like the arrow keys, so a flick of the stick moves one
+    // case rather than slipping past the one that was wanted. Holding it is a
+    // different matter, and is handled with the d-pad below.
+    let stick = stick_direction(
         pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0),
         STICK_DEADZONE,
     );
     let mut step = 0;
-    if direction != 0 && direction != *pushed {
-        step += direction;
+    if stick != 0 && stick != *pushed {
+        step += stick;
     }
-    *pushed = direction;
+    *pushed = stick;
 
     // The d-pad scrolls the library, unless the action row has the focus — then
-    // left and right move between the pills instead, so one control does not do
+    // left and right move between the items instead, so one control does not do
     // two things at once. The left stick always scrolls.
+    let mut held = 0;
     if !row.engaged {
         if pad.just_pressed(GamepadButton::DPadRight) {
             step += 1;
@@ -1640,7 +1998,21 @@ fn gamepad_input(
         if pad.just_pressed(GamepadButton::DPadLeft) {
             step -= 1;
         }
+        held = match (
+            pad.pressed(GamepadButton::DPadLeft),
+            pad.pressed(GamepadButton::DPadRight),
+        ) {
+            (true, false) => -1,
+            (false, true) => 1,
+            _ => 0,
+        };
     }
+    // Either control, held, speeds up exactly as a held arrow key does — the
+    // same delay and the same ramp, through the same function. A stick that has
+    // not been pushed past the deadzone counts for nothing.
+    let held = if held == 0 { stick } else { held };
+    step += held_scroll_steps(&mut repeat, held, time.delta_secs());
+
     if step != 0 {
         selection.index = stepped_index(selection.index, step, CASE_COUNT);
     }
@@ -1739,7 +2111,9 @@ fn case_layout(offset: f32) -> (Vec3, Quat, Vec3) {
         -ARC_RADIUS * (1.0 - theta.cos()) - over * ARC_RECEDE + forward,
     );
     let rotation = Quat::from_rotation_y(-theta);
-    let scale = Vec3::splat((1.0 - offset.abs() * SCALE_FALLOFF).max(0.55));
+    // Every case is [`CASE_SCALE`] of a real one, which is what makes the row
+    // shorter in the frame and leaves the title card its room underneath.
+    let scale = Vec3::splat((1.0 - offset.abs() * SCALE_FALLOFF).max(0.55) * CASE_SCALE);
 
     (translation, rotation, scale)
 }
@@ -1880,6 +2254,36 @@ fn layout_cases(
     }
 }
 
+/// Put the glow on the selected case, and its copy in the floor.
+///
+/// It follows the case's *eased* transform rather than its target, so the glow
+/// travels with the row instead of arriving ahead of it, and it only ever writes
+/// the translation and the scale — the rotation that turns the quad to face the
+/// camera is the one it was spawned with.
+fn track_halo(
+    selection: Res<Selection>,
+    cases: Query<(&CaseItem, &Transform)>,
+    mut halos: Query<(&Halo, &mut Transform), Without<CaseItem>>,
+) {
+    let Some((_, case)) = cases
+        .iter()
+        .find(|(case, _)| case.index == selection.index && !case.reflection)
+    else {
+        return;
+    };
+
+    for (halo, mut transform) in &mut halos {
+        // Behind the case, so the case's own silhouette cuts the middle out of
+        // the glow and only the spill around its edges shows.
+        let mut centre = case.translation - Vec3::Z * (HALO_DEPTH * case.scale.x);
+        if halo.reflection {
+            centre.y = 2.0 * FLOOR_Y - centre.y;
+        }
+        transform.translation = centre;
+        transform.scale = case.scale;
+    }
+}
+
 /// Keep the HUD in sync with the current selection.
 fn update_hud(
     selection: Res<Selection>,
@@ -1914,19 +2318,19 @@ fn update_hud(
 
 /// Track what the pointer is doing over the action row.
 ///
-/// `Interaction` lives on the pills themselves, but their appearance is resolved
+/// `Interaction` lives on the actions themselves, but their appearance is resolved
 /// in one place, so this funnels it into a resource. `bevy_ui`'s picking backend
 /// keeps `Interaction` up to date for every `Button`; nothing else here needs to
 /// know the pointer exists.
-fn track_pointer(interactions: Query<(&Pill, &Interaction)>, mut pointer: ResMut<PointerOn>) {
+fn track_pointer(interactions: Query<(&Action, &Interaction)>, mut pointer: ResMut<PointerOn>) {
     pointer.hovered = None;
     pointer.pressed = None;
-    for (pill, interaction) in &interactions {
+    for (action, interaction) in &interactions {
         match interaction {
-            Interaction::Hovered => pointer.hovered = Some(pill.index),
+            Interaction::Hovered => pointer.hovered = Some(action.index),
             Interaction::Pressed => {
-                pointer.hovered = Some(pill.index);
-                pointer.pressed = Some(pill.index);
+                pointer.hovered = Some(action.index);
+                pointer.pressed = Some(action.index);
             }
             Interaction::None => {}
         }
@@ -1935,7 +2339,7 @@ fn track_pointer(interactions: Query<(&Pill, &Interaction)>, mut pointer: ResMut
 
 /// Keyboard and gamepad navigation of the action row.
 ///
-/// Tab and Shift+Tab move between the pills and engage the row; Enter, Space or
+/// Tab and Shift+Tab move between the actions and engage the row; Enter, Space or
 /// the pad's bottom button presses the focused one, which flashes its press
 /// colour. The row is decoration — nothing is wired to it yet — so a flash is the
 /// honest amount of feedback to give rather than pretending something happened.
@@ -1984,42 +2388,41 @@ fn action_row_input(
         row.focused = next_focus(row.focused, ACTIONS.len(), steps < 0);
     }
     if press {
-        row.flash = Some((row.focused, PILL_FLASH));
+        row.flash = Some((row.focused, ACTION_FLASH));
     }
 }
 
 /// Paint the action row from its state.
 ///
-/// One system owns what a pill looks like, so the four of them cannot drift apart,
-/// and the pointer and the pad are resolved through the same function.
+/// One system owns what an action looks like, so the four of them cannot drift
+/// apart, and the pointer and the pad are resolved through the same function.
 fn apply_action_row(
     row: Res<ActionRow>,
     pointer: Res<PointerOn>,
-    mut pills: Query<(&Pill, &mut BackgroundColor, &mut Outline)>,
-    mut labels: Query<(&PillLabel, &mut TextColor)>,
-    mut icons: Query<(&PillIcon, &mut ImageNode)>,
+    mut labels: Query<(&ActionLabel, &mut TextColor)>,
+    mut icons: Query<(&ActionIcon, &mut ImageNode)>,
+    mut rules: Query<(&ActionRule, &mut Node, &mut BackgroundColor)>,
 ) {
-    let look = |index: usize| -> PillLook {
+    let look = |index: usize| -> ItemLook {
         let pressed = pointer.pressed == Some(index)
             || row
                 .flash
                 .is_some_and(|(flash, left)| flash == index && left > 0.0);
         let hovered = pointer.hovered == Some(index);
         let focused = row.engaged && row.focused == index;
-        pill_look(index == 0, hovered, focused, pressed)
+        item_look(index == 0, hovered, focused, pressed)
     };
 
-    for (pill, mut fill, mut outline) in &mut pills {
-        let look = look(pill.index);
-        fill.0 = look.fill.into();
-        outline.width = Val::Px(look.ring_width);
-        outline.color = look.ring.into();
-    }
     for (label, mut text) in &mut labels {
         text.0 = look(label.0).ink.into();
     }
     for (icon, mut image) in &mut icons {
         image.color = look(icon.0).ink.into();
+    }
+    for (rule, mut node, mut colour) in &mut rules {
+        let look = look(rule.0);
+        node.height = Val::Px(look.rule_height);
+        colour.0 = look.rule.into();
     }
 }
 
@@ -2273,17 +2676,18 @@ mod tests {
         let mut cover = CoverRotation::default();
 
         // Half a turn is 210 pixels of travel, and dragging up leans the case
-        // back — negative, now that the vertical drag is no longer inverted.
+        // forward — a positive tilt, now that the vertical drag is the other way
+        // round from the stick's.
         cover.drag_by(Vec2::new(210.0, 0.0));
         assert!((cover.yaw - PI / 2.0).abs() < 1e-5, "got {}", cover.yaw);
         cover.drag_by(Vec2::new(0.0, -300.0));
-        assert_eq!(cover.pitch, -DRAG_PITCH_LIMIT);
+        assert_eq!(cover.pitch, DRAG_PITCH_LIMIT);
 
         // Both axes are clamped, so a wild drag cannot spin the case endlessly
         // past its own back.
         cover.drag_by(Vec2::new(10_000.0, 10_000.0));
         assert_eq!(cover.yaw, PI);
-        assert_eq!(cover.pitch, DRAG_PITCH_LIMIT);
+        assert_eq!(cover.pitch, -DRAG_PITCH_LIMIT);
 
         cover.reset();
         assert_eq!((cover.yaw, cover.pitch), (0.0, 0.0));
@@ -2316,33 +2720,41 @@ mod tests {
     }
 
     #[test]
-    fn dragging_up_leans_the_case_back() {
+    fn dragging_up_leans_the_case_forward() {
         // Screen Y grows downwards, so an upward drag arrives as a negative Y
-        // delta and must still lean the case back — the top away from the
-        // viewer, which is a negative tilt about the case's own X axis.
+        // delta. "Forward" means the top of the cover coming towards the viewer,
+        // who sits at +Z, so this asks the rotation where the case's own up axis
+        // ends up rather than trusting a sign.
         let mut cover = CoverRotation::default();
         cover.drag_by(Vec2::new(0.0, -40.0));
-        assert!(cover.pitch < 0.0, "dragging up gave pitch {}", cover.pitch);
+        let top = cover.rotation() * Vec3::Y;
+        assert!(top.z > 0.0, "dragging up sent the top to {top:?}");
 
-        // Dragging down leans it the other way.
+        // Dragging down leans it the other way, and the top goes away.
         let mut cover = CoverRotation::default();
         cover.drag_by(Vec2::new(0.0, 40.0));
-        assert!(
-            cover.pitch > 0.0,
-            "dragging down gave pitch {}",
-            cover.pitch
-        );
+        let top = cover.rotation() * Vec3::Y;
+        assert!(top.z < 0.0, "dragging down sent the top to {top:?}");
 
-        // The stick and the mouse agree, so switching between them mid-turn does
-        // not flip the case over.
+        // The right stick is deliberately the other way up: pushing it up leans
+        // the case back, which is what it did before the two were made to match
+        // and is what was asked for. A drag and a stick push are two gestures.
         let (_, stick_pitch) = stick_turn(0.0, 1.0, 0.1);
         assert!(stick_pitch < 0.0, "pushing the stick up gave {stick_pitch}");
+        let mut cover = CoverRotation::default();
+        cover.turn_by(0.0, stick_pitch);
+        let top = cover.rotation() * Vec3::Y;
+        assert!(top.z < 0.0, "pushing the stick up sent the top to {top:?}");
 
         // Sideways is unaffected: dragging right still turns the case's right
         // edge away from the viewer.
         let mut cover = CoverRotation::default();
         cover.drag_by(Vec2::new(40.0, 0.0));
-        assert!(cover.yaw > 0.0, "dragging right gave yaw {}", cover.yaw);
+        let right = cover.rotation() * Vec3::X;
+        assert!(
+            right.z < 0.0,
+            "dragging right sent the right edge to {right:?}"
+        );
     }
 
     #[test]
@@ -2377,23 +2789,20 @@ mod tests {
         let wide = visible_cases(16.0 / 9.0);
         assert!(narrow < wide, "4:3 showed {narrow}, 16:9 showed {wide}");
 
-        // Eleven of the twelve in a 16:9 window: that is what concept-art/1.png
-        // shows — the selection, five cases either side, the last of them a
-        // sliver at the edge of the frame — and it is the number this layout was
-        // tuned for.
-        assert_eq!(wide, 11, "16:9 showed {wide} of {CASE_COUNT}");
+        // Seven in a 16:9 window — the selection and three either side — which is
+        // what concept-art/1.png shows: its cases sit 0.18 of the frame width
+        // apart, so a fourth neighbour would be off the edge of the drawing too.
+        assert_eq!(wide, 7, "16:9 showed {wide} of {CASE_COUNT}");
         assert_eq!(narrow, 5, "4:3 showed {narrow} of {CASE_COUNT}");
 
-        // The count stops at the fan's limit rather than at the window's edge, so
-        // the limit has to fall inside the library: cases past it only recede and
-        // are hidden behind their neighbours, and counting them again would
-        // report more cases than a 16:9 window can actually show.
+        // And the count is decided by the window rather than by the fan's own
+        // limit: if the limit fell inside the row it would cap the count, and
+        // cases past it only recede and hide behind their neighbours.
         let spread_until = (ARC_MAX_ANGLE / ARC_STEP).floor() as usize;
         assert!(
-            spread_until < CASE_COUNT,
-            "the fan spreads all {CASE_COUNT} cases out, so the limit never bites"
+            visible_cases(16.0 / 9.0) < 1 + 2 * spread_until,
+            "the fan stops spreading inside the window, at {spread_until} steps"
         );
-        assert!(spread_until >= 5, "the fan stops spreading too early");
     }
 
     #[test]
@@ -2523,39 +2932,52 @@ mod tests {
     }
 
     #[test]
-    fn every_action_pill_state_is_distinguishable_and_legible() {
-        let rest = pill_look(false, false, false, false);
-        let hovered = pill_look(false, true, false, false);
-        let focused = pill_look(false, false, true, false);
-        let pressed = pill_look(false, false, false, true);
-        let primary = pill_look(true, false, false, false);
+    fn every_action_state_is_distinguishable_and_legible() {
+        let rest = item_look(false, false, false, false);
+        let hovered = item_look(false, true, false, false);
+        let focused = item_look(false, false, true, false);
+        let pressed = item_look(false, false, false, true);
+        let primary = item_look(true, false, false, false);
+        let looks = [rest, hovered, focused, pressed, primary];
 
-        // No two states share a fill, or a player cannot tell what the pointer
-        // or the pad is doing.
-        assert_ne!(rest.fill, hovered.fill, "hover must change the fill");
-        assert_ne!(rest.fill, pressed.fill, "a press must change the fill");
-        assert_ne!(rest.ink, hovered.ink, "hover must lift the label");
+        // With no fill to change, the ink and the rule underneath together have
+        // to say what the pointer and the pad are doing, and no two states may
+        // look alike.
+        for (first, a) in looks.iter().enumerate() {
+            for (second, b) in looks.iter().enumerate() {
+                assert!(
+                    first == second || a.ink != b.ink || a.rule_height != b.rule_height,
+                    "states {first} and {second} look the same: {a:?} and {b:?}"
+                );
+            }
+        }
 
-        // Pressing wins over everything, whichever pill it happens to be.
-        assert_eq!(pressed.fill, PILL_PRESS);
-        assert_eq!(pill_look(true, true, true, true).fill, PILL_PRESS);
+        // Pressing wins over everything, so clicking the item that already has
+        // the focus still reads as a press.
+        assert_eq!(pressed.ink, ITEM_INK_STRONG);
+        assert_eq!(pressed.rule, ITEM_ACCENT);
+        assert_eq!(item_look(true, true, true, true).rule, ITEM_ACCENT);
 
-        // The ring is what a player without a pointer has to see, so focus and
-        // press get the full one and hover a thinner one.
-        assert_eq!(rest.ring_width, 0.0);
-        assert_eq!(hovered.ring_width, 1.0);
-        assert_eq!(focused.ring_width, 2.0);
-        assert_eq!(pressed.ring_width, 2.0);
-        assert!(focused.ring.alpha > hovered.ring.alpha);
+        // Nothing is drawn under an item at rest, which is what "no bubbles"
+        // means, and the focus and a press get a rule thick enough to see.
+        assert_eq!(rest.rule_height, 0.0);
+        assert_eq!(primary.rule_height, 0.0);
+        assert!(hovered.rule_height > 0.0);
+        assert!(focused.rule_height > hovered.rule_height);
+        assert!(pressed.rule_height > focused.rule_height);
+        assert!(focused.rule.alpha > hovered.rule.alpha);
 
-        // Legibility: every label clears AA (4.5:1) against its own fill. The
-        // primary pill used to sit at 4.46:1, which is why its fill is darker
-        // than the blue in the concept art.
-        for look in [rest, hovered, focused, pressed, primary] {
-            let ratio = contrast_ratio(look.ink, look.fill);
+        // Legibility: every ink clears AA (4.5:1) against the scrim, which is
+        // what a label sits on now that the fills are gone. That is the scrim's
+        // own colour — the darkest ground the interface has, and where the
+        // reflection behind it is dark. Over the brighter parts of a reflection
+        // the scrim is a curtain of about half opacity or more, and the frame
+        // measurements in the README are taken over a real one.
+        for look in looks {
+            let ratio = contrast_ratio(look.ink, SCRIM_INK);
             assert!(
                 ratio >= 4.5,
-                "{look:?} only reaches {ratio:.2}:1 between its label and its fill"
+                "{look:?} only reaches {ratio:.2}:1 against the scrim"
             );
         }
     }
@@ -2611,7 +3033,7 @@ mod tests {
         // Forward of the arc, facing the viewer, at full size.
         assert_eq!(pos, Vec3::new(0.0, 0.0, SELECT_FORWARD));
         assert_eq!(rot, Quat::IDENTITY);
-        assert_eq!(scale, Vec3::ONE);
+        assert_eq!(scale, Vec3::splat(CASE_SCALE));
 
         // Every other case stays on the arc: the row must not shift when the
         // selection moves, only the one case that stands out of it.
@@ -2644,33 +3066,55 @@ mod tests {
 
     #[test]
     fn a_turned_case_never_cuts_into_its_neighbours() {
-        // A case turned by hand sweeps a circle of its own diagonal around its
-        // centre — wider than the gap between two cases on the arc — so the
-        // selection has to stand in front of the row. At the arc's own depth the
-        // first neighbour's inner corner sat inside that circle and the two
-        // interpenetrated as soon as the case was turned.
+        // A case turned by hand sweeps a circle around its centre, and tilting it
+        // makes that circle much bigger — a case laid over by the full
+        // `DRAG_PITCH_LIMIT` reaches 1.04 m, against the 0.68 m of a case merely
+        // turned — so the turn alone is not enough to test. This sweeps both, a
+        // degree at a time.
         let (hero, _, hero_scale) = case_layout(0.0);
         let (neighbour, neighbour_rot, neighbour_scale) = case_layout(1.0);
         let neighbour_turn = neighbour_rot.to_euler(EulerRot::YXZ).0;
+        let neighbour_half = Vec2::new(CASE_W, CASE_D) * 0.5 * neighbour_scale.x;
+        let neighbour_box = (
+            Vec2::new(neighbour.x, neighbour.z),
+            neighbour_half,
+            neighbour_turn,
+        );
 
-        for step in -180..=180 {
-            let yaw = step as f32 * PI / 180.0;
-            let hero_box = (
-                Vec2::new(hero.x, hero.z),
-                Vec2::new(CASE_W, CASE_D) * 0.5 * hero_scale.x,
-                yaw,
-            );
-            let neighbour_box = (
-                Vec2::new(neighbour.x, neighbour.z),
-                Vec2::new(CASE_W, CASE_D) * 0.5 * neighbour_scale.x,
-                neighbour_turn,
-            );
-            assert!(
-                !boxes_overlap(hero_box, neighbour_box),
-                "turned {:+.0} degrees, the case cuts into its neighbour",
-                yaw.to_degrees()
-            );
+        for yaw_step in -180..=180 {
+            let yaw = yaw_step as f32 * PI / 180.0;
+            for pitch_step in -18..=18 {
+                let pitch = pitch_step as f32 / 18.0 * DRAG_PITCH_LIMIT;
+                // A tilt about a horizontal axis swings the case's height into
+                // its depth, so the footprint spreads front-to-back and not
+                // sideways.
+                let (sin, cos) = pitch.sin_cos();
+                let half = Vec2::new(
+                    CASE_W * 0.5,
+                    CASE_H * 0.5 * sin.abs() + CASE_D * 0.5 * cos.abs(),
+                ) * hero_scale.x;
+                let hero_box = (Vec2::new(hero.x, hero.z), half, yaw);
+
+                assert!(
+                    !boxes_overlap(hero_box, neighbour_box),
+                    "turned {:+.0} degrees and tilted {:+.0}, the case cuts into its neighbour",
+                    yaw.to_degrees(),
+                    pitch.to_degrees()
+                );
+            }
         }
+
+        // Why that holds at every angle: the two cases are further apart than
+        // their half widths add up to, so the X axis separates them whatever the
+        // other axes are doing. It is the ten-metre arc that buys this — at nine
+        // metres the two only separated front-to-back, and the tilt ate that.
+        let neighbour_half_x = neighbour_half.x * neighbour_turn.cos().abs()
+            + neighbour_half.y * neighbour_turn.sin().abs();
+        let gap = (neighbour.x - hero.x).abs() - (CASE_W * 0.5 * hero_scale.x + neighbour_half_x);
+        assert!(
+            gap > 0.25,
+            "only {gap:.2} m of clearance between the selection and its neighbour"
+        );
     }
 
     #[test]
@@ -2689,7 +3133,7 @@ mod tests {
         assert_eq!(left_rot, Quat::from_rotation_y(ARC_STEP));
 
         assert_eq!(right_scale, left_scale);
-        assert!((right_scale.x - (1.0 - SCALE_FALLOFF)).abs() < 1e-6);
+        assert!((right_scale.x - (1.0 - SCALE_FALLOFF) * CASE_SCALE).abs() < 1e-6);
     }
 
     #[test]
@@ -2725,7 +3169,7 @@ mod tests {
                 "offset {offset} wrapped forward: {pos:?}"
             );
             assert!(pos.x.abs() < ARC_RADIUS);
-            assert!(scale.x >= 0.55);
+            assert!(scale.x >= 0.55 * CASE_SCALE);
         }
     }
 
@@ -2771,5 +3215,130 @@ mod tests {
         assert!(text.contains("27"), "got: {text}");
         assert!(text.contains("Fifo"), "got: {text}");
         assert!(text.contains("2560x1440"), "got: {text}");
+    }
+
+    #[test]
+    fn the_glow_is_brightest_in_the_middle_and_clear_at_its_edges() {
+        let image = halo_texture(64);
+        assert_eq!(image.texture_descriptor.size.width, 64);
+        assert_eq!(image.texture_descriptor.size.height, 64);
+        let pixels = image.data.as_chunks::<4>().0;
+        let at = |x: usize, y: usize| pixels[y * 64 + x];
+
+        // Brightest in the middle — where the case itself covers it — so what is
+        // ever seen of this quad is the spill around the case's edges.
+        let centre = at(32, 32);
+        assert!(centre[2] > 200, "the middle is dim: {centre:?}");
+        assert!(
+            centre[2] > centre[0],
+            "the middle should be blue: {centre:?}"
+        );
+
+        // All but nothing at the edge: the falloff reaches exactly zero at a
+        // radius of 1, and that falls between the last pixel and the corner, so
+        // what is left on the boundary is a couple of levels of 255 rather than
+        // nothing. Invisible either way, and the corners are clear outright.
+        for edge in [at(0, 32), at(63, 32), at(32, 0), at(32, 63)] {
+            assert!(edge[2] <= 4, "the glow reaches its edge: {edge:?}");
+        }
+        for corner in [at(0, 0), at(63, 63)] {
+            assert_eq!(
+                corner,
+                [0, 0, 0, 255],
+                "the glow reaches a corner: {corner:?}"
+            );
+        }
+
+        // And it falls the whole way out, never brightening again on the way.
+        let mut previous = 0u8;
+        for x in 0..=32 {
+            let value = at(x, 32)[2];
+            assert!(value >= previous, "the falloff turns back up at x {x}");
+            previous = value;
+        }
+    }
+
+    #[test]
+    fn a_held_direction_waits_then_speeds_up() {
+        // Nothing at all for the first moment, so a tap is one case and no more.
+        assert_eq!(held_scroll_rate(0.0), 0.0);
+        assert_eq!(held_scroll_rate(SCROLL_DELAY - 0.01), 0.0);
+        assert_eq!(held_scroll_rate(SCROLL_DELAY), SCROLL_START_RATE);
+
+        // Then it climbs, never dipping, up to the full rate and no further.
+        let mut previous = SCROLL_START_RATE;
+        for step in 0..=200 {
+            let rate = held_scroll_rate(SCROLL_DELAY + SCROLL_RAMP * step as f32 / 100.0);
+            assert!(rate >= previous - 1e-6, "the ramp dips at step {step}");
+            previous = rate;
+        }
+        assert_eq!(
+            held_scroll_rate(SCROLL_DELAY + SCROLL_RAMP),
+            SCROLL_MAX_RATE
+        );
+        assert_eq!(held_scroll_rate(60.0), SCROLL_MAX_RATE);
+
+        // A direction held for one frame moves nothing through the repeat: the
+        // arrow key's own press is what moves that one case.
+        let mut state = ScrollRepeat::default();
+        assert_eq!(held_scroll_steps(&mut state, 1, 1.0 / 60.0), 0);
+
+        // Held, it moves — and the longer it is held the further it gets, which
+        // is the whole point of the ramp.
+        let frames = |seconds: f32| {
+            let mut state = ScrollRepeat::default();
+            let mut moved = 0;
+            for _ in 0..(seconds * 60.0) as i32 {
+                moved += held_scroll_steps(&mut state, 1, 1.0 / 60.0);
+            }
+            moved
+        };
+        let short = frames(0.6);
+        let long = frames(2.0);
+        assert!(short >= 1, "holding for 0.6 s moved nothing");
+        assert!(long > short * 4, "2 s moved {long}, 0.6 s moved {short}");
+        // Two seconds crosses a twelve-case library at least twice over: 0.35 s
+        // of nothing, then 1.1 s of ramp averaging 16.5/s, then 0.55 s at 26/s.
+        assert!(long >= 25, "two seconds only moved {long} cases");
+
+        // The other way moves the other way, and letting go forgets the timer
+        // rather than banking the ramp up for the next press.
+        let mut state = ScrollRepeat::default();
+        assert!(held_scroll_steps(&mut state, -1, 0.5) < 0);
+        assert_eq!(held_scroll_steps(&mut state, 0, 0.5), 0);
+        assert_eq!(state.held, 0.0);
+        assert_eq!(state.direction, 0);
+    }
+
+    #[test]
+    fn the_wheel_moves_one_case_per_notch() {
+        // A wheel reports lines: one notch up is 1.0, and it goes back through
+        // the library, the way a wheel up does everywhere else.
+        let mut carried = 0.0;
+        assert_eq!(wheel_steps(&mut carried, 1.0), -1);
+        assert_eq!(wheel_steps(&mut carried, -1.0), 1);
+        assert_eq!(carried, 0.0);
+
+        // A touchpad's fractions of a notch add up instead of being discarded.
+        let mut carried = 0.0;
+        assert_eq!(wheel_steps(&mut carried, 0.4), 0);
+        assert_eq!(wheel_steps(&mut carried, 0.4), 0);
+        assert_eq!(wheel_steps(&mut carried, 0.4), -1);
+        assert!(
+            carried > 0.0 && carried < WHEEL_STEP,
+            "the leftover should be kept: {carried}"
+        );
+
+        // However hard the wheel is spun, one frame cannot cross more than a few
+        // cases, and nothing is left banked up to keep the row moving after it.
+        let mut carried = 0.0;
+        assert_eq!(wheel_steps(&mut carried, 500.0), -WHEEL_MAX_STEPS);
+        assert_eq!(carried, 0.0);
+
+        // Nonsense from a driver is ignored rather than panicking on the cast.
+        let mut carried = 0.0;
+        assert_eq!(wheel_steps(&mut carried, f32::NAN), 0);
+        assert_eq!(wheel_steps(&mut carried, f32::INFINITY), 0);
+        assert_eq!(carried, 0.0);
     }
 }

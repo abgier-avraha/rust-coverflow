@@ -14,8 +14,8 @@ WHAT THIS IS
   debug readout (F3) is in monospace.
 
   It opens on the middle of the library, so you start with cases either side of
-  the selection - eleven of the twelve in a 16:9 window, the outermost pair a
-  sliver at the edges of the frame.
+  the selection - seven of the twelve in a 16:9 window, the selection and three
+  either side, which is what the concept art shows.
 
   The row fills the window: widen it, or press F11 for fullscreen, and more of
   the library comes into view.
@@ -38,15 +38,18 @@ HOW TO RUN
   Keep the assets folder next to the exe - that is where it looks first.
 
 CONTROLS
-  Right arrow / D    next game
-  Left  arrow / A    previous game
+  Right arrow / D    next game - hold it down and it starts repeating, speeding up
+  Left  arrow / A    previous game, the same way
+  Mouse wheel        scroll through the library, one game per notch
   Left mouse + drag  turn the selected case - drag sideways to swing its spine
                      and back into view, up and down to tilt it (up leans it
-                     back). The turn is kept until you move to another game.
-  Right stick        same thing on a gamepad, with the same limits and the same
-                     direction: pushing up leans the case back
-  D-pad / left stick next and previous game (in the action row, the d-pad moves
-                     between the buttons instead)
+                     forward, the top of the cover towards you). The turn is kept
+                     until you move to another game.
+  Right stick        the same thing on a gamepad, to the same limits - but pushing
+                     it up leans the case back, the other way from the mouse, and
+                     deliberately so
+  D-pad / left stick next and previous game, repeating while held (in the action
+                     row, the d-pad moves between the buttons instead)
   Tab / Shift+Tab    move between the action buttons
   Enter / Space      press the focused button (it flashes; nothing is wired up)
   F11                fullscreen

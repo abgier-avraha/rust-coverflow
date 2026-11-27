@@ -20,3 +20,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Python bytecode from the measurement scripts.
+__pycache__/

@@ -180,19 +180,46 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
 - [x] **(S)** `scripts/measure_coverflow.py`, which does the same for the row
       itself: the case band, the floor line, how much of the width it fills and
       how wide the selection is
-- [x] **(M)** The coverflow is smaller, matching concept-art/1.png: its cases
-      start 13.8% down the frame and stand on a floor line at 58.7% (band 44.8%
-      of the frame), against 13.5% and 57.2% (43.8%) here. That is what gives the
-      title card and the action row room underneath instead of overlapping them
-- [x] **(M)** Vertically inverted the mouse drag, so dragging up leans a case back
-      and the mouse agrees with the right stick rather than fighting it
-- [x] **(M)** The selected case stands `SELECT_FORWARD` in front of the arc, so a
-      case turned by hand sweeps past its neighbours instead of through them.
-      Swept over every angle in a test
-- [x] **(M)** The row is spread wider (arc radius 4.6 -> 9.0 m, step 0.20 -> 0.14)
-      so it reaches the edges of the frame rather than piling up beside the
-      selection, and shows 11 of the 12 cases in 16:9 — the count in the concept
-      art — instead of all twelve bunched into the middle
+- [x] **(M)** The coverflow is smaller, matching concept-art/1.png: the concept's
+      hero case stands 360 px of 941, or 38.3% of the frame, where a full-size
+      case at this camera distance came out at 42.7%. Cases are therefore set to
+      `CASE_SCALE` (nine tenths of a real one) and the camera sits where the row
+      lands — its floor line 57.6% down the frame against the concept art's 58.7%,
+      the tops of the cases at 20.4% against its own 20.4%. That is what gives the
+      title card and the action row room underneath instead of crowding them
+- [x] **(M)** The mouse drag tilts the other way up from the right stick, on
+      purpose: dragging up leans the case forward, the top towards the viewer,
+      while pushing the stick up leans it back. `dragging_up_leans_the_case_forward`
+      asks the rotation where the case's own up axis ends up rather than trusting
+      a sign
+- [x] **(M)** The selected case stands `SELECT_FORWARD` in front of the arc — and
+      the arc is now wide enough that a case turned *and tilted* by hand cannot
+      reach its neighbour at all: 1.59 m between centres against 1.19 m of
+      combined half widths, so the X axis separates them at any angle. The sweep
+      test used to sweep the turn alone, and passed while a tilted case was going
+      straight through the case beside it
+- [x] **(M)** The row is spread wider (arc radius 4.6 -> 9.0 -> 10.0 m, step 0.20
+      -> 0.14 -> 0.16) so it reaches the edges of the frame, and shows 7 of the 12
+      cases in 16:9 — the selection and three either side — which is the count the
+      concept art's 0.18 spacing gives, instead of eleven
+- [x] **(M)** The action row is bare icon-and-label pairs with a hairline rule
+      between them: no fill, no rounded box ("bubbles"), one 140 x 26 px size for
+      all four, an 18 px icon and a 13 px label on a 156 px pitch, which is the
+      concept art's own 0.122 of the frame width. The widths come from the shipped
+      font: "Add to Favorites" at 13 px Poppins measures 104.9 px
+- [x] **(M)** A glow around the selected case, as the concept art has: a radial
+      emissive gradient on a quad behind it, blended additively (Bevy's
+      `AlphaMode::Add`, which is the one mode that really adds) with a mirrored,
+      dimmer copy in the floor. Measured by rebuilding with the emissive at zero
+      and subtracting: the space above the selection is 8.1 of 255 brighter,
+      peaking at 45, and its reflection 3.0
+- [x] **(M)** The mouse wheel scrolls the library, one case per notch, keeping the
+      fraction of a notch so a touchpad's smaller deltas add up, and capped at
+      three cases a frame
+- [x] **(M)** Held scrolling: arrows, A/D, the d-pad and the left stick all repeat
+      after a third of a second and climb from 7 to 26 steps a second, so two
+      seconds crosses a twelve-case library twice over. Pure state machine
+      (`held_scroll_steps`), so the delay, the ramp and the carry are all tested
 - [x] **(S)** The four action buttons share one size, one icon slot and one gap,
       with procedurally drawn play / details / settings / star icons
 - [x] **(M)** The artwork keeps its colour: 19% of the source scan's chroma had
@@ -209,14 +236,17 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
       transparent-to-dark gradient behind it, and the two dimmest inks lifted,
       the worst case is 4.98:1 (meta) and 5.43:1 (controls hint), both clear of AA
 - [x] **(M)** Hover, focus and press states for the action row: real `Button`s
-      with `Interaction`, an `Outline` focus ring for pad players, Tab/Shift+Tab
-      focus order, Enter/Space press flash, and d-pad down/up to move the focus in
-      and out of the row. One pure `pill_look` decides all four states, and a test
-      holds that they are distinguishable and legible
-- [x] **(S)** The controls hint no longer runs through the Play pill: it sat at
-      the same height as the action row at 1280 wide and overlapped it by
-      169 x 14 px. It now has its own line above the row, at 12 px rather than 15
-- [x] **(S)** Icons drawn at 32 px instead of 64 (they are shown at 20), a
+      with `Interaction`, a rule under the item for the focus ring that a player
+      with a pad and no pointer needs, Tab/Shift+Tab focus order, Enter/Space
+      press flash, and d-pad down/up to move the focus in and out of the row. One
+      pure `item_look` decides all four states, and a test holds that no two of
+      them come out alike and that every ink clears AA against the scrim — the
+      row has no fills left to carry a state, which is the point of the rule
+- [x] **(S)** The controls hint is back in the bottom-left corner. It used to run
+      through the Play action and was moved onto its own line above the row to
+      clear it; the row's own move up the frame leaves that corner clear again, at
+      the interface's 30 px margin and 12 px, against the labels' 13
+- [x] **(S)** Icons drawn at 32 px instead of 64 (they are shown at 18), a
       four-toothed gear and a fatter info mark so the shapes survive the
       downscale, and a smooth sampler instead of Bevy's default nearest filter
 - [x] **(S)** One 30 px margin for the whole interface, instead of 22/26/30/38
@@ -270,7 +300,7 @@ generated glow, with the full title card.
 - [x] **(S)** Environment: **mirror floor** (a mirrored copy of every case under
       a translucent sheet, no SSR needed), **generated glow backdrop**, bloom
 - [~] **(S)** On-screen UI/HUD: badge, library position, title card with genre /
-      players / year, and action pills — **drawn, not yet interactive**. Set in
+      players / year, and a row of four actions — **drawn, not yet interactive**. Set in
       Poppins (`assets/fonts/`, OFL) in regular and bold weights, standing in for
       the GameCube's own rounded UI type
 - [ ] **(S)** Alternative layouts scaffold (configurable view modes):
