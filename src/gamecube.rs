@@ -36,18 +36,19 @@ pub const CASE_D: f32 = 0.14;
 const CORNER_R: f32 = 0.045;
 /// Chamfer running around the front and back faces.
 const EDGE_BEVEL: f32 = 0.022;
-/// Width of the moulded plastic border around the printed sleeve. A GameCube
-/// sleeve panel is 130 mm on a 135 mm case, so this is 2.5 mm.
-pub const ART_BORDER: f32 = 0.025;
 /// The printed cover sits a hair proud of the plastic beneath it.
 const ART_LIFT: f32 = 0.002;
-/// Depth of the shallow recess the cover sits in.
-const POCKET: f32 = 0.004;
 
-/// Height of the moulded grip ridge on the opening (right) edge.
-const GRIP_RIDGE: f32 = 0.022;
-/// Depth of the thumb scallop cut into the right-hand silhouette.
-const GRIP_NOTCH: f32 = 0.040;
+/// How far the printed sleeve is inset from the edge of the case.
+///
+/// Just the chamfer: the sleeve covers the whole flat face and stops where the
+/// chamfer begins. An earlier version inset it by 2.5 mm to match the printed
+/// size of a real sleeve, which left a plastic border all the way round the
+/// front, and sat it in a moulded pocket behind a lip — both read as a cheap
+/// picture frame next to the artwork. There was also a grip ridge and thumb
+/// scallop moulded into the opening edge, which looked like damage at coverflow
+/// distance. All of it is gone.
+const ART_INSET: f32 = EDGE_BEVEL;
 
 /// How far the shrink-wrap film stands off the case.
 ///
@@ -112,21 +113,6 @@ impl WrapUv {
     pub fn front(&self) -> (f32, f32) {
         (self.front_start, 1.0)
     }
-}
-
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// Where the opening grip is, as a 0..1 mask across the front face.
-///
-/// Peaks on the right-hand border and eases out before the top and bottom
-/// corners so the ridge and scallop blend into the case.
-fn grip_mask(p: Vec2) -> f32 {
-    let x = p.x / (CASE_W * 0.5);
-    let y = (p.y / (CASE_H * 0.5)).abs();
-    smoothstep(0.86, 0.97, x) * (1.0 - smoothstep(0.55, 0.92, y))
 }
 
 /// Deterministic wrinkle field used to warp the shrink-wrap. Sums of sines
@@ -290,43 +276,27 @@ impl Builder {
     }
 }
 
-/// The moulded plastic: rounded corners, chamfered faces, a shallow pocket for
-/// the printed cover, and the modelled opening grip on the `+X` edge.
+/// The moulded plastic: a rounded-rectangle profile lofted in Z, so the vertical
+/// corners are rounded and the front and back faces are chamfered.
+///
+/// Both faces are flat and carry nothing but the sleeve, which sits just proud
+/// of them.
 fn build_shell() -> Mesh {
     let hd = CASE_D * 0.5;
     let b = EDGE_BEVEL;
-    let ab = ART_BORDER;
 
-    // (z, inset, how much of the thumb scallop, how much of the grip ridge).
-    // The ridge peaks part-way across the border and falls back to nothing on
-    // either side, which is what makes it read as a moulded lip rather than a
-    // soft swell.
-    let spec = [
-        (-hd, b, 1.0, 0.0),                    // back face, outer edge
-        (-hd + b, 0.0, 1.0, 0.0),              // back shoulder
-        (hd - b, 0.0, 1.0, 0.0),               // front shoulder
-        (hd, b, 1.0, 0.0),                     // front edge of the chamfer
-        (hd, b + (ab - b) * 0.30, 0.95, 0.35), // rising into the ridge
-        (hd, b + (ab - b) * 0.62, 0.75, 1.0),  // crest of the grip ridge
-        (hd, b + (ab - b) * 0.85, 0.45, 0.25),
-        (hd, ab, 0.20, 0.0),         // inner edge of the border
-        (hd - POCKET, ab, 0.0, 0.0), // floor of the cover pocket
-    ];
+    // (z, inset). The two middle rings are the straight walls, the outer two
+    // are the edges of the chamfer, so each face is the case size less the
+    // bevel — exactly what the sleeve covers.
+    let spec = [(-hd, b), (-hd + b, 0.0), (hd - b, 0.0), (hd, b)];
 
     let mut builder = Builder::default();
     let rings: Vec<Vec<u32>> = spec
         .iter()
-        .map(|&(z, inset, notch, ridge)| {
+        .map(|&(z, inset)| {
             let points: Vec<Vec3> = outline(CASE_W, CASE_H, CORNER_R, inset)
                 .into_iter()
-                .map(|p| {
-                    let m = grip_mask(p);
-                    Vec3::new(
-                        p.x - GRIP_NOTCH * notch * m,
-                        p.y,
-                        z + GRIP_RIDGE * ridge * m,
-                    )
-                })
+                .map(|p| Vec3::new(p.x, p.y, z))
                 .collect();
             builder.ring(&points)
         })
@@ -335,8 +305,9 @@ fn build_shell() -> Mesh {
     for pair in rings.windows(2) {
         builder.loft(&pair[0], &pair[1]);
     }
+    let last = rings.len() - 1;
     builder.cap(&rings[0], Vec3::new(0.0, 0.0, -hd), false);
-    builder.cap(&rings[8], Vec3::new(0.0, 0.0, hd - POCKET), true);
+    builder.cap(&rings[last], Vec3::new(0.0, 0.0, hd), true);
 
     builder.build()
 }
@@ -426,8 +397,8 @@ fn spine_panel(builder: &mut Builder, (u0, u1): (f32, f32)) {
     }
     let total = travelled[3];
 
-    let y0 = -(CASE_H * 0.5 - ART_BORDER);
-    let y1 = CASE_H * 0.5 - ART_BORDER;
+    let y0 = -(CASE_H * 0.5 - ART_INSET);
+    let y1 = CASE_H * 0.5 - ART_INSET;
 
     let mut columns = Vec::with_capacity(profile.len());
     for (i, (point, normal)) in profile.iter().enumerate() {
@@ -448,13 +419,15 @@ fn spine_panel(builder: &mut Builder, (u0, u1): (f32, f32)) {
 fn build_art(uv: WrapUv) -> Mesh {
     let mut builder = Builder::default();
 
-    let w = CASE_W - 2.0 * ART_BORDER;
-    let h = CASE_H - 2.0 * ART_BORDER;
-    let r = (CORNER_R - ART_BORDER).max(0.0);
+    // Exactly the flat face of the shell: the case size less the chamfer, and
+    // the same corner radius, because insetting a rounded rectangle leaves its
+    // radius alone. Anything smaller would show plastic around the artwork.
+    let w = CASE_W - 2.0 * ART_INSET;
+    let h = CASE_H - 2.0 * ART_INSET;
+    let r = CORNER_R;
 
-    // The front panel drops into the moulded pocket; the back face is flat, so
-    // its panel has to sit just proud of it or the shell would hide it.
-    let front_z = CASE_D * 0.5 - POCKET + ART_LIFT;
+    // Both faces of the shell are flat, so both panels sit just proud of them.
+    let front_z = CASE_D * 0.5 + ART_LIFT;
     let back_z = -(CASE_D * 0.5 + ART_LIFT);
 
     panel_grid(&mut builder, w, h, r, front_z, true, uv.front());
@@ -474,11 +447,9 @@ fn wrap_offset(p: Vec2, hw: f32, hh: f32, seed: f32) -> f32 {
 
 /// Height of the film at `p`, for the front (`face = 1.0`) or back (`-1.0`).
 fn wrap_z(p: Vec2, hw: f32, hh: f32, base_z: f32, face: f32, puff: f32, seed: f32) -> f32 {
-    let mut d = WRAP_PILLOW * puff + wrap_offset(p, hw, hh, seed);
-    if face > 0.0 {
-        // The film has to stretch over the moulded grip ridge.
-        d += GRIP_RIDGE * grip_mask(p);
-    }
+    // Both faces are flat now that the pocket, the lip and the grip have gone,
+    // so this is just the pillow and the wrinkles.
+    let d = WRAP_PILLOW * puff + wrap_offset(p, hw, hh, seed);
     base_z + face * d
 }
 
@@ -625,7 +596,7 @@ mod tests {
 
     #[test]
     fn outline_point_count_is_inset_independent() {
-        for inset in [-WRAP_GAP, 0.0, EDGE_BEVEL, ART_BORDER, 0.05] {
+        for inset in [-WRAP_GAP, 0.0, EDGE_BEVEL, 2.0 * EDGE_BEVEL, 0.05] {
             let points = outline(CASE_W, CASE_H, CORNER_R, inset);
             assert_eq!(points.len(), OUTLINE_POINTS, "inset {inset}");
         }
@@ -649,36 +620,51 @@ mod tests {
         assert!((tallest - CASE_H * 0.5).abs() < 1e-5);
     }
 
+    /// The sleeve has to cover the whole flat face, and the plastic behind it
+    /// has to be flat: no border, no pocket lip and no grip relief.
     #[test]
-    fn grip_relief_is_on_the_opening_edge_only() {
-        assert_eq!(grip_mask(Vec2::new(-CASE_W * 0.5, 0.0)), 0.0);
-        assert!(grip_mask(Vec2::new(CASE_W * 0.5, 0.0)) > 0.9);
-        // It has to fade out before the corners.
-        assert!(grip_mask(Vec2::new(CASE_W * 0.5, CASE_H * 0.5)) < 0.05);
-    }
+    fn the_sleeve_covers_the_whole_face_and_the_plastic_stays_flat() {
+        let face_half_w = CASE_W * 0.5 - EDGE_BEVEL;
+        let face_half_h = CASE_H * 0.5 - EDGE_BEVEL;
+        let hd = CASE_D * 0.5;
 
-    #[test]
-    fn opening_edge_is_scalloped_but_the_ends_are_not() {
-        let shell = build_shell();
-        let points = positions(&shell);
-
-        // The straight walls sit at |z| = half thickness - bevel, so looking at
-        // |z| < 0.06 picks them out and ignores the front and back faces.
-        let middle = points
-            .iter()
-            .filter(|p| p[2].abs() < 0.06 && p[1].abs() < 0.05)
-            .map(|p| p[0])
-            .fold(f32::MIN, f32::max);
-        let near_end = points
-            .iter()
-            .filter(|p| p[2].abs() < 0.06 && p[1].abs() > 0.85)
-            .map(|p| p[0])
-            .fold(f32::MIN, f32::max);
-
+        let shell = positions(&build_shell());
+        // The front-most plastic is the flat face itself: a grip ridge used to
+        // stand out past this, which is what made the edge look damaged.
+        let front = shell.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
         assert!(
-            near_end > middle + GRIP_NOTCH * 0.5,
-            "grip scallop missing: middle = {middle}, near_end = {near_end}"
+            (front - hd).abs() < 1e-6,
+            "the front of the case must be a flat face at {hd}, got {front}"
         );
+        let back = shell.iter().map(|p| p[2]).fold(f32::MAX, f32::min);
+        assert!((back + hd).abs() < 1e-6, "got {back}");
+
+        let art = positions(&build_art(WrapUv::FALLBACK));
+        // Each panel lies flat on its own plane; the spine strip does not, and
+        // it deliberately reaches the silhouette, so select by plane.
+        let on_plane = |plane: f32| {
+            art.iter()
+                .filter(move |p| (p[2] - plane).abs() < 1e-6)
+                .copied()
+        };
+
+        for plane in [hd + ART_LIFT, -(hd + ART_LIFT)] {
+            let widest = on_plane(plane).map(|p| p[0].abs()).fold(f32::MIN, f32::max);
+            let tallest = on_plane(plane).map(|p| p[1].abs()).fold(f32::MIN, f32::max);
+            assert!(
+                (widest - face_half_w).abs() < 1e-4,
+                "the sleeve must reach the edge of the face ({face_half_w}), got {widest}"
+            );
+            assert!((tallest - face_half_h).abs() < 1e-4, "got {tallest}");
+        }
+
+        // And sits proud of the plastic rather than level with it.
+        let proudest = art
+            .iter()
+            .filter(|p| p[2] > 0.0)
+            .map(|p| p[2])
+            .fold(f32::MIN, f32::max);
+        assert!((proudest - (hd + ART_LIFT)).abs() < 1e-6, "got {proudest}");
     }
 
     #[test]
@@ -705,11 +691,13 @@ mod tests {
 
         // Only the back panel: the spine strip also has vertices at negative Z,
         // but it sits out at the far -X edge.
-        let half_width = (CASE_W - 2.0 * ART_BORDER) * 0.5;
+        let half_width = (CASE_W - 2.0 * ART_INSET) * 0.5;
         let back = points
             .iter()
             .zip(&directions)
-            .filter(|(p, _)| p[2] < -CASE_D * 0.5 + POCKET && p[0].abs() < half_width + 1e-4);
+            // Anything behind the mid-plane and away from the spine strip at the
+            // far -X edge belongs to the back panel.
+            .filter(|(p, _)| p[2] < -CASE_D * 0.5 && p[0].abs() < half_width + 1e-4);
 
         let mut count = 0;
         for (point, normal) in back {

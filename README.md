@@ -116,19 +116,21 @@ every dimension is a constant at the top of the file. Real GameCube inserts are
 `1.35 x 1.90 x 0.14`.
 
 * **Shell** — a rounded-rectangle profile lofted in Z, so the vertical corners
-  are rounded and the front and back faces are chamfered. The printed cover
-  sits in a shallow pocket with a moulded lip around it.
-* **Grip relief** — on the `+X` edge (the opening edge, opposite the spine): a
-  thumb scallop cut into the silhouette plus a raised ridge across the plastic
-  border. Both are driven by one `grip_mask` field, so they fade out before the
-  corners instead of ending in a step.
-* **Artwork** — one wrap-around sleeve mesh holding all three printed faces. The
-  front and back are grids clamped into a rounded rectangle (which gives the
-  artwork rounded corners without a boolean intersection); the spine is a strip
-  that follows the case's left-hand profile out over the chamfers, so the sleeve
-  reads as continuous around the opening edge. A short sidecar,
-  `wrap.uv`, says where each panel starts in the texture, so the renderer does
-  not hard-code any pixel offsets.
+  are rounded and the front and back faces are chamfered. Both faces are flat.
+  Earlier versions moulded a pocket for the cover, a lip around it and a grip
+  relief into the opening edge; seen at coverflow distance the first two read as
+  a cheap picture frame around the artwork and the third as damage, so all three
+  are gone.
+* **Artwork** — one wrap-around sleeve mesh holding all three printed faces,
+  inset by the chamfer and nothing more, so the sleeve covers the whole flat
+  face and no plastic shows around it. The front and back are grids clamped into
+  a rounded rectangle (which gives the artwork rounded corners without a boolean
+  intersection) — insetting a rounded rectangle leaves its corner radius alone,
+  which is what lets the panels match the face exactly. The spine is a strip that
+  follows the case's left-hand profile out over the chamfers, so the sleeve reads
+  as continuous around the opening edge. A short sidecar, `wrap.uv`, says where
+  each panel starts in the texture, so the renderer does not hard-code any pixel
+  offsets.
 * **Shrink-wrap** — two subdivided, wrinkled faces stitched to a rim that is
   derived from the faces' own boundary, so the film is watertight and overhangs
   the case slightly. Wrinkles come from a deterministic sum-of-sines field
@@ -136,8 +138,8 @@ every dimension is a constant at the top of the file. Real GameCube inserts are
   the corners where real film folds.
 
 Geometry is covered by unit tests (winding direction, inset-independent point
-counts, the scallop actually being cut, the film overhanging the case, and every
-mesh having consistent attributes).
+counts, the sleeve covering the whole face with the plastic behind it flat, the
+film overhanging the case, and every mesh having consistent attributes).
 
 ## Presentation
 
@@ -168,6 +170,23 @@ The look follows `concept-art/1.png`:
   `Game`) and four action pills. Every dynamic piece goes through the `HudPart`
   enum, so one system updates all of it. The pills are decoration: nothing is
   wired up yet.
+
+### Menu typeface
+
+The HUD is set in **Poppins**, in `assets/fonts/`. It is a geometric sans whose
+circular letterforms sit closest to the GameCube's rounded UI type among the
+free families that ship separate regular and bold weights — Quicksand is the
+nearer match in style, but it only ships as a variable font, which Bevy would
+render at a single weight. Both files are SIL Open Font License, so they are
+committed beside their licence text rather than fetched, and
+`scripts/package-windows.sh` copies them out with the sleeves. To use another
+typeface, drop a TTF or OTF into `assets/fonts/` and point `FONT_REGULAR` /
+`FONT_BOLD` at it.
+
+Text is not the only thing that moves smoothly: a case eases towards wherever
+the drag or the stick puts it (`SETTLE_RATE`, raised to `DRAG_SETTLE_RATE` while
+the mouse button is held), so the turn glides instead of snapping onto every
+input event.
 
 ## Box art
 
@@ -233,6 +252,9 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | `→` / `D` | Scroll right (next game) |
 | `←` / `A` | Scroll left (previous game) |
 | Left mouse + drag | Turn the selected case: sideways to swing its spine and back into view, up and down to tilt it. The turn is kept until another case is selected, and is clamped to half a turn each way |
+| Right stick | Turn the selected case, the same way and to the same limits as the drag |
+| D-pad left/right | Scroll (one step per press) |
+| Left stick | Scroll (one step per push past the deadzone) |
 | `F3` | Toggle the debug overlay |
 | `--capture [secs]` | CLI flag: save a frame to `shot.png` (next to the exe) and print the frame rate once a second |
 | `--assets <dir>` | CLI flag: use a different assets root |
@@ -261,7 +283,8 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 29 tests: geometry, coverflow layout, drag maths, asset lookup
+cargo test-host   # 32 tests: geometry, coverflow layout, drag and stick maths,
+                  #            frame-rate independence, asset lookup
 cargo lint        # clippy against the Windows target, and it is expected to be clean
 cargo fmt
 ```
@@ -281,10 +304,13 @@ Two modules:
 - `rotate_selected_case` turns the selected case from cursor movement while the
   left button is held, folding it into the `CoverRotation` resource. `drag_by`
   and `rotation` are pure and unit-tested, clamps included.
+- `gamepad_input` reads the first connected pad: the d-pad and left stick scroll
+  the library, the right stick turns the selected case. Its deadzone and
+  rescaling live in the pure `stick_axis` / `stick_direction`.
 - `layout_cases` smooths each case towards its target transform, supplied by the
   pure `case_layout` helper (unit-tested), adding the hand-turned rotation on top
-  for the selected case. While a case is actually being dragged it snaps instead
-  of easing, so it tracks the cursor exactly.
+  for the selected case. The easing goes through the pure `smoothing_factor`,
+  which is frame-rate independent by construction.
 - `update_hud` shows the current title and index.
 - `toggle_debug_overlay` / `update_debug_overlay` drive the F3 overlay, formatting
   its text through the pure, unit-tested `format_debug_text`.
@@ -296,9 +322,10 @@ Two modules:
 which builds the shell and film meshes once and one sleeve mesh per game.
 
 Tunable knobs: the constants at the top of both files — `GAMES`, `ARC_STEP`,
-`ARC_RADIUS`, `ARC_MAX_ANGLE`, `ARC_RECEDE`, `SCALE_FALLOFF` and the `DRAG_*`
-sensitivities in `main.rs`; `CASE_W/H/D`, `CORNER_R`, `EDGE_BEVEL`, `ART_BORDER`,
-`GRIP_RIDGE`, `GRIP_NOTCH`, `WRAP_*` and the grid resolutions in `gamecube.rs`.
+`ARC_RADIUS`, `ARC_MAX_ANGLE`, `ARC_RECEDE`, `SCALE_FALLOFF`, the `DRAG_*`
+sensitivities, `SETTLE_RATE` / `DRAG_SETTLE_RATE` and the `STICK_*` values in
+`main.rs`; `CASE_W/H/D`, `CORNER_R`, `EDGE_BEVEL`, `ART_INSET`, `WRAP_*` and the
+grid resolutions in `gamecube.rs`.
 
 ## Toolchain
 

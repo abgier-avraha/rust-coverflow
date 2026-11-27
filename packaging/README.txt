@@ -31,6 +31,8 @@ CONTROLS
   Left mouse + drag  turn the selected case - drag sideways to swing its spine
                      and back into view, up and down to tilt it. The turn is
                      kept until you move to another game.
+  Right stick        same thing on a gamepad
+  D-pad / left stick next and previous game
   F3                 toggle the debug overlay
 
   rust-coverflow.exe --capture 3
@@ -60,6 +62,12 @@ LAYOUT
   There is one folder per game, twelve in all. The folder names are in
   src/main.rs in the GAMES list; keep the assets folder next to the exe and
   everything is found automatically.
+
+  assets/fonts/Poppins-Regular.ttf, Poppins-Bold.ttf
+                                        the menu typeface, with its licence
+                                        (OFL.txt). Poppins is SIL Open Font
+                                        License, so it ships with the build
+                                        rather than being downloaded.
 
 ABOUT THE ARTWORK
   The twelve sleeves are real scans of American GameCube box art, used here for

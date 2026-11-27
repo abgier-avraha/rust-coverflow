@@ -46,6 +46,16 @@ else
     echo "         run ./scripts/fetch_test_art.sh first, or the cases render blank" >&2
 fi
 
+# The menu typeface is small, freely licensed and part of the repository, so it
+# ships with the build rather than being fetched.
+fonts="$root/assets/fonts"
+if [ -d "$fonts" ]; then
+    mkdir -p "$dist/assets"
+    cp -r "$fonts" "$dist/assets/"
+else
+    echo "warning: no fonts at $fonts - the HUD would have no typeface" >&2
+fi
+
 if [ -n "$windows_dest" ] && [ -d "$(dirname "$windows_dest")" ]; then
     echo "==> copying to $windows_dest"
     rm -rf "$windows_dest"

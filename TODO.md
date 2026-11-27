@@ -125,8 +125,11 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
       **rounded edges/bevels**
 - [x] **(M)** Separate meshes/materials for **plastic shell** vs **printed
       insert**
-- [x] **(M)** Modelled **opening relief** on the right edge: a thumb scallop in
-      the silhouette plus a raised moulded grip ridge
+- [x] **(M)** Opening relief modelled, then **removed on review**: the thumb
+      scallop and grip ridge read as damage at coverflow distance, and the
+      plastic border and pocket around the front read as a picture frame around
+      the artwork. The sleeve now covers the whole flat face and both faces are
+      bare, with a test to keep them that way
 - [~] **(M)** Artwork maps: `front`, `spine` and `back` now arrive as a single
       **wrap-around sleeve**; the **normal / roughness / AO** maps are still
       missing (the sleeve is diffuse only)
@@ -182,20 +185,27 @@ generated glow, with the full title card.
       smoothing of position, rotation and scale
 - [x] **(M)** **12-game coverflow** (milestone step 3); a local DB still to come
 - [x] **(M)** Keyboard navigation (milestone step 6)
-- [ ] **(M)** Gamepad/controller navigation (milestone step 6), incl. dead
-      zones, repeat rate, and focus/selection semantics
+- [~] **(M)** Gamepad/controller navigation (milestone step 6): the d-pad and
+      left stick scroll (one step per push, centre slop removed by the pure
+      `stick_axis`), and the right stick turns the selected case. **Still to
+      do:** auto-repeat while a direction is held, and focus/selection semantics
+      beyond a single cursor
 - [x] **(M)** Selection animations (milestone step 5): pull-forward, scale,
       tilt and an emissive lift on the selected sleeve
 - [x] **(M)** **Turn the selected case by hand** (`CoverRotation`,
-      `rotate_selected_case`): hold the left mouse button and drag sideways to
-      swing the spine and back into view, up and down to tilt. Clamped to half a
-      turn each way, kept until another case is selected, and the floor
-      reflection mirrors it
+      `rotate_selected_case`, `gamepad_input`): hold the left mouse button and
+      drag, or push the right stick, to swing the spine and back into view and to
+      tilt. Both inputs share `turn_by`, clamped to half a turn each way, kept
+      until another case is selected, and mirrored in the floor reflection.
+      Eased through the pure `smoothing_factor` rather than snapped, so the turn
+      is smooth and frame-rate independent
 - [x] **(M)** Depth/ordering correctness (z-sorting, override materials)
 - [x] **(S)** Environment: **mirror floor** (a mirrored copy of every case under
       a translucent sheet, no SSR needed), **generated glow backdrop**, bloom
 - [~] **(S)** On-screen UI/HUD: badge, library position, title card with genre /
-      players / year, and action pills — **drawn, not yet interactive**
+      players / year, and action pills — **drawn, not yet interactive**. Set in
+      Poppins (`assets/fonts/`, OFL) in regular and bold weights, standing in for
+      the GameCube's own rounded UI type
 - [ ] **(S)** Alternative layouts scaffold (configurable view modes):
       - [ ] Straight shelving
       - [ ] Grid / wall

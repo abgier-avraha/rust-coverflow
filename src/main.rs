@@ -23,6 +23,7 @@ use bevy::diagnostic::{
 };
 use bevy::ecs::entity::Entities;
 use bevy::image::{ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
+use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
 use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
@@ -136,6 +137,17 @@ const SLEEVE_FILE: &str = "wrap.jpg";
 /// The sidecar saying where each panel sits in that sleeve.
 const SLEEVE_UV_FILE: &str = "wrap.uv";
 
+/// The menu typeface, relative to `assets/`.
+///
+/// Poppins is a geometric sans whose circular letterforms sit closest to the
+/// GameCube's rounded UI type of the free families that ship separate weights
+/// (Quicksand is the nearest match in style, but only ships as a variable font,
+/// which Bevy would render at one weight). Both files are SIL Open Font
+/// License, so they live in the repository beside their licence text, and the
+/// packaging script copies them out with the sleeves.
+const FONT_REGULAR: &str = "fonts/Poppins-Regular.ttf";
+const FONT_BOLD: &str = "fonts/Poppins-Bold.ttf";
+
 /// Radians of turn per pixel of horizontal drag: half a turn takes about 420
 /// pixels, roughly a third of the window.
 const DRAG_YAW_PER_PIXEL: f32 = PI / 420.0;
@@ -143,6 +155,22 @@ const DRAG_YAW_PER_PIXEL: f32 = PI / 420.0;
 const DRAG_PITCH_PER_PIXEL: f32 = PI / 900.0;
 /// How far a case may be tilted up or down, in radians.
 const DRAG_PITCH_LIMIT: f32 = 0.9;
+
+/// How quickly a case settles into place, in e-folds per second: the fraction of
+/// the remaining distance covered each frame is `1 - e^(-rate * dt)`, so the
+/// motion is identical at any frame rate.
+const SETTLE_RATE: f32 = 10.0;
+/// The same, while a case is being turned by hand. Faster than [`SETTLE_RATE`]
+/// so the case does not trail the cursor, but still eased — snapping it exactly
+/// onto every mouse delta made the turn feel notchy.
+const DRAG_SETTLE_RATE: f32 = 20.0;
+
+/// How far a stick must be pushed before it counts as a push at all.
+const STICK_DEADZONE: f32 = 0.5;
+/// Radians per second of turn at full right-stick deflection.
+const STICK_TURN_RATE: f32 = 2.4;
+/// Radians per second of tilt at full right-stick deflection.
+const STICK_TILT_RATE: f32 = 1.5;
 
 /// Asset-server path of one game's sleeve.
 fn sleeve_asset(game: &Game) -> String {
@@ -192,13 +220,21 @@ struct CoverRotation {
 impl CoverRotation {
     /// Fold one frame of cursor movement in.
     fn drag_by(&mut self, delta: Vec2) {
+        self.turn_by(
+            delta.x * DRAG_YAW_PER_PIXEL,
+            // Screen Y grows downwards, so dragging up has to raise the top edge
+            // towards the viewer instead of lowering it.
+            -delta.y * DRAG_PITCH_PER_PIXEL,
+        );
+    }
+
+    /// Turn by an angle, whatever the input: a drag arrives as pixels, a stick
+    /// as an angle per frame.
+    fn turn_by(&mut self, yaw: f32, pitch: f32) {
         // Clamped to half a turn each way: enough to inspect any face, not
         // enough to spin the case past its own back and lose the front.
-        self.yaw = (self.yaw + delta.x * DRAG_YAW_PER_PIXEL).clamp(-PI, PI);
-        // Screen Y grows downwards, so dragging up should raise the top edge
-        // towards the viewer.
-        self.pitch = (self.pitch - delta.y * DRAG_PITCH_PER_PIXEL)
-            .clamp(-DRAG_PITCH_LIMIT, DRAG_PITCH_LIMIT);
+        self.yaw = (self.yaw + yaw).clamp(-PI, PI);
+        self.pitch = (self.pitch + pitch).clamp(-DRAG_PITCH_LIMIT, DRAG_PITCH_LIMIT);
     }
 
     /// The rotation to add on top of the case's coverflow pose.
@@ -244,9 +280,12 @@ OPTIONS:
 
 CONTROLS:
     Left / A, Right / D  Scroll through the library.
+    D-pad / left stick   Scroll through the library, on a gamepad.
     Left mouse + drag    Turn the selected case: sideways to swing its spine and
                          back into view, up and down to tilt it. The turn is kept
                          until another case is selected.
+    Right stick          Turn the selected case, the same way and to the same
+                         limits as the drag.
     F3                   Toggle the debug overlay.
 ";
 
@@ -524,6 +563,7 @@ fn main() {
         Update,
         (
             scroll_input,
+            gamepad_input,
             // Both turn the selected case, and `layout_cases` has to see the
             // result in the same frame or the drag lags a frame behind.
             rotate_selected_case,
@@ -724,6 +764,10 @@ fn setup(
 
     // ---------------- HUD, laid out after the concept art ----------------
 
+    // The menu typeface, loaded once and cloned into every text bundle below.
+    let body = asset_server.load(FONT_REGULAR);
+    let heading = asset_server.load(FONT_BOLD);
+
     // Platform badge, top-left.
     commands
         .spawn((
@@ -743,6 +787,7 @@ fn setup(
             badge.spawn((
                 Text::new("NINTENDO"),
                 TextFont {
+                    font: body.clone(),
                     font_size: 12.0,
                     ..default()
                 },
@@ -751,6 +796,7 @@ fn setup(
             badge.spawn((
                 Text::new("GameCube"),
                 TextFont {
+                    font: body.clone(),
                     font_size: 25.0,
                     ..default()
                 },
@@ -762,6 +808,7 @@ fn setup(
     commands.spawn((
         Text::new(""),
         TextFont {
+            font: body.clone(),
             font_size: 20.0,
             ..default()
         },
@@ -790,6 +837,7 @@ fn setup(
             panel.spawn((
                 Text::new(""),
                 TextFont {
+                    font: heading.clone(),
                     font_size: 40.0,
                     ..default()
                 },
@@ -799,6 +847,7 @@ fn setup(
             panel.spawn((
                 Text::new(""),
                 TextFont {
+                    font: body.clone(),
                     font_size: 17.0,
                     ..default()
                 },
@@ -840,6 +889,7 @@ fn setup(
                             pill.spawn((
                                 Text::new(label),
                                 TextFont {
+                                    font: body.clone(),
                                     font_size: 18.0,
                                     ..default()
                                 },
@@ -852,8 +902,9 @@ fn setup(
 
     // Controls reminder, bottom-left.
     commands.spawn((
-        Text::new("Arrows / A D   scroll        F3   debug"),
+        Text::new("Arrows / A D  scroll     Drag or right stick  turn     F3  debug"),
         TextFont {
+            font: body.clone(),
             font_size: 15.0,
             ..default()
         },
@@ -870,6 +921,7 @@ fn setup(
     commands.spawn((
         Text::new(""),
         TextFont {
+            font: body.clone(),
             font_size: 15.0,
             ..default()
         },
@@ -1001,6 +1053,98 @@ fn scroll_input(keys: Res<ButtonInput<KeyCode>>, mut selection: ResMut<Selection
     }
 }
 
+/// Gamepad input: the d-pad and left stick scroll the library, the right stick
+/// turns the selected case.
+///
+/// The first connected pad wins — merging two players into one coverflow has no
+/// sensible meaning.
+fn gamepad_input(
+    time: Res<Time>,
+    gamepads: Query<&Gamepad>,
+    mut selection: ResMut<Selection>,
+    mut cover: ResMut<CoverRotation>,
+    mut pushed: Local<i32>,
+) {
+    let Some(pad) = gamepads.iter().next() else {
+        return;
+    };
+
+    // One step per push, like the arrow keys, rather than a repeat: the stick
+    // has to come back through the deadzone before it steps again.
+    let direction = stick_direction(
+        pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0),
+        STICK_DEADZONE,
+    );
+    let mut step = 0;
+    if direction != 0 && direction != *pushed {
+        step += direction;
+    }
+    *pushed = direction;
+
+    if pad.just_pressed(GamepadButton::DPadRight) {
+        step += 1;
+    }
+    if pad.just_pressed(GamepadButton::DPadLeft) {
+        step -= 1;
+    }
+    if step != 0 {
+        selection.index = stepped_index(selection.index, step, CASE_COUNT);
+    }
+
+    // The right stick turns the case continuously, in radians per second. Up on
+    // a stick is positive, so pushing up tilts the top towards the viewer, the
+    // same way dragging up does.
+    let dt = time.delta_secs();
+    cover.turn_by(
+        stick_axis(
+            pad.get(GamepadAxis::RightStickX).unwrap_or(0.0),
+            STICK_DEADZONE,
+        ) * STICK_TURN_RATE
+            * dt,
+        stick_axis(
+            pad.get(GamepadAxis::RightStickY).unwrap_or(0.0),
+            STICK_DEADZONE,
+        ) * STICK_TILT_RATE
+            * dt,
+    );
+}
+
+/// A stick axis with its centre slop removed.
+///
+/// The leftover travel is rescaled, so the response still starts from zero:
+/// without that the case would jump into motion the moment the stick left the
+/// deadzone.
+fn stick_axis(value: f32, deadzone: f32) -> f32 {
+    let magnitude = value.abs();
+    if magnitude <= deadzone || deadzone >= 1.0 {
+        0.0
+    } else {
+        (magnitude - deadzone) / (1.0 - deadzone) * value.signum()
+    }
+}
+
+/// Which way a stick is being pushed once it is past the deadzone: -1, 0 or 1.
+/// Pure, so the deadzone can be tested without a gamepad to hand.
+fn stick_direction(value: f32, deadzone: f32) -> i32 {
+    let pushed = stick_axis(value, deadzone);
+    if pushed > 0.0 {
+        1
+    } else if pushed < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+/// Frame-rate independent factor for easing towards a target.
+///
+/// Exponential decay composes: easing by `f(rate, dt / 2)` twice lands exactly
+/// where easing by `f(rate, dt)` once does, so an animation looks the same at
+/// 30, 60 or 240 fps. Pure, so the property can be tested.
+fn smoothing_factor(rate: f32, dt: f32) -> f32 {
+    1.0 - (-rate * dt).exp()
+}
+
 /// Pure step function for horizontal navigation: move `current` by `delta`,
 /// clamped to `0..CASE_COUNT`. Kept separate from the ECS system so it can be
 /// unit-tested without spinning up an App (or a GPU).
@@ -1089,9 +1233,6 @@ fn layout_cases(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut query: Query<(&CaseItem, &mut Transform)>,
 ) {
-    // Frame-rate independent exponential smoothing.
-    let smoothing = 1.0 - (-10.0 * time.delta_secs()).exp();
-
     for (case, mut transform) in &mut query {
         let chosen = case.index == selection.index;
         let offset = case.index as f32 - selection.index as f32;
@@ -1108,13 +1249,14 @@ fn layout_cases(
             (position, rotation, scale)
         };
 
-        // A case being dragged has to follow the cursor exactly; easing towards
-        // the target would leave it a beat behind the mouse.
-        let t = if chosen && cover.dragging {
-            1.0
+        // A case being turned by hand still eases, just faster: this is what
+        // keeps the turn smooth instead of tracking every mouse delta exactly.
+        let rate = if chosen && cover.dragging {
+            DRAG_SETTLE_RATE
         } else {
-            smoothing
+            SETTLE_RATE
         };
+        let t = smoothing_factor(rate, time.delta_secs());
 
         transform.translation = transform.translation.lerp(target_pos, t);
         transform.rotation = transform.rotation.slerp(target_rot, t);
@@ -1406,6 +1548,72 @@ mod tests {
 
         cover.reset();
         assert_eq!((cover.yaw, cover.pitch), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_stick_ignores_its_centre_slop_and_scales_what_is_left() {
+        // Inside the deadzone is nothing at all, on either side.
+        for value in [0.0, 0.2, -0.49, STICK_DEADZONE, -STICK_DEADZONE] {
+            assert_eq!(stick_axis(value, STICK_DEADZONE), 0.0, "at {value}");
+        }
+
+        // Past it the response starts from zero and only reaches full at the
+        // stop, so nothing jumps the moment the stick leaves the deadzone.
+        assert!(stick_axis(0.51, STICK_DEADZONE) < 0.05);
+        assert!(stick_axis(1.0, STICK_DEADZONE) > 0.99);
+        assert!(stick_axis(-1.0, STICK_DEADZONE) < -0.99);
+
+        // A degenerate deadzone cannot divide by zero, or pass anything on.
+        assert_eq!(stick_axis(1.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn a_stick_only_counts_as_a_push_past_the_deadzone() {
+        assert_eq!(stick_direction(0.0, STICK_DEADZONE), 0);
+        assert_eq!(stick_direction(0.4, STICK_DEADZONE), 0);
+        assert_eq!(stick_direction(-0.4, STICK_DEADZONE), 0);
+        assert_eq!(stick_direction(0.9, STICK_DEADZONE), 1);
+        assert_eq!(stick_direction(-0.9, STICK_DEADZONE), -1);
+    }
+
+    #[test]
+    fn the_right_stick_turns_the_case_the_way_a_drag_does() {
+        let mut cover = CoverRotation::default();
+
+        // A full push held for a second turns it by the whole settle rate.
+        cover.turn_by(STICK_TURN_RATE, 0.0);
+        assert!(
+            (cover.yaw - STICK_TURN_RATE).abs() < 1e-5,
+            "got {}",
+            cover.yaw
+        );
+
+        // Pushing the stick up tilts the top towards the viewer, which is the
+        // same sign as dragging up.
+        cover.turn_by(0.0, STICK_TILT_RATE * 0.1);
+        assert!(cover.pitch > 0.0, "got {}", cover.pitch);
+
+        // And it stops at the same limits the mouse does.
+        cover.turn_by(100.0, 100.0);
+        assert_eq!(cover.yaw, PI);
+        assert_eq!(cover.pitch, DRAG_PITCH_LIMIT);
+    }
+
+    #[test]
+    fn the_same_time_settles_the_same_amount_at_any_frame_rate() {
+        let dt = 0.02;
+        let once = smoothing_factor(SETTLE_RATE, dt);
+        // Two half-length frames land exactly where one whole frame does: that
+        // is what makes the motion frame-rate independent.
+        let twice = 1.0 - (1.0 - smoothing_factor(SETTLE_RATE, dt / 2.0)).powi(2);
+        assert!((once - twice).abs() < 1e-6, "{once} vs {twice}");
+
+        // A zero-length frame moves nothing; a long one nearly catches up.
+        assert_eq!(smoothing_factor(SETTLE_RATE, 0.0), 0.0);
+        assert!(smoothing_factor(SETTLE_RATE, 1.0) > 0.99);
+        // A case turned by hand settles faster than the fan does, so it keeps up
+        // with the cursor without snapping to it.
+        assert!(smoothing_factor(DRAG_SETTLE_RATE, dt) > once);
     }
 
     #[test]
