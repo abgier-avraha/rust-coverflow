@@ -14,8 +14,9 @@
 //!
 //! * [`CaseMeshes::shell`] - the moulded plastic, including the rounded
 //!   corners, the chamfered faces and the modelled opening grip.
-//! * [`CaseMeshes::front`] / [`CaseMeshes::back`] / [`CaseMeshes::spine`] -
-//!   the printed artwork panels.
+//! * [`CaseMeshes::art`] - the printed sleeve panels. The panel boundaries are
+//!   baked into the UVs, so there is one of these per game rather than one per
+//!   case: each game's sleeve may be split slightly differently.
 //! * [`CaseMeshes::wrap`] - a slightly warped, transparent shrink-wrap film
 //!   that follows the case with wrinkly, bunched corners.
 
@@ -53,6 +54,13 @@ const GRIP_NOTCH: f32 = 0.040;
 /// This must stay **greater than** [`ART_LIFT`], or the film and the printed
 /// sleeve end up at the same depth on the spine and z-fight.
 const WRAP_GAP: f32 = 0.006;
+
+/// The invariant above, checked while the crate compiles rather than while the
+/// tests run: both sides are constants, so a test has nothing to vary.
+const _: () = assert!(
+    ART_LIFT < WRAP_GAP,
+    "the printed sleeve must sit inside the shrink-wrap film or the two z-fight"
+);
 /// How far the film puffs out in the middle of each face.
 const WRAP_PILLOW: f32 = 0.005;
 /// Amplitude of the wrinkle displacement.
@@ -576,22 +584,28 @@ fn build_wrap() -> Mesh {
     builder.build()
 }
 
-/// Handles for the meshes that make up one case.
+/// Handles for the meshes that make up the cases.
 ///
 /// Built once and shared by every case entity; only the materials differ per
 /// case.
 #[derive(Resource, Clone)]
 pub struct CaseMeshes {
     pub shell: Handle<Mesh>,
-    pub art: Handle<Mesh>,
+    /// One printed sleeve per game, in the same order as the library, because
+    /// [`WrapUv`] is baked into the mesh's UVs.
+    pub art: Vec<Handle<Mesh>>,
     pub wrap: Handle<Mesh>,
 }
 
 impl CaseMeshes {
-    pub fn build(meshes: &mut Assets<Mesh>, uv: WrapUv) -> Self {
+    /// `wrap_uvs` holds the panel boundaries for each game's sleeve.
+    pub fn build(meshes: &mut Assets<Mesh>, wrap_uvs: &[WrapUv]) -> Self {
         Self {
             shell: meshes.add(build_shell()),
-            art: meshes.add(build_art(uv)),
+            art: wrap_uvs
+                .iter()
+                .map(|uv| meshes.add(build_art(*uv)))
+                .collect(),
             wrap: meshes.add(build_wrap()),
         }
     }
@@ -674,14 +688,6 @@ mod tests {
         let deepest = points.iter().map(|p| p[2]).fold(f32::MIN, f32::min);
         assert!(widest >= CASE_W * 0.5 + WRAP_GAP * 0.5);
         assert!(deepest <= -(CASE_D * 0.5 + WRAP_GAP * 0.5));
-    }
-
-    #[test]
-    fn the_sleeve_sits_under_the_film() {
-        assert!(
-            ART_LIFT < WRAP_GAP,
-            "the printed sleeve ({ART_LIFT}) must sit inside the film ({WRAP_GAP})"
-        );
     }
 
     fn normals(mesh: &Mesh) -> Vec<[f32; 3]> {
@@ -780,7 +786,7 @@ mod tests {
 
             let indices = mesh.indices().expect("indexed mesh");
             assert_eq!(indices.len() % 3, 0, "triangles only");
-            assert!(indices.iter().all(|i| (i as usize) < vertex_count));
+            assert!(indices.iter().all(|i| i < vertex_count));
         }
     }
 }

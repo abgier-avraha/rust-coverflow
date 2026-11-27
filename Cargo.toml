@@ -13,8 +13,10 @@ license = "MIT OR Apache-2.0"
 # Bevy 0.15.3: a stable, well-documented Bevy release (MSRV 1.82). The toolchain
 # is pinned in rust-toolchain.toml. `wayland` is added to the default feature
 # set so the binary can present a window on Wayland-only setups (e.g. WSLg),
-# where the X11 backend would otherwise need libxkbcommon-x11 installed.
-bevy = { version = "0.15.3", features = ["wayland"] }
+# where the X11 backend would otherwise need libxkbcommon-x11 installed. `jpeg`
+# is needed for the sleeve textures: scanned box art compresses to roughly a
+# tenth of the size as JPEG, and twelve of them are loaded at once.
+bevy = { version = "0.15.3", features = ["wayland", "jpeg"] }
 
 # Standard Bevy guidance: optimise dependencies even in dev builds, but keep
 # our own code compiling fast. Gives a large runtime FPS improvement.

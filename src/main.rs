@@ -6,7 +6,8 @@
 //! along the opening edge, and a slightly warped transparent shrink-wrap film
 //! over the top.
 //!
-//! Controls: Left/Right arrows or A/D to scroll, F3 toggles the debug overlay.
+//! Controls: Left/Right arrows or A/D to scroll, hold the left mouse button and
+//! drag to turn the selected case, F3 toggles the debug overlay.
 //!
 //! Built and tested on Windows (`x86_64-pc-windows-gnu`); see `.cargo/config.toml`.
 
@@ -32,42 +33,87 @@ use bevy::window::{PresentMode, PrimaryWindow};
 
 use gamecube::{CaseMeshes, WrapUv, CASE_H};
 
-/// The GameCube library. Twelve fixed titles for now, and every case reuses the
-/// same test scan until real per-game artwork is wired up.
-const GAMES: [&str; 12] = [
-    "Pikmin",
-    "The Legend of Zelda: The Wind Waker",
-    "Metroid Prime",
-    "Super Mario Sunshine",
-    "Super Smash Bros. Melee",
-    "Mario Kart: Double Dash!!",
-    "Luigi's Mansion",
-    "Animal Crossing",
-    "Star Fox Adventures",
-    "F-Zero GX",
-    "Paper Mario: The Thousand-Year Door",
-    "Resident Evil 4",
+/// One entry in the GameCube library.
+struct Game {
+    /// Folder under `assets/textures/gamecube/` holding this game's sleeve.
+    /// `scripts/fetch_test_art.sh` downloads the scan under the same name.
+    slug: &'static str,
+    title: &'static str,
+    /// Genre, players and year, for the line under the title. ASCII only,
+    /// because the default font has no bullet glyph.
+    meta: &'static str,
+}
+
+/// The library: twelve American releases, each with its own scanned sleeve.
+///
+/// The titles follow the artwork rather than the other way round: these are the
+/// ones whose flattened case scans are actually available, so the sleeve on the
+/// case matches the title on screen.
+const GAMES: [Game; 12] = [
+    Game {
+        slug: "star-fox-adventures",
+        title: "Star Fox Adventures",
+        meta: "Action Adventure | 1 Player | 2002",
+    },
+    Game {
+        slug: "sonic-adventure-dx",
+        title: "Sonic Adventure DX",
+        meta: "Action Adventure | 1 Player | 2003",
+    },
+    Game {
+        slug: "sonic-mega-collection",
+        title: "Sonic Mega Collection",
+        meta: "Compilation | up to 4 Players | 2002",
+    },
+    Game {
+        slug: "donkey-konga-2",
+        title: "Donkey Konga 2",
+        meta: "Rhythm | up to 4 Players | 2004",
+    },
+    Game {
+        slug: "spyro-a-heros-tail",
+        title: "Spyro: A Hero's Tail",
+        meta: "Platformer | 1 Player | 2004",
+    },
+    Game {
+        slug: "second-sight",
+        title: "Second Sight",
+        meta: "Action Adventure | 1 Player | 2004",
+    },
+    Game {
+        slug: "shrek-2",
+        title: "Shrek 2",
+        meta: "Action Adventure | up to 2 Players | 2004",
+    },
+    Game {
+        slug: "beyblade-vforce",
+        title: "Beyblade VForce",
+        meta: "Fighting | up to 2 Players | 2003",
+    },
+    Game {
+        slug: "nba-2k2",
+        title: "NBA 2K2",
+        meta: "Sports | up to 4 Players | 2002",
+    },
+    Game {
+        slug: "fifa-soccer-2004",
+        title: "FIFA Soccer 2004",
+        meta: "Sports | up to 4 Players | 2003",
+    },
+    Game {
+        slug: "tiger-woods-2003",
+        title: "Tiger Woods PGA Tour 2003",
+        meta: "Sports | up to 4 Players | 2002",
+    },
+    Game {
+        slug: "nascar-thunder-2003",
+        title: "NASCAR Thunder 2003",
+        meta: "Racing | up to 2 Players | 2002",
+    },
 ];
 
 /// How many cases are laid out in the arc.
 const CASE_COUNT: usize = GAMES.len();
-
-/// Plausible metadata per game, for the subtitle line under the title. ASCII
-/// only, because the default font has no bullet glyph.
-const GAME_META: [&str; 12] = [
-    "Real-Time Strategy | 1 Player | 2001",
-    "Action Adventure | 1 Player | 2002",
-    "First-Person Adventure | 1 Player | 2002",
-    "Platformer | 1 Player | 2002",
-    "Fighting | up to 4 Players | 2001",
-    "Racing | up to 4 Players | 2003",
-    "Action Adventure | 1 Player | 2001",
-    "Life Simulation | 1 Player | 2002",
-    "Action Adventure | 1 Player | 2002",
-    "Racing | up to 4 Players | 2003",
-    "RPG | 1 Player | 2004",
-    "Survival Horror | 1 Player | 2005",
-];
 
 /// Angle between neighbouring cases along the arc, in radians.
 const ARC_STEP: f32 = 0.30;
@@ -83,10 +129,33 @@ const SCALE_FALLOFF: f32 = 0.045;
 /// World Y of the mirror floor.
 const FLOOR_Y: f32 = -CASE_H * 0.5 - 0.015;
 
-/// The printed sleeve, laid flat as `back | spine | front`, relative to `assets/`.
-const WRAP_ASSET: &str = "textures/gamecube/wrap.png";
-/// The sidecar saying where each panel sits in the wrap, relative to `assets/`.
-const WRAP_UV_ASSET: &str = "textures/gamecube/wrap.uv";
+/// Folder under `assets/` holding one directory per game's sleeve.
+const SLEEVE_DIR: &str = "textures/gamecube";
+/// The sleeve itself, laid flat as `back | spine | front`.
+const SLEEVE_FILE: &str = "wrap.jpg";
+/// The sidecar saying where each panel sits in that sleeve.
+const SLEEVE_UV_FILE: &str = "wrap.uv";
+
+/// Radians of turn per pixel of horizontal drag: half a turn takes about 420
+/// pixels, roughly a third of the window.
+const DRAG_YAW_PER_PIXEL: f32 = PI / 420.0;
+/// Radians of tilt per pixel of vertical drag.
+const DRAG_PITCH_PER_PIXEL: f32 = PI / 900.0;
+/// How far a case may be tilted up or down, in radians.
+const DRAG_PITCH_LIMIT: f32 = 0.9;
+
+/// Asset-server path of one game's sleeve.
+fn sleeve_asset(game: &Game) -> String {
+    format!("{SLEEVE_DIR}/{}/{SLEEVE_FILE}", game.slug)
+}
+
+/// Filesystem path of one game's panel-boundary sidecar.
+fn sleeve_uv_path(root: &Path, game: &Game) -> PathBuf {
+    root.join("assets")
+        .join(SLEEVE_DIR)
+        .join(game.slug)
+        .join(SLEEVE_UV_FILE)
+}
 
 /// One case in the arc, or its reflection in the floor.
 #[derive(Component)]
@@ -103,6 +172,44 @@ struct CaseItem {
 #[derive(Resource, Default)]
 struct Selection {
     index: usize,
+}
+
+/// How far the selected case has been turned by hand. Holding the left mouse
+/// button and dragging spins the case, so its spine and back can be read; the
+/// turn stays put until a different case is selected.
+#[derive(Resource, Default)]
+struct CoverRotation {
+    /// Turn about the case's vertical axis, in radians.
+    yaw: f32,
+    /// Tilt about its horizontal axis, in radians.
+    pitch: f32,
+    /// Whether the button was held on the previous frame.
+    dragging: bool,
+    /// Last cursor position seen, so movement can be turned into a delta.
+    cursor: Vec2,
+}
+
+impl CoverRotation {
+    /// Fold one frame of cursor movement in.
+    fn drag_by(&mut self, delta: Vec2) {
+        // Clamped to half a turn each way: enough to inspect any face, not
+        // enough to spin the case past its own back and lose the front.
+        self.yaw = (self.yaw + delta.x * DRAG_YAW_PER_PIXEL).clamp(-PI, PI);
+        // Screen Y grows downwards, so dragging up should raise the top edge
+        // towards the viewer.
+        self.pitch = (self.pitch - delta.y * DRAG_PITCH_PER_PIXEL)
+            .clamp(-DRAG_PITCH_LIMIT, DRAG_PITCH_LIMIT);
+    }
+
+    /// The rotation to add on top of the case's coverflow pose.
+    fn rotation(&self) -> Quat {
+        Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0)
+    }
+
+    fn reset(&mut self) {
+        self.yaw = 0.0;
+        self.pitch = 0.0;
+    }
 }
 
 /// The parts of the HUD that follow the selection.
@@ -134,6 +241,13 @@ OPTIONS:
     --capture [seconds]  Save a frame to shot.png after N seconds (default 4)
                          and print the frame rate once a second.
     -h, --help           Show this message.
+
+CONTROLS:
+    Left / A, Right / D  Scroll through the library.
+    Left mouse + drag    Turn the selected case: sideways to swing its spine and
+                         back into view, up and down to tilt it. The turn is kept
+                         until another case is selected.
+    F3                   Toggle the debug overlay.
 ";
 
 /// Command-line options.
@@ -186,9 +300,10 @@ fn as_asset_root(path: PathBuf) -> PathBuf {
     path
 }
 
-/// The file whose presence proves a directory really is the assets root.
+/// The file whose presence proves a directory really is the assets root: the
+/// first game's sleeve.
 fn artwork_marker(root: &Path) -> PathBuf {
-    root.join("assets").join(WRAP_ASSET)
+    root.join("assets").join(sleeve_asset(&GAMES[0]))
 }
 
 /// Parse the two normalised U boundaries written beside the wrap texture:
@@ -210,14 +325,10 @@ fn parse_wrap_uv(text: &str) -> Option<WrapUv> {
     }
 }
 
-/// Read the wrap's panel boundaries, falling back to an even split so a missing
-/// or malformed sidecar still renders something sensible.
-fn load_wrap_uv(root: Option<&Path>) -> WrapUv {
-    let Some(path) = root.map(|root| root.join("assets").join(WRAP_UV_ASSET)) else {
-        return WrapUv::FALLBACK;
-    };
-
-    let parsed = std::fs::read_to_string(&path)
+/// Read one sleeve's panel boundaries, falling back to an even split so a
+/// missing or malformed sidecar still renders something sensible.
+fn load_wrap_uv(path: &Path) -> WrapUv {
+    let parsed = std::fs::read_to_string(path)
         .inspect_err(|error| {
             warn!("could not read {}: {error}", path.display());
         })
@@ -231,6 +342,18 @@ fn load_wrap_uv(root: Option<&Path>) -> WrapUv {
         );
         WrapUv::FALLBACK
     })
+}
+
+/// Panel boundaries for every game, in library order, so the sleeve meshes can
+/// be built before the app starts.
+fn load_wrap_layout(root: Option<&Path>) -> Vec<WrapUv> {
+    GAMES
+        .iter()
+        .map(|game| match root {
+            Some(root) => load_wrap_uv(&sleeve_uv_path(root, game)),
+            None => WrapUv::FALLBACK,
+        })
+        .collect()
 }
 
 /// Find the directory that contains `assets/`.
@@ -282,7 +405,7 @@ fn report_asset_root(root: Option<&Path>) {
         Some(root) => warn!(
             "found assets at {} but {} is missing - run scripts/fetch_test_art.sh",
             root.display(),
-            WRAP_ASSET
+            sleeve_asset(&GAMES[0])
         ),
         None => warn!(
             "could not find an assets folder - run scripts/fetch_test_art.sh, \
@@ -347,10 +470,10 @@ fn trace_perf(
 #[derive(Resource)]
 struct DebugOverlayVisible(bool);
 
-/// Where each face of the case samples the wrap-around artwork, read from
-/// `wrap.uv` before the app starts.
+/// Where each face of each case samples its sleeve, read from the games'
+/// `wrap.uv` sidecars before the app starts. In library order.
 #[derive(Resource)]
-struct WrapLayout(WrapUv);
+struct WrapLayout(Vec<WrapUv>);
 
 fn main() {
     let args = Args::parse(std::env::args().skip(1));
@@ -391,15 +514,19 @@ fn main() {
     // FPS, frame time and entity count, drawn by `update_debug_overlay`.
     .add_plugins((FrameTimeDiagnosticsPlugin, EntityCountDiagnosticsPlugin))
     .init_resource::<Selection>()
+    .init_resource::<CoverRotation>()
     // Deep space blue behind the glow, rather than the default grey.
     .insert_resource(ClearColor(Color::srgb(0.015, 0.02, 0.05)))
     .insert_resource(DebugOverlayVisible(true))
-    .insert_resource(WrapLayout(load_wrap_uv(asset_root.as_deref())))
+    .insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref())))
     .add_systems(Startup, setup)
     .add_systems(
         Update,
         (
             scroll_input,
+            // Both turn the selected case, and `layout_cases` has to see the
+            // result in the same frame or the drag lags a frame behind.
+            rotate_selected_case,
             layout_cases,
             update_hud,
             toggle_debug_overlay,
@@ -447,18 +574,16 @@ fn setup(
     asset_server: Res<AssetServer>,
     wrap_layout: Res<WrapLayout>,
 ) {
-    // One set of meshes, shared by every case; only the materials differ. The
-    // sleeve mesh needs to know where each panel sits in the wrap texture.
-    let case = CaseMeshes::build(&mut meshes, wrap_layout.0);
+    // The shell and film meshes are shared by every case; the sleeve meshes are
+    // one per game, because a sleeve's panel boundaries are baked into its UVs.
+    let case = CaseMeshes::build(&mut meshes, &wrap_layout.0);
     commands.insert_resource(case.clone());
-
-    let wrap_texture = load_art(&asset_server, WRAP_ASSET);
 
     // One set of materials per case, shared with that case's floor reflection.
     // Everything is double sided because the mirrored copy has a negative Y
     // scale, which flips the winding order.
     let mut per_case = Vec::with_capacity(CASE_COUNT);
-    for _ in 0..CASE_COUNT {
+    for game in &GAMES {
         let plastic = materials.add(StandardMaterial {
             base_color: Color::srgb(0.22, 0.23, 0.26),
             perceptual_roughness: 0.18,
@@ -467,8 +592,9 @@ fn setup(
             double_sided: true,
             ..default()
         });
+        // Every case carries its own scanned sleeve.
         let art_material = materials.add(StandardMaterial {
-            base_color_texture: Some(wrap_texture.clone()),
+            base_color_texture: Some(load_art(&asset_server, &sleeve_asset(game))),
             perceptual_roughness: 0.42,
             reflectance: 0.55,
             cull_mode: None,
@@ -492,13 +618,13 @@ fn setup(
 
     // Each case, and then its mirror image in the floor.
     for reflection in [false, true] {
-        for (index, &title) in GAMES.iter().enumerate() {
+        for (index, game) in GAMES.iter().enumerate() {
             spawn_case(
                 &mut commands,
                 &case,
                 per_case[index].clone(),
                 index,
-                title,
+                game.title,
                 reflection,
             );
         }
@@ -783,7 +909,8 @@ fn spawn_case(
 
     let children = [
         (meshes.shell.clone(), plastic),
-        (meshes.art.clone(), art.clone()),
+        // The sleeve is per game, because its panel boundaries are baked in.
+        (meshes.art[index].clone(), art.clone()),
         (meshes.wrap.clone(), film),
     ];
 
@@ -909,34 +1036,84 @@ fn case_layout(offset: f32) -> (Vec3, Quat, Vec3) {
 
 /// The floor reflection of a case: same X and Z, dropped below the floor, with
 /// the Y scale inverted so the geometry really is mirrored.
+///
+/// Mirroring also has to be applied to the orientation. Seen in the floor, a
+/// case turned away from the viewer turns *towards* them instead, and a case
+/// tilted back tilts forward: in the rotation's Y-X-Z angles that leaves the
+/// yaw alone and negates the tilt and roll.
 fn reflect_in_floor(
     (position, rotation, scale): (Vec3, Quat, Vec3),
     floor_y: f32,
 ) -> (Vec3, Quat, Vec3) {
+    let (yaw, pitch, roll) = rotation.to_euler(EulerRot::YXZ);
     (
         Vec3::new(position.x, 2.0 * floor_y - position.y, position.z),
-        rotation,
+        Quat::from_euler(EulerRot::YXZ, yaw, -pitch, -roll),
         Vec3::new(scale.x, -scale.y, scale.z),
     )
+}
+
+/// Hold the left mouse button and drag to turn the selected case: sideways to
+/// swing its spine and back into view, up and down to tilt it. The turn stays
+/// put afterwards, and is dropped when a different case is selected.
+fn rotate_selected_case(
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut motion: EventReader<CursorMoved>,
+    selection: Res<Selection>,
+    mut cover: ResMut<CoverRotation>,
+) {
+    // Selecting another case puts the cover back the way it was.
+    if selection.is_changed() {
+        cover.reset();
+    }
+
+    // Follow the cursor every frame, dragging or not, so the first frame of a
+    // drag measures movement from where the cursor actually is.
+    let mut delta = Vec2::ZERO;
+    for event in motion.read() {
+        delta += event.position - cover.cursor;
+        cover.cursor = event.position;
+    }
+
+    cover.dragging = buttons.pressed(MouseButton::Left);
+    if cover.dragging && delta != Vec2::ZERO {
+        cover.drag_by(delta);
+    }
 }
 
 /// Animate every case towards its fanned-out coverflow position.
 fn layout_cases(
     time: Res<Time>,
     selection: Res<Selection>,
+    cover: Res<CoverRotation>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut query: Query<(&CaseItem, &mut Transform)>,
 ) {
     // Frame-rate independent exponential smoothing.
-    let t = 1.0 - (-10.0 * time.delta_secs()).exp();
+    let smoothing = 1.0 - (-10.0 * time.delta_secs()).exp();
 
     for (case, mut transform) in &mut query {
+        let chosen = case.index == selection.index;
         let offset = case.index as f32 - selection.index as f32;
-        let layout = case_layout(offset);
+        let (position, mut rotation, scale) = case_layout(offset);
+
+        // The selected case carries the hand-turned rotation on top of its
+        // coverflow pose; its reflection mirrors that like any other.
+        if chosen {
+            rotation = cover.rotation() * rotation;
+        }
         let (target_pos, target_rot, target_scale) = if case.reflection {
-            reflect_in_floor(layout, FLOOR_Y)
+            reflect_in_floor((position, rotation, scale), FLOOR_Y)
         } else {
-            layout
+            (position, rotation, scale)
+        };
+
+        // A case being dragged has to follow the cursor exactly; easing towards
+        // the target would leave it a beat behind the mouse.
+        let t = if chosen && cover.dragging {
+            1.0
+        } else {
+            smoothing
         };
 
         transform.translation = transform.translation.lerp(target_pos, t);
@@ -945,7 +1122,7 @@ fn layout_cases(
 
         // Light up the sleeve of the selected case.
         if let Some(mat) = materials.get_mut(&case.art) {
-            mat.emissive = if case.index == selection.index {
+            mat.emissive = if chosen {
                 LinearRgba::rgb(0.10, 0.11, 0.13)
             } else {
                 LinearRgba::rgb(0.0, 0.0, 0.0)
@@ -969,7 +1146,7 @@ fn update_hud(
         .iter()
         .find(|case| case.index == selection.index && !case.reflection)
         .map_or("?", |case| case.title);
-    let meta = GAME_META.get(selection.index).copied().unwrap_or("");
+    let meta = GAMES.get(selection.index).map_or("", |game| game.meta);
     let counter = format!("{} / {CASE_COUNT}", selection.index + 1);
 
     for (mut text, part) in &mut parts {
@@ -1067,14 +1244,19 @@ fn format_debug_text(
 mod tests {
     use super::*;
 
-    /// Throwaway tree containing `<root>/assets/textures/gamecube/cover.png`.
+    /// Throwaway tree containing the marker file that proves a directory is the
+    /// assets root: `<root>/assets/textures/gamecube/<first game>/wrap.jpg`.
+    ///
+    /// Built through `artwork_marker` itself, so the fixture cannot drift out of
+    /// step with what the lookup actually probes for.
     fn scratch_art_tree(tag: &str) -> PathBuf {
         let root =
             std::env::temp_dir().join(format!("rust-coverflow-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let art = root.join("assets").join("textures").join("gamecube");
-        std::fs::create_dir_all(&art).expect("create scratch tree");
-        std::fs::write(art.join("cover.png"), b"stand-in for the scan").expect("write marker");
+        let sleeve = artwork_marker(&root);
+        std::fs::create_dir_all(sleeve.parent().expect("sleeve folder"))
+            .expect("create scratch tree");
+        std::fs::write(&sleeve, b"stand-in for the scan").expect("write marker");
         root
     }
 
@@ -1177,11 +1359,79 @@ mod tests {
     }
 
     #[test]
-    fn every_game_has_metadata() {
-        assert_eq!(GAME_META.len(), GAMES.len());
-        for meta in GAME_META {
-            assert!(meta.is_ascii(), "the default font needs ASCII: {meta}");
+    fn every_game_has_a_title_metadata_and_its_own_sleeve() {
+        let mut slugs = std::collections::HashSet::new();
+        for game in &GAMES {
+            assert!(!game.title.is_empty(), "a case with no title");
+            assert!(
+                game.meta.is_ascii(),
+                "the default font needs ASCII: {}",
+                game.meta
+            );
+            assert!(!game.slug.is_empty(), "{} has no sleeve folder", game.title);
+            assert!(
+                slugs.insert(game.slug),
+                "two games would share the sleeve folder {}",
+                game.slug
+            );
         }
+        assert_eq!(slugs.len(), CASE_COUNT, "every case needs its own sleeve");
+    }
+
+    #[test]
+    fn a_sleeve_is_loaded_from_the_games_own_folder() {
+        assert_eq!(
+            sleeve_asset(&GAMES[0]),
+            "textures/gamecube/star-fox-adventures/wrap.jpg"
+        );
+        assert!(sleeve_uv_path(Path::new("/tmp/root"), &GAMES[3])
+            .ends_with("assets/textures/gamecube/donkey-konga-2/wrap.uv"));
+    }
+
+    #[test]
+    fn dragging_turns_the_case_and_stops_at_a_half_turn() {
+        let mut cover = CoverRotation::default();
+
+        // Half a turn is 210 pixels of travel, and dragging up tilts the case.
+        cover.drag_by(Vec2::new(210.0, 0.0));
+        assert!((cover.yaw - PI / 2.0).abs() < 1e-5, "got {}", cover.yaw);
+        cover.drag_by(Vec2::new(0.0, -300.0));
+        assert_eq!(cover.pitch, DRAG_PITCH_LIMIT);
+
+        // Both axes are clamped, so a wild drag cannot spin the case endlessly
+        // past its own back.
+        cover.drag_by(Vec2::new(10_000.0, 10_000.0));
+        assert_eq!(cover.yaw, PI);
+        assert_eq!(cover.pitch, -DRAG_PITCH_LIMIT);
+
+        cover.reset();
+        assert_eq!((cover.yaw, cover.pitch), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_turn_becomes_a_rotation_about_the_cases_own_axes() {
+        let cover = CoverRotation {
+            yaw: 0.4,
+            pitch: -0.25,
+            ..default()
+        };
+        let (yaw, pitch, roll) = cover.rotation().to_euler(EulerRot::YXZ);
+        assert!((yaw - 0.4).abs() < 1e-5, "got yaw {yaw}");
+        assert!((pitch + 0.25).abs() < 1e-5, "got pitch {pitch}");
+        assert!(roll.abs() < 1e-5, "the cover must not roll: {roll}");
+    }
+
+    #[test]
+    fn a_tilted_case_is_mirrored_the_other_way_up() {
+        let turned = Quat::from_euler(EulerRot::YXZ, 0.4, 0.5, 0.0);
+        let (_, rot, _) = reflect_in_floor((Vec3::ZERO, turned, Vec3::ONE), FLOOR_Y);
+        let (yaw, pitch, roll) = rot.to_euler(EulerRot::YXZ);
+
+        // The turn survives and the tilt flips: a case leaning back shows up in
+        // the floor leaning forward, the way a real reflection would.
+        assert!((yaw - 0.4).abs() < 1e-5, "got yaw {yaw}");
+        assert!((pitch + 0.5).abs() < 1e-5, "got pitch {pitch}");
+        assert!(roll.abs() < 1e-5, "got roll {roll}");
     }
 
     #[test]
@@ -1191,7 +1441,12 @@ mod tests {
         assert_eq!(image.texture_descriptor.size.height, 8);
         // Four bytes per pixel, and nothing left transparent.
         assert_eq!(image.data.len(), 16 * 8 * 4);
-        assert!(image.data.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(image
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255));
     }
 
     #[test]
@@ -1270,8 +1525,12 @@ mod tests {
         assert!((pos.y - (2.0 * FLOOR_Y - layout.0.y)).abs() < 1e-6);
         assert!(pos.y < FLOOR_Y, "the reflection must be under the floor");
 
-        // Orientation matches; the geometry itself is flipped in Y.
-        assert_eq!(rot, layout.1);
+        // Orientation matches (a pure turn is unaffected by the mirror); the
+        // geometry itself is flipped in Y.
+        assert!(
+            rot.dot(layout.1).abs() > 1.0 - 1e-6,
+            "expected {layout:?}, got {rot:?}"
+        );
         assert_eq!(scale.x, layout.2.x);
         assert_eq!(scale.y, -layout.2.y);
         assert_eq!(scale.z, layout.2.z);

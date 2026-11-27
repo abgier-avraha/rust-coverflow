@@ -137,6 +137,13 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
 - [x] **(M)** Load front/spine/rear textures **at runtime from disk/cache**
 - [x] **(M)** Handle aspect-fit, correct orientation per face (the back cover is
       mirrored so it reads correctly from behind)
+- [x] **(M)** **Twelve per-game sleeves**, one American release each, from
+      flattened-case scans split into back | spine | front. Which wide panel is
+      the back is decided by the barcode on it, with fine-detail density as the
+      fallback, and every run prints the evidence (see README, "Box art")
+- [ ] **(S)** Confirm by eye that no game landed front-to-back; if one did, add
+      its slug to `FLIP` in `scripts/prepare_test_art.py` and re-run — nothing is
+      re-downloaded
 - [~] **(S)** Missing-art handling: a clear startup warning, but the panels
       still render blank — a visible placeholder texture is still to do
 
@@ -179,6 +186,11 @@ generated glow, with the full title card.
       zones, repeat rate, and focus/selection semantics
 - [x] **(M)** Selection animations (milestone step 5): pull-forward, scale,
       tilt and an emissive lift on the selected sleeve
+- [x] **(M)** **Turn the selected case by hand** (`CoverRotation`,
+      `rotate_selected_case`): hold the left mouse button and drag sideways to
+      swing the spine and back into view, up and down to tilt. Clamped to half a
+      turn each way, kept until another case is selected, and the floor
+      reflection mirrors it
 - [x] **(M)** Depth/ordering correctness (z-sorting, override materials)
 - [x] **(S)** Environment: **mirror floor** (a mirrored copy of every case under
       a translucent sheet, no SSR needed), **generated glow backdrop**, bloom

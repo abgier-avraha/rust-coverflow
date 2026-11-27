@@ -28,6 +28,9 @@ HOW TO RUN
 CONTROLS
   Right arrow / D    next game
   Left  arrow / A    previous game
+  Left mouse + drag  turn the selected case - drag sideways to swing its spine
+                     and back into view, up and down to tilt it. The turn is
+                     kept until you move to another game.
   F3                 toggle the debug overlay
 
   rust-coverflow.exe --capture 3
@@ -49,15 +52,19 @@ DEBUG OVERLAY (top-right corner)
 
 LAYOUT
   rust-coverflow.exe
-  assets/textures/gamecube/wrap.png     the printed sleeve laid flat:
-                                        back | spine | front
-  assets/textures/gamecube/wrap.uv      which part of it each face uses
-  README.txt                            this file
+  assets/textures/gamecube/<game>/wrap.jpg   that game's printed sleeve, laid
+                                             flat as back | spine | front
+  assets/textures/gamecube/<game>/wrap.uv    which part of it each face uses
+  README.txt                                 this file
+
+  There is one folder per game, twelve in all. The folder names are in
+  src/main.rs in the GAMES list; keep the assets folder next to the exe and
+  everything is found automatically.
 
 ABOUT THE ARTWORK
-  The box art is a real high-resolution sleeve scan, used here for LOCAL TESTING
-  ONLY. It is third-party copyrighted material and is deliberately not part of
-  the source repository. Replace it with your own scans, or a properly licensed
-  source, before distributing anything.
+  The twelve sleeves are real scans of American GameCube box art, used here for
+  LOCAL TESTING ONLY. They are third-party copyrighted material and are
+  deliberately not part of the source repository. Replace them with your own
+  scans, or a properly licensed source, before distributing anything.
 
 Rebuild with: ./scripts/package-windows.sh

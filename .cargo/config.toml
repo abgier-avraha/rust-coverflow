@@ -25,6 +25,16 @@ lint = "clippy --all-targets"
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"
 ar = "x86_64-w64-mingw32-ar"
+# Main-thread stack reserve, raised from the 2 MiB mingw defaults to.
+#
+# A startup frame here goes winit -> wgpu -> the Vulkan loader -> the GPU driver
+# and is deep enough that 2 MiB is not always enough; when it is not, the process
+# dies before it can even install a panic hook, with nothing but
+# "thread 'main' has overflowed its stack" on stderr. That is a nasty failure to
+# diagnose, and 16 MiB costs only address space, none of it committed until the
+# stack actually grows into it. Check the built exe with:
+#     python3 scripts/pe_stack.py target/x86_64-pc-windows-gnu/release/*.exe
+rustflags = ["-C", "link-arg=-Wl,--stack,16777216"]
 # No `runner` entry is needed: WSL's binfmt interop executes the built .exe on
 # the Windows host directly, so `cargo run` opens the app on the desktop and
 # pipes its console output back here.

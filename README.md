@@ -2,8 +2,10 @@
 
 A cross-platform 3D emulation launcher with a realistic coverflow interface.
 
-**Current state: prototype 4.** Twelve GameCube games in a coverflow, built to
-match `concept-art/1.png`.
+**Current state: prototype 5.** Twelve American GameCube releases in a
+coverflow, built to match `concept-art/1.png`. Every case carries its own
+scanned sleeve, and the selected case can be turned by hand to read its spine
+and back.
 
 Each case is generated procedurally in code (see `src/gamecube.rs`): a moulded
 plastic shell with rounded corners and chamfered faces, a **wrap-around printed
@@ -44,6 +46,26 @@ already on the machine does the linking.
 The first build compiles the whole Bevy tree and takes a few minutes; later
 builds take seconds.
 
+### Stack size
+
+`.cargo/config.toml` passes the linker `--stack 16777216`, reserving 16 MiB of
+main-thread stack rather than mingw's 2 MiB default.
+
+A startup frame here runs winit → wgpu → the Vulkan loader → the GPU driver. It
+is deep enough that 2 MiB is not always enough, and when it is not the process
+dies with nothing but `thread 'main' has overflowed its stack` on stderr, before
+any logging or panic handling has been installed — which makes it look like a
+crash in your own code. The flag costs address space only, none of it committed
+until the stack grows into it. Check what a build actually got with:
+
+```bash
+python3 scripts/pe_stack.py target/x86_64-pc-windows-gnu/release/rust-coverflow.exe
+```
+
+> Note: running an exe that lives on a WSL share can execute a **stale** copy if
+> Windows has it cached. If a rebuild seems to have had no effect, copy the exe
+> to a new path before running it.
+
 ### Running the exe outside WSL
 
 The binary is self-contained — `x86_64-w64-mingw32-objdump -p` shows it imports
@@ -81,8 +103,8 @@ startup the app probes, in order:
 4. `CARGO_MANIFEST_DIR` (set by `cargo run`)
 5. the working directory
 
-The first candidate that actually contains the cover scan wins, and it is handed
-to Bevy through `BEVY_ASSET_ROOT`. The chosen directory is logged at startup, and
+The first candidate that actually contains the first game's sleeve wins, and it
+is handed to Bevy through `BEVY_ASSET_ROOT`. The chosen directory is logged, and
 a `\\wsl.localhost\...` root is called out explicitly, because Windows reads
 those shares slowly.
 
@@ -128,8 +150,12 @@ The look follows `concept-art/1.png`:
 * **Mirror floor** — every case has a second, mirrored copy sitting under a
   translucent dark sheet (`reflect_in_floor`, `spawn_case`). The copies are
   flipped in Y, which is why the case materials are double sided, and they
-  neither cast nor receive shadows. This is far cheaper and more predictable
-  than screen-space reflections, and it needs no environment map.
+  neither cast nor receive shadows. Mirroring is applied to the orientation too,
+  not just the position: in the rotation's Y-X-Z angles the yaw is left alone
+  while the tilt and roll are negated, so a case leaning back in the floor leans
+  forward, and one turned sideways stays turned that way. This is far cheaper and
+  more predictable than screen-space reflections, and it needs no environment
+  map.
 * **Backdrop** — a large sphere wearing `backdrop_texture`, a sky generated in
   code: a soft band of light above the horizon plus long diagonal streaks. No
   HDR asset required.
@@ -138,9 +164,10 @@ The look follows `concept-art/1.png`:
   specular. The camera sits low and close, is HDR, and carries
   `Bloom::NATURAL`.
 * **HUD** — platform badge top-left, `n / 12` top-right, then a centred title
-  card with the game title, its genre/players/year (`GAME_META`) and four action
-  pills. Every dynamic piece goes through the `HudPart` enum, so one system
-  updates all of it. The pills are decoration: nothing is wired up yet.
+  card with the game title, its genre/players/year (the `meta` field of each
+  `Game`) and four action pills. Every dynamic piece goes through the `HudPart`
+  enum, so one system updates all of it. The pills are decoration: nothing is
+  wired up yet.
 
 ## Box art
 
@@ -148,28 +175,53 @@ The scans are **third-party copyrighted material**, used here only as a local
 test asset, so they are **not committed** — `.gitignore` excludes
 `assets/textures/gamecube/`.
 
-Fetch the test scan (a 1200 DPI GameCube sleeve scan from the Internet Archive):
-
 ```bash
-./scripts/fetch_test_art.sh
+./scripts/fetch_test_art.sh        # downloads and composes all twelve sleeves
 ```
 
-It needs Pillow, once:
+It needs Pillow and numpy, once:
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install Pillow
+python3 -m venv .venv && .venv/bin/pip install Pillow numpy
 ```
 
-That downloads the front, back and spine scans and composes
-`assets/textures/gamecube/wrap.png` — the sleeve laid flat as
-**back | spine | front**, with the panels at their true relative widths — plus
-`wrap.uv`, the two normalised boundaries saying where the spine and front panels
-start. The widths come from real sleeve dimensions (130 mm front, 14 mm spine,
-130 mm back), so the front panel is reproduced at native scan resolution.
+The source is the set of Internet Archive "…-gc-hiresscans" items, whose scans
+are of a **case flattened with its front, spine and back lying side by side** in
+one image. That layout is recognisable without being told: a flattened case is
+(135 + 14 + 135) mm across by 190 mm tall, so 1.50:1, and the scans measure
+1.50–1.52. `scripts/prepare_test_art.py` cuts each one at those proportions and
+writes, per game:
 
-Currently **one sleeve is reused by all twelve cases** while the real per-game
-artwork pipeline is unbuilt. Any image laid out as `back | spine | front` works:
-drop it in as `wrap.png` and update `wrap.uv` to match.
+```
+assets/textures/gamecube/<slug>/wrap.jpg   the sleeve laid flat: back | spine | front
+assets/textures/gamecube/<slug>/wrap.uv    which part of it each face uses
+```
+
+Twelve 2400 x 1600 JPEGs come to about 28 MB, against roughly 180 MB for the
+same scans as PNG. JPEG needs Bevy's `jpeg` feature, enabled in `Cargo.toml`.
+
+**Which wide panel is the back** is decided by the barcode, since a barcode is
+printed on a back cover and nowhere else. Bars read as rows with a strong
+horizontal gradient *inside a 40%-wide window* but almost no vertical gradient,
+because every row repeats the same bars. That finds a barcode on all twelve
+scans, in the bottom fifth of the panel, which also shows the scans are stored
+the right way up. On a scan too poor to show a barcode, the fallback is fine
+detail: a back cover is dense with screenshots, bullets and legal text where a
+front is one big illustration. Every run prints which panel won and how:
+
+```
+sonic-adventure-dx  6505x4293  1.515 (1.4% out)  2424x1600  back is left  by barcode
+                    barcode  17/2   at 0.95
+```
+
+If a game still comes out with its back on the front, add its slug to `FLIP` at
+the top of `prepare_test_art.py` and re-run — nothing is re-downloaded, and the
+`wrap.uv` sidecar can also be nudged by hand, since it is read at runtime.
+
+The library in `GAMES` follows the artwork rather than the other way round: these
+are the twelve American releases whose flattened-case scans are actually
+available. To use different games, add scans plus slugs there; the folder name
+is the link between the two.
 
 Before distributing anything, replace this with your own scans or a properly
 licensed source, and review the provider terms (see `TODO.md`, Phase 4).
@@ -180,6 +232,7 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | --- | --- |
 | `→` / `D` | Scroll right (next game) |
 | `←` / `A` | Scroll left (previous game) |
+| Left mouse + drag | Turn the selected case: sideways to swing its spine and back into view, up and down to tilt it. The turn is kept until another case is selected, and is clamped to half a turn each way |
 | `F3` | Toggle the debug overlay |
 | `--capture [secs]` | CLI flag: save a frame to `shot.png` (next to the exe) and print the frame rate once a second |
 | `--assets <dir>` | CLI flag: use a different assets root |
@@ -208,8 +261,8 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 6 tests: scroll clamping, coverflow layout, overlay text
-cargo lint        # clippy against the Windows target
+cargo test-host   # 29 tests: geometry, coverflow layout, drag maths, asset lookup
+cargo lint        # clippy against the Windows target, and it is expected to be clean
 cargo fmt
 ```
 
@@ -219,25 +272,33 @@ Two modules:
 
 `src/main.rs` — the app:
 
-- `setup` builds the shared case meshes, per-case materials, lighting, a floor
-  to catch shadows, the camera, the HUD and the debug overlay.
+- `setup` builds the case meshes — one sleeve mesh per game, because each
+  game's panel boundaries are baked into its UVs — plus one material set per
+  case, lighting, a floor to catch shadows, the camera, the HUD and the debug
+  overlay.
 - `scroll_input` moves the `Selection` resource, using the pure `stepped_index`
   helper (clamped, unit-tested).
+- `rotate_selected_case` turns the selected case from cursor movement while the
+  left button is held, folding it into the `CoverRotation` resource. `drag_by`
+  and `rotation` are pure and unit-tested, clamps included.
 - `layout_cases` smooths each case towards its target transform, supplied by the
-  pure `case_layout` helper (unit-tested).
+  pure `case_layout` helper (unit-tested), adding the hand-turned rotation on top
+  for the selected case. While a case is actually being dragged it snaps instead
+  of easing, so it tracks the cursor exactly.
 - `update_hud` shows the current title and index.
 - `toggle_debug_overlay` / `update_debug_overlay` drive the F3 overlay, formatting
   its text through the pure, unit-tested `format_debug_text`.
-- `load_art` loads a texture with anisotropic filtering and mipmaps, and
-  `art_is_present` reports a missing scan clearly instead of rendering blank.
+- `load_art` loads a texture with anisotropic filtering and mipmaps;
+  `sleeve_asset` / `sleeve_uv_path` are the single place that knows a game's slug
+  becomes a folder name.
 
 `src/gamecube.rs` — the procedural case geometry (see above), plus `CaseMeshes`,
-which builds every mesh once so all twelve cases share them.
+which builds the shell and film meshes once and one sleeve mesh per game.
 
-Tunable knobs: the constants at the top of both files — `GAMES`, `SPACING`,
-`DEPTH_PER_STEP`, `MAX_TILT`, `SCALE_FALLOFF` in `main.rs`; `CASE_W/H/D`,
-`CORNER_R`, `EDGE_BEVEL`, `ART_BORDER`, `GRIP_RIDGE`, `GRIP_NOTCH`, `WRAP_*`
-and the grid resolutions in `gamecube.rs`.
+Tunable knobs: the constants at the top of both files — `GAMES`, `ARC_STEP`,
+`ARC_RADIUS`, `ARC_MAX_ANGLE`, `ARC_RECEDE`, `SCALE_FALLOFF` and the `DRAG_*`
+sensitivities in `main.rs`; `CASE_W/H/D`, `CORNER_R`, `EDGE_BEVEL`, `ART_BORDER`,
+`GRIP_RIDGE`, `GRIP_NOTCH`, `WRAP_*` and the grid resolutions in `gamecube.rs`.
 
 ## Toolchain
 
