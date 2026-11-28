@@ -16,7 +16,6 @@ use crate::theme::*;
 #[derive(Component)]
 pub(crate) struct CaseItem {
     pub(crate) index: usize,
-    pub(crate) title: &'static str,
     /// The sleeve material, lit up while this case is selected.
     pub(crate) art: Handle<StandardMaterial>,
     /// True for the mirrored copy that sits under the floor.
@@ -45,38 +44,86 @@ impl Default for Selection {
     }
 }
 
-/// A console switch in progress.
+/// A console switch in progress: the row on screen leaving, then the next one
+/// arriving.
 ///
-/// The row that has just arrived comes down from above over
-/// [`CONSOLE_SWITCH_SECONDS`], which is the whole of the transition: the outgoing
-/// row is gone by then, and the HUD's card fades in over its own fraction of a
-/// second as it does for any selection change.
+/// Two phases of [`CONSOLE_SWITCH_SECONDS`] each — a tenth of a second apiece. In
+/// the first the row that is up travels [`CONSOLE_SWITCH_LIFT`] straight up, which
+/// carries it out of the frame; only then is it replaced, and in the second the row
+/// just built comes down that same distance into place. Rebuilding between the two
+/// phases rather than at the keypress is what lets the outgoing row leave at all:
+/// once it has been despawned there is nothing left to animate.
 #[derive(Resource, Default)]
 pub(crate) struct ConsoleSwitch {
-    /// How far through the move, from 0 to 1. Starts settled, so nothing is
-    /// lifted before the first switch.
-    pub(crate) progress: f32,
+    /// Which phase the move is in, and how far through it — 0 to 1. Starts
+    /// settled, so nothing is lifted before the first switch.
+    pub(crate) phase: SwitchPhase,
+}
+
+/// Where a console switch has got to.
+#[derive(Default, Clone, Copy, PartialEq)]
+pub(crate) enum SwitchPhase {
+    /// Nothing moving.
+    #[default]
+    Settled,
+    /// The row on screen is on its way up and out, this far through.
+    Leaving(f32),
+    /// The row that replaced it is on its way down, this far through.
+    Arriving(f32),
 }
 
 impl ConsoleSwitch {
     /// Start the move, called when the console changes.
     pub(crate) fn start(&mut self) {
-        self.progress = 0.0;
+        self.phase = SwitchPhase::Leaving(0.0);
     }
 
-    /// Advance by one frame's time. Returns whether the move is still running.
+    /// Whether the row on screen is the one on its way out. The HUD holds its card
+    /// back while this is true, so the words do not change over a row that is
+    /// still leaving.
+    pub(crate) fn leaving(&self) -> bool {
+        matches!(self.phase, SwitchPhase::Leaving(_))
+    }
+
+    /// Advance by one frame's time. Returns true on the frame the leaving phase
+    /// finishes, which is the moment to take the old row away and build the new
+    /// one.
     pub(crate) fn advance(&mut self, dt: f32) -> bool {
-        if self.progress >= 1.0 {
-            return false;
+        let step = dt / CONSOLE_SWITCH_SECONDS;
+        match self.phase {
+            SwitchPhase::Settled => false,
+            SwitchPhase::Leaving(done) => {
+                if done + step >= 1.0 {
+                    self.phase = SwitchPhase::Arriving(0.0);
+                    true
+                } else {
+                    self.phase = SwitchPhase::Leaving(done + step);
+                    false
+                }
+            }
+            SwitchPhase::Arriving(done) => {
+                self.phase = if done + step >= 1.0 {
+                    SwitchPhase::Settled
+                } else {
+                    SwitchPhase::Arriving(done + step)
+                };
+                false
+            }
         }
-        self.progress = (self.progress + dt / CONSOLE_SWITCH_SECONDS).min(1.0);
-        true
     }
 
-    /// How far above its place the row stands, in metres: the whole lift at the
-    /// start of the move, nothing at the end.
+    /// How far above its place the row stands, in metres.
+    ///
+    /// The row that is leaving rises the whole way; the one arriving starts at that
+    /// height and comes down. One direction for both, so the two read as a single
+    /// movement rather than as two rows crossing — and the figures come from the
+    /// switch, not from the console being switched to.
     pub(crate) fn lift(&self) -> f32 {
-        (1.0 - self.progress).max(0.0) * CONSOLE_SWITCH_LIFT
+        match self.phase {
+            SwitchPhase::Settled => 0.0,
+            SwitchPhase::Leaving(done) => done * CONSOLE_SWITCH_LIFT,
+            SwitchPhase::Arriving(done) => (1.0 - done) * CONSOLE_SWITCH_LIFT,
+        }
     }
 }
 
@@ -99,17 +146,17 @@ impl CoverRotation {
     /// Fold one frame of cursor movement in.
     ///
     /// Sideways is unchanged: dragging right turns the case's right edge away
-    /// from the viewer. The tilt is the other way up from the stick's, on
-    /// purpose. Dragging up now leans the case *forward*, so the top of the
-    /// cover comes towards the viewer as the pointer rises — which is how a
-    /// surface answers a finger dragged up it, and how this control felt before
-    /// the two were made to agree. The right stick goes on leaning the case back
-    /// when pushed up (see [`stick_turn`]), so the two controls are two
-    /// different gestures rather than one repeated in two places.
+    /// from the viewer. Up and down now lean the case the same way the stick
+    /// does — dragging up leans the case *back*, the top away from the viewer —
+    /// which is the opposite of what this did first. It was the other way up on
+    /// purpose, on the theory that two controls doing two different gestures was
+    /// worth more than consistency, and it was not: the drag is the control people
+    /// reach for first, and having it lean the other way from the stick reads as
+    /// the case fighting the hand rather than answering it.
     pub(crate) fn drag_by(&mut self, delta: Vec2) {
         self.turn_by(
             delta.x * DRAG_YAW_PER_PIXEL,
-            -delta.y * DRAG_PITCH_PER_PIXEL,
+            delta.y * DRAG_PITCH_PER_PIXEL,
         );
     }
 
@@ -161,12 +208,17 @@ pub(crate) fn spawn_case(
     materials: &CaseMaterials,
     console: usize,
     spec: CaseSpec,
+    selection: usize,
     index: usize,
-    title: &'static str,
     reflection: bool,
     lift: f32,
 ) {
-    let (position, rotation, size) = case_layout(index as f32);
+    // Laid out where the case actually belongs. `case_layout` takes its distance
+    // from the selection, and spawning from the bare index put the whole row
+    // wherever it would sit if the *first* game were selected — so the easing then
+    // dragged every case sideways to where it should have started, which is what
+    // the row sliding left on a switch was.
+    let (position, rotation, size) = case_layout(index as f32 - selection as f32);
     // A row that has just been built stands where the switch's lift says: the
     // easing in `layout_cases` then brings it down into place over the next
     // fraction of a second. Spawning it already in place would mean the row
@@ -210,7 +262,6 @@ pub(crate) fn spawn_case(
             Visibility::default(),
             CaseItem {
                 index,
-                title,
                 art: materials.art.clone(),
                 reflection,
             },

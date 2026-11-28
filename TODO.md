@@ -75,9 +75,11 @@ keep their order — this is the thing that makes them worth doing.
       what the case is shaped like. Q/E and L1/R1 (`GamepadButton::LeftTrigger` and
       `RightTrigger`) step through them, wrapping at both ends, and carry the
       selection to the middle of the new library.
-      The transition is a lift: the row is built standing `CONSOLE_SWITCH_LIFT`
-      above its place and eased down over `CONSOLE_SWITCH_SECONDS`, with the HUD's
-      card fading in as it does for a selection change. The row is *rebuilt* rather
+      The transition has two 100 ms phases: the row on screen travels
+      `CONSOLE_SWITCH_LIFT` straight up and out of the frame, then the row for the
+      new console is built and comes down that same distance, with the HUD's card
+      held hidden through the first phase and fading in over the second. The row is
+      *rebuilt* rather than
       than pre-built and toggled, which was the plan at first and turned out to be
       the expensive way round: building it once per console at startup needs a
       console id on every case and a filter in each of the six systems that pick a

@@ -46,6 +46,7 @@ pub(crate) fn spawn_library(
     asset_server: &AssetServer,
     wrap_layout: &[Vec<WrapUv>],
     console: usize,
+    selection: usize,
     lift: f32,
 ) {
     let library = &CONSOLES[console % CONSOLES.len()];
@@ -114,15 +115,15 @@ pub(crate) fn spawn_library(
 
     // Each case, and then its mirror image in the floor.
     for reflection in [false, true] {
-        for (index, game) in library.games.iter().enumerate() {
+        for index in 0..library.count() {
             spawn_case(
                 commands,
                 &case,
                 &per_case[index],
                 console,
                 library.case,
+                selection,
                 index,
-                game.title,
                 reflection,
                 lift,
             );
@@ -157,6 +158,7 @@ pub(crate) fn spawn_library(
 pub(crate) fn switch_console(
     mut commands: Commands,
     time: Res<Time>,
+    selection: Res<Selection>,
     console: Res<CurrentConsole>,
     mut row: ResMut<Row>,
     mut switching: ResMut<ConsoleSwitch>,
@@ -166,10 +168,11 @@ pub(crate) fn switch_console(
     wrap_layout: Res<WrapLayout>,
     old: Query<Entity, With<OfConsole>>,
 ) {
-    // A row on its way in keeps moving whether or not another switch starts.
-    switching.advance(time.delta_secs());
-
-    if console.0 == row.console {
+    // The row that is leaving has to be given its time: nothing is rebuilt until
+    // it is out of the frame, or there would be nothing left to watch leave.
+    // `advance` runs every frame either way, so the arriving row keeps moving.
+    let leaving_finished = switching.advance(time.delta_secs());
+    if !leaving_finished || console.0 == row.console {
         return;
     }
 
@@ -188,6 +191,7 @@ pub(crate) fn switch_console(
         &asset_server,
         &wrap_layout.0,
         console.0,
+        selection.index,
         switching.lift(),
     );
     spawn_badge(
@@ -266,6 +270,7 @@ pub(crate) fn setup(
     windows: Query<&Window, With<PrimaryWindow>>,
     wrap_layout: Res<WrapLayout>,
     console: Res<CurrentConsole>,
+    selection: Res<Selection>,
 ) {
     // The row and everything on it — the cases, their floor reflections and the
     // outline — is per console, so it is built by `spawn_library`: here for the
@@ -280,6 +285,7 @@ pub(crate) fn setup(
         &asset_server,
         &wrap_layout.0,
         console.0,
+        selection.index,
         switching.lift(),
     );
 

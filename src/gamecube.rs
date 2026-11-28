@@ -93,9 +93,11 @@ pub(crate) const PS2_CASE: CaseSpec = CaseSpec {
 /// the frame's own edge by the time the switch is over.
 pub(crate) const CONSOLE_SWITCH_LIFT: f32 = 2.6;
 
-/// How long a console switch takes, in seconds: the row travels for this long and
-/// the HUD's card fades in over [`crate::theme::HUD_FADE_SECONDS`] as usual.
-pub(crate) const CONSOLE_SWITCH_SECONDS: f32 = 0.45;
+/// How long each half of a console switch takes, in seconds: a tenth of a second
+/// for the row on screen to travel up and out, and a tenth for the row that
+/// replaces it to come down. Two tenths in all, which is short enough to read as
+/// one movement.
+pub(crate) const CONSOLE_SWITCH_SECONDS: f32 = 0.1;
 /// Chamfer running around the front and back faces.
 const EDGE_BEVEL: f32 = 0.022;
 /// The printed cover sits a hair proud of the plastic beneath it.

@@ -171,19 +171,18 @@ fn a_sleeve_is_loaded_from_the_games_own_folder() {
 fn dragging_turns_the_case_and_stops_at_a_half_turn() {
     let mut cover = CoverRotation::default();
 
-    // Half a turn is 210 pixels of travel, and dragging up leans the case
-    // forward — a positive tilt, now that the vertical drag is the other way
-    // round from the stick's.
+    // Half a turn is 210 pixels of travel, and dragging up leans the case back — a
+    // negative tilt — which is the same way up as the stick.
     cover.drag_by(Vec2::new(210.0, 0.0));
     assert!((cover.yaw - PI / 2.0).abs() < 1e-5, "got {}", cover.yaw);
     cover.drag_by(Vec2::new(0.0, -300.0));
-    assert_eq!(cover.pitch, DRAG_PITCH_LIMIT);
+    assert_eq!(cover.pitch, -DRAG_PITCH_LIMIT);
 
     // Both axes are clamped, so a wild drag cannot spin the case endlessly
-    // past its own back.
+    // past its own back. Down leans it the other way.
     cover.drag_by(Vec2::new(10_000.0, 10_000.0));
     assert_eq!(cover.yaw, PI);
-    assert_eq!(cover.pitch, -DRAG_PITCH_LIMIT);
+    assert_eq!(cover.pitch, DRAG_PITCH_LIMIT);
 
     cover.reset();
     assert_eq!((cover.yaw, cover.pitch), (0.0, 0.0));
@@ -216,25 +215,25 @@ fn a_stick_only_counts_as_a_push_past_the_deadzone() {
 }
 
 #[test]
-fn dragging_up_leans_the_case_forward() {
-    // Screen Y grows downwards, so an upward drag arrives as a negative Y
-    // delta. "Forward" means the top of the cover coming towards the viewer,
-    // who sits at +Z, so this asks the rotation where the case's own up axis
-    // ends up rather than trusting a sign.
+fn dragging_up_leans_the_case_back() {
+    // Screen Y grows downwards, so an upward drag arrives as a negative Y delta.
+    // Leaning "back" means the top of the cover going away from the viewer, who
+    // sits at +Z, so this asks the rotation where the case's own up axis ends up
+    // rather than trusting a sign. It is the same way up as the stick: the drag
+    // leaned the other way for a while, and it read as the case fighting the hand.
     let mut cover = CoverRotation::default();
     cover.drag_by(Vec2::new(0.0, -40.0));
     let top = cover.rotation() * Vec3::Y;
-    assert!(top.z > 0.0, "dragging up sent the top to {top:?}");
+    assert!(top.z < 0.0, "dragging up sent the top to {top:?}");
 
-    // Dragging down leans it the other way, and the top goes away.
+    // Dragging down leans it the other way, and the top comes back to the viewer.
     let mut cover = CoverRotation::default();
     cover.drag_by(Vec2::new(0.0, 40.0));
     let top = cover.rotation() * Vec3::Y;
-    assert!(top.z < 0.0, "dragging down sent the top to {top:?}");
+    assert!(top.z > 0.0, "dragging down sent the top to {top:?}");
 
-    // The right stick is deliberately the other way up: pushing it up leans
-    // the case back, which is what it did before the two were made to match
-    // and is what was asked for. A drag and a stick push are two gestures.
+    // The right stick agrees with it: pushing the stick up leans the case back,
+    // the same way a drag up does.
     let (_, stick_pitch) = stick_turn(0.0, 1.0, 0.1);
     assert!(stick_pitch < 0.0, "pushing the stick up gave {stick_pitch}");
     let mut cover = CoverRotation::default();

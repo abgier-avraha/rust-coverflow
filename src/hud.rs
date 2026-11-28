@@ -228,7 +228,6 @@ pub(crate) fn spawn_card_line(
 pub(crate) fn update_hud(
     selection: Res<Selection>,
     console: Res<CurrentConsole>,
-    cases: Query<&CaseItem>,
     mut fade: ResMut<HudFade>,
     mut parts: Query<(&mut Text, &HudPart)>,
 ) {
@@ -242,13 +241,15 @@ pub(crate) fn update_hud(
     // instead of snapping in ahead of it.
     fade.0 = 0.0;
 
-    // Reflections share their case's index, so pick the real one.
-    let title = cases
-        .iter()
-        .find(|case| case.index == selection.index && !case.reflection)
-        .map_or("?", |case| case.title);
+    // The words come from the console's library rather than from the row. The row
+    // is rebuilt a frame after the console changes — the one on screen has to leave
+    // first — so asking it for the title gave a moment of the previous console's
+    // game under the new console's badge, and since the card only redraws when the
+    // selection or the console changes, that wrong name then stayed put.
     let library = console.console();
-    let meta = library.games.get(selection.index).map_or("", |game| game.meta);
+    let game = library.games.get(selection.index);
+    let title = game.map_or("?", |game| game.title);
+    let meta = game.map_or("", |game| game.meta);
     let counter = format!("{} / {}", selection.index + 1, library.count());
 
     for (mut text, part) in &mut parts {
@@ -405,10 +406,18 @@ pub(crate) fn apply_action_row(
 /// Fade the title card in after the selection changes.
 pub(crate) fn fade_hud(
     time: Res<Time>,
+    switching: Res<ConsoleSwitch>,
     mut fade: ResMut<HudFade>,
     mut texts: Query<(&HudInk, &mut TextColor), With<HudPart>>,
 ) {
-    fade.0 = (fade.0 + time.delta_secs() / HUD_FADE_SECONDS).min(1.0);
+    // While a row is on its way out the card stays hidden. It would otherwise fade
+    // in over a row that has already gone, and the point of the switch's two phases
+    // is that the words arrive with the row they describe.
+    if switching.leaving() {
+        fade.0 = 0.0;
+    } else {
+        fade.0 = (fade.0 + time.delta_secs() / HUD_FADE_SECONDS).min(1.0);
+    }
     for (ink, mut colour) in &mut texts {
         // Each element's own alpha is scaled by the fade rather than replaced by
         // it: a soft shadow is drawn at a fraction of its ink's alpha, and setting
