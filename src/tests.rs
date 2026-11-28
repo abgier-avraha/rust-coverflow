@@ -1421,6 +1421,30 @@ fn a_click_picks_the_frontmost_case_under_it() {
     assert_eq!(case_at_cursor(Vec2::new(0.0, 0.0), &[]), None);
 }
 
+/// A press and a release in the same place is a click; anywhere else is a drag.
+#[test]
+fn a_click_is_a_release_where_the_press_was() {
+    let at = Vec2::new(400.0, 300.0);
+
+    assert!(released_in_place(Some(at), Some(at)));
+    // A hand shakes while it clicks and the pointer jitters on the way down: a few
+    // pixels is still a click.
+    assert!(released_in_place(
+        Some(at),
+        Some(at + Vec2::new(CLICK_SLOP * 0.5, -CLICK_SLOP * 0.5))
+    ));
+
+    // Beyond that it is a drag, which turns the case it started on and opens nothing.
+    assert!(!released_in_place(
+        Some(at),
+        Some(at + Vec2::new(CLICK_SLOP * 2.0, 0.0))
+    ));
+
+    // A release with no press behind it, or a press with no release yet, is neither.
+    assert!(!released_in_place(None, Some(at)));
+    assert!(!released_in_place(Some(at), None));
+}
+
 /// A step through the library knows which game leaves, and which way the two travel.
 #[test]
 fn stepping_through_the_library_knows_which_game_leaves() {

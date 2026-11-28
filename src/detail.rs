@@ -289,6 +289,18 @@ pub(crate) fn track_detail_slide(selection: Res<Selection>, mut detail: ResMut<D
     detail.set_changed();
 }
 
+/// Whether a press and a release are the same gesture: a click, rather than a drag that
+/// began on a case and ended somewhere else.
+///
+/// Pure, so the tolerance can be checked without a mouse. `None` for either means there
+/// is no press to compare with — a release with nothing behind it is nothing.
+pub(crate) fn released_in_place(pressed: Option<Vec2>, released: Option<Vec2>) -> bool {
+    match (pressed, released) {
+        (Some(pressed), Some(released)) => pressed.distance(released) <= CLICK_SLOP,
+        _ => false,
+    }
+}
+
 /// The click that picks a case, and the keys that open and shut the view.
 ///
 /// A click anywhere on a case brings that game forward: the row shifts it to the middle
@@ -310,8 +322,21 @@ pub(crate) fn detail_input(
     mut selection: ResMut<Selection>,
     mut play: ResMut<PlayFlash>,
     cases: Query<(&CaseItem, &GlobalTransform)>,
+    mut pressed_at: Local<Option<Vec2>>,
 ) {
     let pad = gamepads.iter().next();
+    let window = windows.get_single().ok();
+    let cursor = window.and_then(|window| window.cursor_position());
+
+    // A click is a press and a release in the same place. The left button does two jobs
+    // — a click brings a game forward, a drag turns the case it started on — so which
+    // one this is can only be known on release, when the pointer has either stayed put
+    // or gone somewhere. Until then the press is only remembered.
+    if mouse.just_pressed(MouseButton::Left) {
+        *pressed_at = cursor;
+    }
+    let clicked_in_place =
+        mouse.just_released(MouseButton::Left) && released_in_place(pressed_at.take(), cursor);
 
     if detail.is_open() {
         // Out: Escape, the right button, or a pad's east button.
@@ -330,15 +355,15 @@ pub(crate) fn detail_input(
         // the pad's bottom button, and Enter, which do the same thing on their own
         // devices. The row's own P is deliberately absent: it means Play in the row,
         // and a key that means a different action on each screen is a key nobody can
-        // learn.
+        // learn. A click in the left half plays too, so long as it was a click rather
+        // than the end of a drag — turning the case is what a drag is for, and it is the
+        // same gesture here as it is in the row.
         let confirm = keys.just_pressed(KeyCode::Space)
             || keys.just_pressed(KeyCode::Enter)
             || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::South));
-        let clicked_the_case = mouse.just_pressed(MouseButton::Left)
-            && windows.get_single().is_ok_and(|window| {
-                window
-                    .cursor_position()
-                    .is_some_and(|cursor| cursor.x < window.width() * 0.5)
+        let clicked_the_case = clicked_in_place
+            && window.is_some_and(|window| {
+                cursor.is_some_and(|cursor| cursor.x < window.width() * 0.5)
             });
         if confirm || clicked_the_case {
             let title = console
@@ -370,20 +395,22 @@ pub(crate) fn detail_input(
         return;
     }
 
-    if !mouse.just_pressed(MouseButton::Left) {
+    // The click, not the press: a press that turns into a drag is a turn, and the case
+    // it started on is not the one a drag is for.
+    if !clicked_in_place {
         return;
     }
-    // A click that landed on one of the action row's items belongs to that item: the
+    // And a click that landed on one of the action row's items belongs to that item: the
     // row is on screen whenever the details are shut, and both want the click. The
-    // pointer's own hover is what tells them apart, and it is set the frame the
-    // pointer arrives, so a click always follows a hover.
+    // pointer's own hover is what tells them apart, and it is set the frame the pointer
+    // arrives, so a click always follows a hover.
     if pointer.hovered.is_some() || pointer.pressed.is_some() {
         return;
     }
-    let Ok(window) = windows.get_single() else {
+    let Some(window) = window else {
         return;
     };
-    let Some(cursor) = window.cursor_position() else {
+    let Some(cursor) = cursor else {
         return;
     };
     // The whole frame, not only the left half: while the details are shut the row has

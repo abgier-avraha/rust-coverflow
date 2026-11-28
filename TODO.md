@@ -224,6 +224,13 @@ keep their order — this is the thing that makes them worth doing.
       the selection: it exists only as an animation. A second step while a swipe is
       running replaces it rather than queueing — the game that was arriving becomes the
       one leaving — which is what makes walking quickly through the library continuous.
+- [x] **(S)** A click brings a game forward; a drag turns the case.
+      The two share the left button, so they have to be told apart: the press is
+      remembered where it happened and the release compared with it, and only a release
+      within `CLICK_SLOP` pixels of the press counts as a click. A drag anywhere —
+      including one that starts on the case in the middle — turns the case and opens
+      nothing, and the same rule holds once the details are open, where a drag turns the
+      case rather than playing it.
 - [x] **(M)** Hotkeys on the action row, and the right prompt for the device.
       Done as `src/prompts.rs`: P, I, S and F on the keyboard, the four face
       buttons on a pad, each drawn as a prompt to the left of its icon out of

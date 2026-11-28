@@ -318,6 +318,14 @@ pub(crate) const ITEM_RING: Srgba = Srgba::new(0.60, 0.76, 1.0, 0.95);
 /// The hairline rule between two actions.
 pub(crate) const SEPARATOR_INK: Srgba = Srgba::new(0.72, 0.79, 0.95, 0.22);
 
+/// How far the pointer may travel between pressing and releasing and still count as a
+/// click, in pixels.
+///
+/// A hand's worth of jitter. Beyond it the gesture is a drag, and a drag turns the case
+/// it started on rather than opening it — the two share the left button, so this is what
+/// tells them apart.
+pub(crate) const CLICK_SLOP: f32 = 6.0;
+
 /// How long a change of game takes while the details are open, in seconds.
 ///
 /// Shorter than the move that opens the view: stepping through a library is a repeated
