@@ -153,20 +153,23 @@ pub(crate) fn spawn_library(
             base_color_texture: Some(load_art(asset_server, &sleeve_asset(library, game))),
             perceptual_roughness: 0.68,
             reflectance: 0.12,
-            // Opaque. This is the one material in the project carrying a base colour
-            // texture, and it loses that texture when it is blended: the sleeve renders
-            // as its own base colour, white, under every culling setting tried.
+            // Blended, with the plastic deliberately left opaque. This is the one
+            // material in the project carrying a base colour texture, and blending it has
+            // so far cost the sleeve its artwork: it renders as its own base colour,
+            // white, under every culling setting tried.
             //
-            // Its reflection is a clone of this same material — same texture handle,
-            // same alpha mode — and that clone *is* blended and *does* draw the artwork.
-            // So the texture binds, and the alpha mode is not fatal on its own. The one
-            // structural difference left is that the reflection's mesh carries vertex
-            // colours (see `faded`) and this one does not, which is the next thing to
-            // try. Until then the cases stay opaque and the row leaves the frame instead
-            // of fading.
+            // Its reflection is a clone of this same material — same texture handle, same
+            // alpha mode — and that clone *is* blended and *does* draw the artwork. The
+            // only structural difference left between the two was the mesh: the
+            // reflection's sleeve carried a vertex colour attribute and this one did not.
+            // Both carry one now (`vertex_coloured`), and this is the test. If the sleeve
+            // keeps its artwork while blended, that attribute was the whole of it, and
+            // the plastic can be blended to match.
+            alpha_mode: AlphaMode::Blend,
             double_sided: true,
             // The reflections keep their tie with the shell they share a translation
-            // with, and this is what breaks it. Harmless here, where depth does that job.
+            // with, and this is what breaks it. While the sleeve was opaque, depth did
+            // that job; blended, the sort key has to be told.
             depth_bias: -0.02,
             ..default()
         });

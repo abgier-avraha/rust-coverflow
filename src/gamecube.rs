@@ -475,10 +475,16 @@ impl CaseMeshes {
         let art: Vec<Mesh> = wrap_uvs.iter().map(|uv| build_art(*uv)).collect();
 
         Self {
-            reflection_shell: meshes.add(faded(&shell)),
-            reflection_art: art.iter().map(|mesh| meshes.add(faded(mesh))).collect(),
+            reflection_shell: meshes.add(vertex_coloured(&shell, reflection_alpha)),
+            reflection_art: art
+                .iter()
+                .map(|mesh| meshes.add(vertex_coloured(mesh, reflection_alpha)))
+                .collect(),
             shell: meshes.add(shell),
-            art: art.into_iter().map(|mesh| meshes.add(mesh)).collect(),
+            art: art
+                .into_iter()
+                .map(|mesh| meshes.add(vertex_coloured(&mesh, |_| 1.0)))
+                .collect(),
         }
     }
 }
@@ -505,28 +511,35 @@ pub(crate) fn reflection_alpha(local_y: f32) -> f32 {
     REFLECTION_NEAR + (REFLECTION_FAR - REFLECTION_NEAR) * up
 }
 
-/// A copy of a mesh with [`reflection_alpha`] baked into its vertex colours.
+/// A copy of a mesh with vertex colours built from its position: `alpha` takes a
+/// vertex's local height and returns the opacity to paint it with.
 ///
-/// A vertex colour is the one place this fade can live without a second shader:
-/// `StandardMaterial` takes a mesh's colour as its base colour, alpha included, so
-/// a mesh whose vertices carry alpha fades on its own. The alternatives are a
-/// gradient texture, which the sleeve's UVs have no room for because they are full
-/// of artwork, and a custom material, which would have to reimplement the lighting
-/// the cases are already getting.
-fn faded(mesh: &Mesh) -> Mesh {
-    let mut faded = mesh.clone();
+/// A vertex colour is the one place the reflection's fade can live without a second
+/// shader: `StandardMaterial` takes a mesh's colour as its base colour, alpha
+/// included, so a mesh whose vertices carry alpha fades on its own. The alternatives
+/// are a gradient texture, which the sleeve's UVs have no room for because they are
+/// full of artwork, and a custom material, which would have to reimplement the
+/// lighting the cases are already getting.
+///
+/// The case's own sleeve mesh is run through this too, with a constant 1.0 — white and
+/// fully opaque, which is what it would look like with no vertex colours at all. That
+/// is deliberate: the reflection's sleeve draws its artwork while blended and the
+/// case's does not, and this attribute was the only structural difference left
+/// between the two meshes. Same geometry, same UVs, same texture, same alpha mode.
+fn vertex_coloured(mesh: &Mesh, alpha: impl Fn(f32) -> f32) -> Mesh {
+    let mut coloured = mesh.clone();
 
     if let Some(VertexAttributeValues::Float32x3(positions)) =
-        faded.attribute(Mesh::ATTRIBUTE_POSITION)
+        coloured.attribute(Mesh::ATTRIBUTE_POSITION)
     {
         let colours: Vec<[f32; 4]> = positions
             .iter()
-            .map(|position| [1.0, 1.0, 1.0, reflection_alpha(position[1])])
+            .map(|position| [1.0, 1.0, 1.0, alpha(position[1])])
             .collect();
-        faded.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+        coloured.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
     }
 
-    faded
+    coloured
 }
 
 #[cfg(test)]
@@ -713,6 +726,46 @@ mod tests {
             let indices = mesh.indices().expect("indexed mesh");
             assert_eq!(indices.len() % 3, 0, "triangles only");
             assert!(indices.iter().all(|i| i < vertex_count));
+        }
+    }
+
+    /// The sleeve's mesh is copied to gain its vertex colours, so everything the
+    /// artwork is made of — its geometry and the UVs that find the texture — has to
+    /// survive the copy untouched. The reflection's copy of the same mesh carries the
+    /// fade; the case's carries a flat white, so a case looks exactly as it did before
+    /// it had vertex colours at all.
+    #[test]
+    fn a_vertex_coloured_mesh_keeps_its_geometry_and_gains_an_alpha() {
+        let plain = build_art(WrapUv::FALLBACK);
+        let coloured = vertex_coloured(&plain, |_| 1.0);
+
+        assert_eq!(coloured.count_vertices(), plain.count_vertices());
+        assert_eq!(positions(&coloured), positions(&plain));
+        assert_eq!(normals(&coloured), normals(&plain));
+
+        let uvs = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(VertexAttributeValues::Float32x2(uvs)) => uvs.clone(),
+            other => panic!("unexpected uv data: {other:?}"),
+        };
+        assert_eq!(uvs(&coloured), uvs(&plain), "the artwork's UVs must survive");
+
+        match coloured.attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(VertexAttributeValues::Float32x4(colours)) => {
+                assert!(colours.iter().all(|colour| *colour == [1.0, 1.0, 1.0, 1.0]));
+            }
+            other => panic!("unexpected colour data: {other:?}"),
+        }
+
+        // And the reflection's copy is still the ramp it was: nearly full where it
+        // meets the floor line, nothing at the far end.
+        match vertex_coloured(&plain, reflection_alpha).attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(VertexAttributeValues::Float32x4(colours)) => {
+                let lowest = colours.iter().map(|c| c[3]).fold(f32::MAX, f32::min);
+                let highest = colours.iter().map(|c| c[3]).fold(f32::MIN, f32::max);
+                assert!(lowest < 0.05, "the far end must fade out, got {lowest}");
+                assert!(highest > 0.75, "the near end must nearly show, got {highest}");
+            }
+            other => panic!("unexpected colour data: {other:?}"),
         }
     }
 }
