@@ -178,8 +178,12 @@ pub(crate) fn sleeve_uv_path(root: &Path, console: &Console, game: &Game) -> Pat
 ///
 /// The box is the file's own aspect ratio, because a picture drawn into a box of
 /// the wrong shape comes out stretched — not an error anywhere, just a logo that
-/// looks wrong. A test reads each file's dimensions out of its PNG header and holds
-/// the pair together.
+/// looks wrong. The file itself is a *badge-sized copy* of the console's artwork,
+/// not the master: `scripts/prepare_badges.py` makes each one at twice the box, and
+/// a test holds every badge to that range. Drawn from the master instead, a logo
+/// several times larger than its box is resampled from full resolution every frame
+/// and its letterforms come out hard and stepped, because Bevy builds no mip chain
+/// for a loaded image to sample from.
 pub(crate) struct Badge {
     pub(crate) path: &'static str,
     pub(crate) width: f32,
@@ -194,7 +198,8 @@ pub(crate) struct Badge {
 /// so 37 puts the badge at x 0.035-0.166 and y 0.063-0.113 of the frame against the
 /// concept art's badge at 0.04-0.16, 0.05-0.10.
 pub(crate) const GAMECUBE_BADGE: Badge = Badge {
-    path: "textures/platforms/gc.png",
+    // The badge-sized copy of `gc.png`, which is 478 px wide against this box's 168.
+    path: "textures/platforms/gc-badge.png",
     width: 168.0,
     height: 37.0,
 };
@@ -207,7 +212,9 @@ pub(crate) const GAMECUBE_BADGE: Badge = Badge {
 /// the letters themselves come out within a pixel or two of the GameCube's own
 /// wordmark, and the badge keeps something like a corner's proportions.
 pub(crate) const PS2_BADGE: Badge = Badge {
-    path: "textures/platforms/ps2.png",
+    // The badge-sized copy of `ps2.png`, which is 1781 px wide against this box's
+    // 261.
+    path: "textures/platforms/ps2-badge.png",
     width: 261.0,
     height: 24.0,
 };
@@ -293,8 +300,15 @@ impl CurrentConsole {
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct OfConsole(pub(crate) usize);
 
-/// Load artwork with anisotropic filtering and mipmaps, which is what keeps a
-/// high-resolution cover crisp once a case is tilted away from the camera.
+/// Load artwork with linear filtering and the sharpest sampling the GPU offers.
+///
+/// The mipmaps this asks for do not exist. Bevy 0.15 loads an image at a single mip
+/// level and builds no chain for it — `ImageLoaderSettings` has no option for one —
+/// so a sampler asking for mip filtering is handed mip 0 whatever it says, and
+/// anisotropic clamping has nothing to work with either. That is why textures here
+/// are shipped at something near the size they are drawn rather than relying on
+/// minification: `scripts/prepare_badges.py` for the badges, and the sleeves' own
+/// size (see `prepare_test_art.py`).
 pub(crate) fn load_art(asset_server: &AssetServer, path: &str) -> Handle<Image> {
     asset_server.load_with_settings(path, |settings: &mut ImageLoaderSettings| {
         // Bevy's sampler descriptor defaults to nearest filtering, which is

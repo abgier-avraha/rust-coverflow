@@ -559,6 +559,20 @@ fn every_platform_logo_is_drawn_in_a_box_of_its_own_shape() {
              but the file is {file_width}x{file_height}, which is {file_aspect:.2}:1 — \
              it would come out stretched"
         );
+
+        // And it wants to be a copy between one and two times the box. Smaller and
+        // it is magnified and soft; larger and every frame resamples it from full
+        // resolution, which is what puts hard, stepped edges on a letterform —
+        // Bevy builds no mip chain for a loaded image to sample from instead.
+        assert!(
+            file_width >= width
+                && file_width <= width * 2.0
+                && file_height >= height
+                && file_height <= height * 2.0,
+            "the badge draws {path} ({file_width}x{file_height}) in a {width}x{height} box; \
+             it wants a copy between 1x and 2x that size, which \
+             `scripts/prepare_badges.py` writes"
+        );
     }
 }
 

@@ -8,8 +8,9 @@ are used only to say which console's games are on the shelf. Replace them with y
 own artwork, or drop the files and give a console no badge, before distributing a
 build: a console with no badge draws its name instead.
 
-Both files are the mark on transparency, and `library.rs` gives each badge a box of
-its own file's proportions — the GameCube's 478 x 105, the PlayStation 2's
-1781 x 164, which is far too wide to draw at the same height. A test reads the width
-and height out of each file's PNG header and fails if the two no longer match, which
-is what a stretched logo would look like from the code's side.
+The `-badge.png` files beside each master are working copies, made by
+`scripts/prepare_badges.py` at twice the size the badge draws them. A master is
+several times its box, and a texture that large has no mip chain to be sampled from
+— Bevy loads an image at a single mip level, whatever the sampler asks for — so
+drawing from the master resamples it from full resolution every frame and puts hard,
+stepped edges on the letterforms. Edit the masters and re-run the script.

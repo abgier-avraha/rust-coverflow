@@ -131,6 +131,16 @@ keep their order — this is the thing that makes them worth doing.
       header, so the logo cannot be drawn stretched.
       The file is named for the console, so the second console's logo is a file and
       a line rather than a rewrite of the badge — see the console item above.
+      **Found while doing this, and not yet dealt with**: Bevy 0.15 loads an image at
+      a single mip level, so the mipmaps and anisotropic filtering `load_art` asks
+      for do nothing and a texture drawn smaller than it ships is resampled from full
+      resolution every frame. That is what made the badges look stepped; they now
+      load working copies at twice their box (`scripts/prepare_badges.py`), and a
+      test holds every badge to that range. The **sleeves are the same case**: 1600 px
+      tall, drawn at a few hundred, so they alias the same way — softened and hidden
+      by the depth of field and by the reflections being transparent, but not fixed.
+      The fix is either to write `wrap.jpg` smaller (`TARGET_HEIGHT` in
+      `prepare_test_art.py`) or to build mip chains by hand.
 - [ ] **(M)** Clicking a case: shift it central, or flip the selection round.
       A click on a case that is *not* the selection shifts it to the middle — the
       same outcome as scrolling to it, and it should use the same easing so the

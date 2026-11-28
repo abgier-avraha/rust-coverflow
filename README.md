@@ -278,7 +278,11 @@ The look follows `concept-art/1.png`:
   the GameCube's badge is a mark and a wordmark set together in a near-square
   block, the PlayStation 2's is one long wordmark, and they are not the same shape.
   A console with no artwork of its own gets its name in the menu typeface instead.
-  Then `n / 12` top-right and a centred title
+  Each badge names a *working copy* of its artwork, at twice the size it is drawn
+  (`scripts/prepare_badges.py`, from the masters beside them): a texture several
+  times its box has no mip chain to be sampled from, so it is resampled from full
+  resolution every frame and comes out hard-edged. Then `n / 12` top-right and a
+  centred title
   card with the game title, its genre/players/year (the `meta` field of each
   `Game`) and the four actions in a row beneath it. Every dynamic piece goes
   through the `HudPart` enum, so one system updates all of it.
@@ -519,6 +523,8 @@ are the consoles' own marks, committed so that the badge has something to draw, 
 used only to say whose games are on the shelf. They are not covered by the project's
 own licence — see the note in that folder — and a build that would rather not carry
 them can drop the files and give the console no badge, which draws its name instead.
+`scripts/prepare_badges.py` writes the badge-sized copies the app loads, from the
+masters beside them.
 
 ```bash
 ./scripts/fetch_test_art.sh        # downloads and composes all twelve sleeves
