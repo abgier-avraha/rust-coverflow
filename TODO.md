@@ -81,6 +81,16 @@ keep their order — this is the thing that makes them worth doing.
       add to.
       Note that L1 and R1 are `GamepadButton::LeftTrigger` and `RightTrigger` in
       Bevy: the d-pad, the left stick and the south button are already spoken for.
+      Approach settled while looking at the code: spawn *both* consoles' rows at
+      startup and switch by visibility, rather than despawning and rebuilding. The
+      meshes, materials and reflections are all built from the console's own data
+      anyway, so the row for a console can be built once and hidden; switching then
+      moves the incoming row down into place and the outgoing one out of frame,
+      which is the transition, and it costs no asset churn per switch. What that
+      needs is a console id on each case, because six systems currently pick a case
+      out by index alone and each of them would otherwise match the other console's
+      row too: `update_hud`, `track_case_outline`, `rotate_selected_case`,
+      `layout_cases`, the hover/press test and the reflection pair.
 - [x] **(S)** Platform logos, in place of the platform name.
       Done as the logo *instead of* the name: `assets/textures/platforms/gc.png` is
       the console's whole lockup — the cube mark, `NINTENDO` and `GAMECUBE` already
@@ -144,7 +154,20 @@ keep their order — this is the thing that makes them worth doing.
       build wants a path rather than a search; and `assets/textures/input` is 1601
       files, of which the interface reads twenty, which is worth trimming before it
       is served.
-- [ ] **(M)** PS2 as the second console, with test art.
+- [~] **(M)** PS2 as the second console, with test art.
+      **The art is in.** `scripts/fetch_test_art.sh` now takes a console name and
+      fetches either the GameCube's twelve items or the PlayStation 2's, both from
+      the same uploader's "…-hiresscans" sets, which store a case flattened as
+      front | spine | back in one `…Box.jpg`. Twelve PS2 sleeves are committed under
+      `assets/textures/ps2/`, and the split needed no new code: a PS2 case is a DVD
+      case, so those scans come out at the same 1.5:1 and the same panel widths the
+      GameCube's do. Five of the twelve put their barcode near the top, which
+      `prepare_test_art.py` flags as possibly upside down — checked by eye, all five
+      are upright, so that warning is a false alarm for this batch rather than
+      something to act on.
+      **Left**: the console entry itself, the case-size spec, and the badge — there
+      is no PS2 badge artwork, so the badge wants to fall back to the console's name
+      as text where a console has no logo file.
       The first console that is not the GameCube, and so the first real test of
       the console layer above. It needs an entry in the console list, a sleeve
       folder under `assets/textures/` using the same `wrap.jpg` + `wrap.uv`
