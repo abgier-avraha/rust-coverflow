@@ -211,6 +211,27 @@ pub(crate) fn smooth_sampler() -> ImageSampler {
 /// picture, so the extra texels are anti-aliasing to throw away rather than detail
 /// to lose. It was 32 px when the icons were shown at 18, and doubling both keeps
 /// the ratio between what is drawn and what is seen.
+/// Where one action's icon lives, relative to `assets/`.
+///
+/// PNGs, sitting beside the SVGs they came from: `scripts/rasterise_icons.py`
+/// draws them, because Bevy has no SVG loader. The file names are the SVGs' own, so
+/// replacing an icon is a matter of dropping a new SVG in beside the old one and
+/// running that script — no code change, since the mapping below is by action.
+pub(crate) fn icon_asset(icon: Icon) -> &'static str {
+    match icon {
+        Icon::Play => "textures/icons/play.png",
+        Icon::Details => "textures/icons/info.png",
+        Icon::Settings => "textures/icons/settings.png",
+        Icon::Favourite => "textures/icons/star.png",
+    }
+}
+
+/// No longer drawn: the action row loads [`icon_asset`] instead, because the icons
+/// are the project's own files now rather than shapes from maths. Kept because the
+/// tests still check the shapes this draws — they are four different bits of
+/// geometry, and the tests are what notice if one of them comes out as a blob — and
+/// because it is the fallback if a file ever goes missing.
+#[allow(dead_code)]
 pub(crate) fn icon_texture(icon: Icon) -> Image {
     pub(crate) const SIZE: u32 = 64;
     let mut data = vec![0u8; (SIZE * SIZE * 4) as usize];
@@ -257,6 +278,12 @@ pub(crate) fn icon_texture(icon: Icon) -> Image {
 /// what makes this cheap: no second render pass and no shader, just the same
 /// `contains` asked about nine points — the pixel and eight around it — instead
 /// of one.
+/// No longer drawn: the icons have a soft shadow behind them instead of a stroke
+/// around them, so the grown mask this builds is unused. Kept rather than deleted
+/// because the shape it grows is the only thing that knows how the outline is
+/// meant to sit relative to the icon, and because this is a fresh decision that
+/// may yet go back.
+#[allow(dead_code)]
 pub(crate) fn icon_outline_texture(icon: Icon) -> Image {
     pub(crate) const SIZE: u32 = 64;
     // The box the outline is shown in, and so how much smaller the shape has to
@@ -278,8 +305,21 @@ pub(crate) fn icon_outline_texture(icon: Icon) -> Image {
             // gave a rim that faded out instead of a stroke, and it is the shape's
             // own anti-aliased edge, drawn on top of this, that keeps the inner
             // boundary smooth.
+            // The ring the shape is grown by. Symmetric, because a stroke has to
+            // reach equally in every direction — unlike the shadow the interface
+            // uses now, which falls one way.
+            const RING: [(f32, f32); 8] = [
+                (-1.0, 0.0),
+                (1.0, 0.0),
+                (0.0, -1.0),
+                (0.0, 1.0),
+                (-0.7, -0.7),
+                (0.7, -0.7),
+                (-0.7, 0.7),
+                (0.7, 0.7),
+            ];
             let mut covered = icon.contains(u * shrunk, v * shrunk);
-            for (ox, oy) in TEXT_OUTLINE_OFFSETS {
+            for (ox, oy) in RING {
                 covered |= icon.contains((u + ox * radius) * shrunk, (v + oy * radius) * shrunk);
             }
 

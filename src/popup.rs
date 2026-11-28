@@ -70,7 +70,7 @@ impl Default for Tuning {
             outline_metres: OUTLINE_METRES,
             outline_gain: OUTLINE_GAIN,
             outline_fades,
-            text_outline: TEXT_OUTLINE_PX,
+            text_outline: TEXT_SHADOW_PX,
             icon_outline: ICON_OUTLINE_PX,
         }
     }

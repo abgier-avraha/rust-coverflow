@@ -1,0 +1,9 @@
+The action icons in this folder are from Feather (https://feathericons.com), which
+is MIT licensed.
+
+The `.svg` files are the originals. The `.png` files beside them are rasterised from
+those by `scripts/rasterise_icons.py`, because Bevy has no SVG loader — the app
+loads the PNGs.
+
+The full MIT licence text belongs in this folder alongside this note; it is not
+reproduced here.

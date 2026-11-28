@@ -47,6 +47,15 @@ pub(crate) const ARC_RADIUS: f32 = 18.0;
 /// falls at 7.5 steps of [`ARC_STEP`], which is past the last case the window
 /// shows, so it never cuts the visible row short.
 pub(crate) const ARC_MAX_ANGLE: f32 = 1.2;
+/// How much of the arc's own angle a case is turned by.
+///
+/// The turn and the spacing are normally the same number: a case one step along the
+/// arc is turned by exactly one step's worth of angle, which is what a fan drawn on
+/// a circle does. This leans on that without touching it — the positions still come
+/// from [`ARC_STEP`] alone, so the row is no wider and no case moves, and only the
+/// facing changes. At 1.5 a case three steps out is turned 16.7 degrees rather than
+/// 11.2, and the neighbours are turned enough to read as angled rather than as flat.
+pub(crate) const ARC_YAW_GAIN: f32 = 6.0;
 /// Extra depth per step once the fan has reached its limit.
 pub(crate) const ARC_RECEDE: f32 = 0.6;
 
@@ -164,24 +173,30 @@ pub(crate) const OUTLINE_LAYERS: [OutlineLayer; 4] = [
         fade: 0.55,
     },
 ];
-/// How far a text outline's copies are pushed out from the words they outline,
-/// in pixels.
-pub(crate) const TEXT_OUTLINE_PX: f32 = 1.5;
-/// The eight ways a text outline is drawn out from its words, as fractions of
-/// [`TEXT_OUTLINE_PX`].
+/// How far a text shadow's copies sit from the words they shadow, in pixels.
+pub(crate) const TEXT_SHADOW_PX: f32 = 1.1;
+/// How much of the shadow's ink each of the eight copies lays down.
 ///
-/// Eight rather than four, so the stroke has no gaps where a glyph runs
-/// diagonally: Bevy 0.15 has no text stroke, and copies of the same words pushed
-/// out in a ring are what it has instead.
-pub(crate) const TEXT_OUTLINE_OFFSETS: [(f32, f32); 8] = [
-    (-1.0, 0.0),
-    (1.0, 0.0),
-    (0.0, -1.0),
+/// Eight copies at this alpha overlap into something that reads as a soft edge
+/// rather than as eight copies of the words: the core of the shadow comes out
+/// around 0.7 where they all land together, and the outside of the cluster fades
+/// as fewer of them cover it. Bevy 0.15 has no blur, so a cluster of copies is
+/// what a soft shadow is here — the same trick the text stroke used, spread out
+/// and dimmed instead of tight and solid.
+pub(crate) const TEXT_SHADOW_ALPHA: f32 = 0.14;
+/// Where a text shadow's eight copies sit, as fractions of [`TEXT_SHADOW_PX`].
+///
+/// Low and to the right, the way a shadow falls, and spread wide enough that the
+/// eight of them together are a halo rather than a rim.
+pub(crate) const TEXT_SHADOW_OFFSETS: [(f32, f32); 8] = [
+    (-1.5, -0.4),
+    (-0.6, -1.0),
+    (0.6, -0.6),
+    (-1.0, 0.5),
     (0.0, 1.0),
-    (-0.7, -0.7),
-    (0.7, -0.7),
-    (-0.7, 0.7),
-    (0.7, 0.7),
+    (1.0, 1.6),
+    (1.6, 1.0),
+    (2.1, 2.1),
 ];
 /// How big an icon is drawn, in pixels, and — since an icon's outline is grown
 /// from its own shape — the size its outline texture is built around.

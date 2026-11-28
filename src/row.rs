@@ -184,7 +184,16 @@ pub(crate) fn case_layout_in(offset: f32, tuning: &Tuning) -> (Vec3, Quat, Vec3)
         0.0,
         -tuning.arc_radius * (1.0 - theta.cos()) - over * ARC_RECEDE + forward,
     );
-    let rotation = Quat::from_rotation_y(-theta);
+    // Left of the selection, a case is turned to the right; right of it, to the
+    // left. `ARC_YAW_GAIN` leans on that without moving anything: the positions come
+    // from the arc alone, so only the facing changes.
+    //
+    // The gained turn is clamped by the same limit the arc is. `ARC_MAX_ANGLE` is
+    // what keeps a case from turning past a quarter turn and showing more edge than
+    // cover; leaning on the turn must not sneak past it, so past the limit the gain
+    // does nothing at all.
+    let yaw = (theta * ARC_YAW_GAIN).clamp(-ARC_MAX_ANGLE, ARC_MAX_ANGLE);
+    let rotation = Quat::from_rotation_y(-yaw);
     // Every case is [`CASE_SCALE`] of a real one, which is what makes the row
     // shorter in the frame and leaves the title card its room underneath.
     let scale = Vec3::splat((1.0 - offset.abs() * SCALE_FALLOFF).max(0.55) * tuning.art);

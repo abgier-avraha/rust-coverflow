@@ -79,16 +79,18 @@ pub(crate) struct ActionIcon(pub(crate) usize);
 #[derive(Component)]
 pub(crate) struct ActionPrompt(pub(crate) usize);
 
-/// An action's icon outline: the same shape grown, drawn behind the icon, and
-/// tinted by the same system that tints the icon itself, so a state cannot reach
-/// one of them and miss the other.
+/// An action's icon shadow: the dim copies drawn behind the icon.
+///
+/// The index is kept and no longer read: every copy is one colour in every state
+/// now, so nothing needs to know which action it belongs to. It is what you would
+/// want back if the copies ever went back to being a state-coloured stroke.
 #[derive(Component)]
-pub(crate) struct ActionIconOutline(pub(crate) usize);
+pub(crate) struct ActionIconOutline(#[allow(dead_code)] pub(crate) usize);
 
-/// One of the eight copies of an action's label, pushed out from it to make its
-/// stroke. Same deal: the system that paints a label paints these too.
+/// An action's label shadow: the dim copies of the words drawn behind them. The
+/// index is kept and no longer read, for the same reason as the icon's.
 #[derive(Component)]
-pub(crate) struct ActionLabelOutline(pub(crate) usize);
+pub(crate) struct ActionLabelOutline(#[allow(dead_code)] pub(crate) usize);
 
 /// Where the keyboard or gamepad is in the action row.
 ///
@@ -118,16 +120,21 @@ pub(crate) const ACTION_FLASH: f32 = 0.14;
 
 /// What an action looks like in one state.
 ///
-/// There is no fill: a state shows in the colour of the label and icon, and in
-/// the colour of the outline drawn round both of them. That is what the concept
-/// art offers — type and icons with a stroke round them rather than boxes to sit
-/// in — and it is also what lets four bare items read as one row.
+/// There is no fill: a state shows in the colour of the label and the icon. There
+/// used to be a stroke round both of them as well, which is what the concept art
+/// offers — type and icons with a stroke rather than boxes to sit in — and a soft
+/// shadow has taken its place. The shadow is one colour in every state, so the ink
+/// is what is left to say what is happening.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ItemLook {
     /// Colour of the label and the icon.
     pub(crate) ink: Srgba,
-    /// Colour of the stroke round the label and the icon. Fully transparent at
-    /// rest, which is what "no outline" means here.
+    /// The stroke that used to be drawn round the label and the icon, now kept and
+    /// no longer drawn: the soft shadow that replaced it is one fixed colour in
+    /// every state, so nothing in the scene reads this. The tests still do — it is
+    /// what keeps the three states distinguishable — and it is the value to hand
+    /// back if the stroke ever comes back.
+    #[allow(dead_code)]
     pub(crate) outline: Srgba,
 }
 
@@ -167,22 +174,24 @@ pub(crate) fn next_focus(current: usize, count: usize, backwards: bool) -> usize
     }
 }
 
-/// Spawn one line of the title card: the words, and a copy of them pushed out in
-/// each of eight directions behind them, which is the stroke round the glyphs.
+/// A line of the title card: the words, and a soft shadow behind them.
 ///
-/// The copies carry the same [`HudPart`] as the words and their own [`HudInk`],
-/// so the systems that swap the card's text and fade it in reach them without
-/// having to know they exist.
+/// The shadow is eight copies of the same words at low alpha, spread down and to
+/// the right — see [`TEXT_SHADOW_OFFSETS`]. There is no blur to be had in Bevy
+/// 0.15, so a cluster of dim copies is what a soft edge is; they carry the same
+/// [`HudPart`] as the words so the systems that swap the card's text and fade it
+/// in reach them without knowing they exist.
 pub(crate) fn spawn_card_line(
     parent: &mut ChildBuilder<'_>,
     font: Handle<Font>,
     size: f32,
     ink: Srgba,
-    outline: Srgba,
+    shadow: Srgba,
     part: HudPart,
 ) {
     parent.spawn(Node::default()).with_children(|words| {
-        for (ox, oy) in TEXT_OUTLINE_OFFSETS {
+        let shadow = shadow.with_alpha(shadow.alpha * TEXT_SHADOW_ALPHA);
+        for (ox, oy) in TEXT_SHADOW_OFFSETS {
             words.spawn((
                 Text::new(""),
                 TextFont {
@@ -190,12 +199,12 @@ pub(crate) fn spawn_card_line(
                     font_size: size,
                     ..default()
                 },
-                TextColor(outline.into()),
-                HudInk(outline.into()),
+                TextColor(shadow.into()),
+                HudInk(shadow.into()),
                 Node {
                     position_type: PositionType::Absolute,
-                    left: Val::Px(ox * TEXT_OUTLINE_PX),
-                    top: Val::Px(oy * TEXT_OUTLINE_PX),
+                    left: Val::Px(ox * TEXT_SHADOW_PX),
+                    top: Val::Px(oy * TEXT_SHADOW_PX),
                     ..default()
                 },
                 part,
@@ -376,11 +385,16 @@ pub(crate) fn apply_action_row(
     for (icon, mut image) in &mut icons {
         image.color = look(icon.0).ink.into();
     }
-    for (outline, mut text) in &mut label_outlines {
-        text.0 = look(outline.0).outline.into();
+    // The shadow copies are one colour in every state. A shadow that changed colour
+    // when the pointer arrived would be a highlight, and its job is to hold the
+    // words and the icons off the artwork rather than to say what is happening —
+    // that is what the ink of the words themselves is for.
+    let shadow = SCRIM_INK.with_alpha(SCRIM_INK.alpha * TEXT_SHADOW_ALPHA);
+    for (_, mut text) in &mut label_outlines {
+        text.0 = shadow.into();
     }
-    for (outline, mut image) in &mut icon_outlines {
-        image.color = look(outline.0).outline.into();
+    for (_, mut image) in &mut icon_outlines {
+        image.color = shadow.into();
     }
 }
 
@@ -392,6 +406,10 @@ pub(crate) fn fade_hud(
 ) {
     fade.0 = (fade.0 + time.delta_secs() / HUD_FADE_SECONDS).min(1.0);
     for (ink, mut colour) in &mut texts {
-        colour.0 = ink.0.with_alpha(fade.0);
+        // Each element's own alpha is scaled by the fade rather than replaced by
+        // it: a soft shadow is drawn at a fraction of its ink's alpha, and setting
+        // the alpha to the fade alone would bring it back at full strength and undo
+        // the softness the moment the card finished fading in.
+        colour.0 = ink.0.with_alpha(ink.0.alpha() * fade.0);
     }
 }

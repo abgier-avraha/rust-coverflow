@@ -447,6 +447,29 @@ fn a_pad_is_recognised_from_what_the_os_hands_over() {
 }
 
 #[test]
+fn every_action_icon_is_a_file_on_disk() {
+    // The row loads these by path now rather than drawing them, so a missing or
+    // renamed file is not an error anywhere — it is an icon that never appears. All
+    // four are checked, and so are the SVGs they are rasterised from: losing one of
+    // those would mean losing the ability to regenerate its PNG.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+
+    for (icon, label) in ACTIONS {
+        let path = icon_asset(icon);
+        assert!(
+            root.join(path).is_file(),
+            "{label}'s icon is missing: {path}"
+        );
+
+        let svg = path.replace(".png", ".svg");
+        assert!(
+            root.join(&svg).is_file(),
+            "{label}'s source SVG is missing: {svg}"
+        );
+    }
+}
+
+#[test]
 fn every_prompt_path_is_a_file_in_the_icon_set() {
     // A prompt path that does not exist is not an error anywhere — it is a prompt
     // that silently never appears. All twenty are checked against the set itself.
@@ -727,9 +750,11 @@ fn the_row_curves_away_symmetrically() {
     assert!(right_pos.x > 0.0, "the right neighbour sits to the right");
     assert!(right_pos.z < 0.0, "neighbours curve away from the viewer");
 
-    // Turned to face the viewer along the arc.
-    assert_eq!(right_rot, Quat::from_rotation_y(-ARC_STEP));
-    assert_eq!(left_rot, Quat::from_rotation_y(ARC_STEP));
+    // Turned to face the viewer along the arc, and then leaned on by the gain the
+    // row turns its cases by. Both halves are the row's shape: the arc decides the
+    // angle, the gain decides how much of it is used.
+    assert_eq!(right_rot, Quat::from_rotation_y(-ARC_STEP * ARC_YAW_GAIN));
+    assert_eq!(left_rot, Quat::from_rotation_y(ARC_STEP * ARC_YAW_GAIN));
 
     assert_eq!(right_scale, left_scale);
     assert!((right_scale.x - (1.0 - SCALE_FALLOFF) * CASE_SCALE).abs() < 1e-6);

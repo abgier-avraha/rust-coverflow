@@ -7,7 +7,6 @@
 use bevy::core_pipeline::bloom::Bloom;
 use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
-use bevy::render::alpha::AlphaMode;
 use bevy::render::camera::{PerspectiveProjection, Projection};
 use bevy::window::PrimaryWindow;
 
@@ -26,7 +25,6 @@ pub(crate) fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
     windows: Query<&Window, With<PrimaryWindow>>,
     wrap_layout: Res<WrapLayout>,
@@ -182,23 +180,16 @@ pub(crate) fn setup(
         Transform::from_xyz(0.0, -6.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
-    // Mirror floor. The cases are opaque so they draw first; this translucent
-    // dark sheet then blends over their reflections.
+    // No sheet over the floor. There was one — a translucent dark plane at
+    // `FLOOR_Y`, 42% opaque, covering everything below the floor line — which is
+    // what darkened the bottom half of the frame. It was there to dim the mirrored
+    // copies of the cases, and the copies are still here, undimmed: they are drawn
+    // below the floor and the wave shows behind them.
     //
-    // Alpha 0.42 rather than a guess: scripts/measure_concept.py reads the
-    // reflection in concept-art/1.png as about 0.58 of the case's brightness,
-    // so the sheet should let roughly that much through.
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(140.0, 70.0))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgba(0.03, 0.04, 0.09, 0.42),
-            perceptual_roughness: 0.12,
-            reflectance: 0.8,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        })),
-        Transform::from_xyz(0.0, FLOOR_Y, -6.0),
-    ));
+    // The one thing that mattered about it, for the record, is in
+    // `scripts/measure_concept.py`: the reflection in concept-art/1.png comes out
+    // at about 0.58 of the case's brightness, which is where the 0.42 came from.
+
 
     // Camera low and fairly close, with bloom to make the glow bleed and a
     // shallow depth of field so the cases either side of the selection fall
@@ -443,35 +434,43 @@ pub(crate) fn setup(
                                 ActionPrompt(index),
                             ));
 
-                            // The icon, with its outline drawn behind it: the
-                            // outline is the same shape grown by
-                            // `ICON_OUTLINE_PX`, and the icon sits inside the box
-                            // that growth needs.
+                            // The icon, with a soft shadow behind it: the same
+                            // cluster of dim copies the labels get, so a whole item
+                            // reads as one thing with one shadow under it. The box
+                            // is still grown by `ICON_OUTLINE_PX`, which is now the
+                            // room the shadow needs rather than the stroke did.
                             item.spawn(Node {
                                 width: Val::Px(ICON_BOX),
                                 height: Val::Px(ICON_BOX),
                                 ..default()
                             })
                             .with_children(|icon_box| {
+                                let shadow = SCRIM_INK.with_alpha(SCRIM_INK.alpha * TEXT_SHADOW_ALPHA);
+                                for (ox, oy) in TEXT_SHADOW_OFFSETS {
+                                    icon_box.spawn((
+                                        ImageNode {
+                                            image: asset_server.load(icon_asset(*icon)),
+                                            color: shadow.into(),
+                                            ..default()
+                                        },
+                                        Node {
+                                            position_type: PositionType::Absolute,
+                                            left: Val::Px(
+                                                ICON_OUTLINE_PX + ox * TEXT_SHADOW_PX,
+                                            ),
+                                            top: Val::Px(
+                                                ICON_OUTLINE_PX + oy * TEXT_SHADOW_PX,
+                                            ),
+                                            width: Val::Px(ICON_SIZE),
+                                            height: Val::Px(ICON_SIZE),
+                                            ..default()
+                                        },
+                                        ActionIconOutline(index),
+                                    ));
+                                }
                                 icon_box.spawn((
                                     ImageNode {
-                                        image: images.add(icon_outline_texture(*icon)),
-                                        color: look.outline.into(),
-                                        ..default()
-                                    },
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        left: Val::Px(0.0),
-                                        top: Val::Px(0.0),
-                                        width: Val::Px(ICON_BOX),
-                                        height: Val::Px(ICON_BOX),
-                                        ..default()
-                                    },
-                                    ActionIconOutline(index),
-                                ));
-                                icon_box.spawn((
-                                    ImageNode {
-                                        image: images.add(icon_texture(*icon)),
+                                        image: asset_server.load(icon_asset(*icon)),
                                         color: look.ink.into(),
                                         ..default()
                                     },
@@ -487,21 +486,20 @@ pub(crate) fn setup(
                                 ));
                             });
 
-                            // The label, and a copy of it pushed out in each of
-                            // eight directions behind it. Bevy 0.15 has no text
-                            // stroke, so that ring of copies is the stroke — which
-                            // is why one label is nine text nodes.
+                            // The label, and a soft shadow behind it. Bevy 0.15 has
+                            // no blur to soften a shadow with, so it is eight copies
+                            // of the same words at low alpha, spread down and to the
+                            // right — which is why one label is nine text nodes.
                             //
-                            // None of the nine wraps. At 13 px "Add to Favorites"
-                            // is about 105 px, and an item has 170 less the 40 px
-                            // prompt, the 22 px icon box and the two 7 px gaps —
-                            // 94 px — left for it, so the longest label breaks in
-                            // two and the row stops being a row. A label is one
-                            // line by definition here, and an item whose text runs
-                            // a little past its own box reads better than one
-                            // twice the height of its neighbours.
+                            // None of the nine wraps. At "Add to Favorites" the
+                            // longest label runs past the room an item has left for
+                            // it once the prompt and the icon have taken theirs, and
+                            // a label is one line by definition here: an item whose
+                            // text runs a little past its own box reads better than
+                            // one twice the height of its neighbours.
                             item.spawn(Node::default()).with_children(|words| {
-                                for (ox, oy) in TEXT_OUTLINE_OFFSETS {
+                                let shadow = SCRIM_INK.with_alpha(SCRIM_INK.alpha * TEXT_SHADOW_ALPHA);
+                                for (ox, oy) in TEXT_SHADOW_OFFSETS {
                                     words.spawn((
                                         Text::new(*label),
                                         TextFont {
@@ -513,11 +511,11 @@ pub(crate) fn setup(
                                             linebreak: LineBreak::NoWrap,
                                             ..default()
                                         },
-                                        TextColor(look.outline.into()),
+                                        TextColor(shadow.into()),
                                         Node {
                                             position_type: PositionType::Absolute,
-                                            left: Val::Px(ox * TEXT_OUTLINE_PX),
-                                            top: Val::Px(oy * TEXT_OUTLINE_PX),
+                                            left: Val::Px(ox * TEXT_SHADOW_PX),
+                                            top: Val::Px(oy * TEXT_SHADOW_PX),
                                             ..default()
                                         },
                                         ActionLabelOutline(index),
