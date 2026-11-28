@@ -4,6 +4,7 @@
 //! see everything: splitting the code up is about reading it, not hiding it.
 
 use bevy::prelude::*;
+use bevy::render::mesh::{Indices, VertexAttributeValues};
 use bevy::render::alpha::AlphaMode;
 use bevy::render::render_resource::Face;
 use std::f32::consts::PI;
@@ -507,6 +508,76 @@ fn every_action_icon_is_a_file_on_disk() {
             root.join(&svg).is_file(),
             "{label}'s source SVG is missing: {svg}"
         );
+    }
+}
+
+#[test]
+fn every_face_of_a_case_is_wound_outward() {
+    // The cases have to blend to fade, and blending a closed box needs its far faces
+    // culled — which only works if the winding says which faces those are. This is
+    // that assumption checked directly: from each triangle's winding, the normal
+    // should point away from the middle of the case rather than towards it. A face
+    // wound the wrong way is invisible once back faces are culled, which is what a
+    // case-sized hole in the row looks like.
+    fn positions(mesh: &Mesh) -> Vec<[f32; 3]> {
+        match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(VertexAttributeValues::Float32x3(values)) => values.clone(),
+            other => panic!("the mesh has no positions: {other:?}"),
+        }
+    }
+    fn faces(mesh: &Mesh) -> Vec<[u32; 3]> {
+        match mesh.indices() {
+            Some(Indices::U32(indices)) => indices
+                .chunks_exact(3)
+                .map(|face| [face[0], face[1], face[2]])
+                .collect(),
+            other => panic!("the mesh is not indexed triangles: {other:?}"),
+        }
+    }
+
+    let mut meshes = Assets::<Mesh>::default();
+    let case = CaseMeshes::build(&mut meshes, &[WrapUv::FALLBACK]);
+
+    for (name, handles) in [("shell", vec![case.shell.clone()]), ("art", case.art.clone())] {
+        for handle in handles {
+            let mesh = meshes.get(&handle).expect("a case mesh");
+            let points = positions(mesh);
+            let centre = points.iter().fold([0.0f32; 3], |sum, point| {
+                [sum[0] + point[0], sum[1] + point[1], sum[2] + point[2]]
+            });
+            let count = points.len() as f32;
+            let centre = [centre[0] / count, centre[1] / count, centre[2] / count];
+
+            let mut inward = 0;
+            let mut total = 0;
+            for [a, b, c] in faces(mesh) {
+                let (a, b, c) = (points[a as usize], points[b as usize], points[c as usize]);
+                let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let normal = [
+                    ab[1] * ac[2] - ab[2] * ac[1],
+                    ab[2] * ac[0] - ab[0] * ac[2],
+                    ab[0] * ac[1] - ab[1] * ac[0],
+                ];
+                // From the middle of the face, outwards.
+                let out = [
+                    (a[0] + b[0] + c[0]) / 3.0 - centre[0],
+                    (a[1] + b[1] + c[1]) / 3.0 - centre[1],
+                    (a[2] + b[2] + c[2]) / 3.0 - centre[2],
+                ];
+                let facing = normal[0] * out[0] + normal[1] * out[1] + normal[2] * out[2];
+                total += 1;
+                if facing < 0.0 {
+                    inward += 1;
+                }
+            }
+
+            assert_eq!(
+                inward, 0,
+                "{inward} of {total} triangles in the {name} mesh are wound inward, so \
+                 culling back faces would drop them"
+            );
+        }
     }
 }
 
