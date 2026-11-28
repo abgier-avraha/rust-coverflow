@@ -89,13 +89,9 @@ pub(crate) const PS2_CASE: CaseSpec = CaseSpec {
 
 /// How far the row moves, in metres, on the way in or out during a console switch.
 ///
-/// This has to clear the frame, and cannot be halved until the row can fade: the
-/// library is swapped at the deepest point of the move, and anything still on screen
-/// then shows the swap as the cases jumping sideways. Measured off a 1280x720 frame: a
-/// 1.9 m case covers 0.383 of the frame's height, so the frame is 4.96 m tall where the
-/// row stands and the foot of a case is 2.91 m below its top edge — this is that plus a
-/// margin. Halving it is the first thing to do once the fade works.
-pub(crate) const CONSOLE_SWITCH_LIFT: f32 = 3.4;
+/// BRANCH EXPERIMENT: halved, because the row fades to nothing and the distance no
+/// longer has to carry it off the frame.
+pub(crate) const CONSOLE_SWITCH_LIFT: f32 = 1.7;
 
 /// How long each of a switch's three parts takes, in seconds: the row travelling up
 /// and out, a pause with nothing on screen, and the next row coming down.
