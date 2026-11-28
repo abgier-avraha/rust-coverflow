@@ -7,8 +7,8 @@
 //!
 //! Controls: Left/Right arrows or A/D to scroll, hold the left mouse button and
 //! drag to turn the selected case, F11 for fullscreen, F3 toggles the debug
-//! overlay. The case opens on the middle of the library, so the frame starts with
-//! cases either side of the selection the way the concept art shows them.
+//! overlay. The row opens on the first game in the library, and each console keeps
+//! its own place once it has been left.
 //!
 //! Built and tested on Windows (`x86_64-pc-windows-gnu`); see `.cargo/config.toml`.
 

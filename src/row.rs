@@ -30,17 +30,12 @@ pub(crate) struct Selection {
 
 impl Default for Selection {
     fn default() -> Self {
-        // The middle of the library, rather than the first game. It is what the
-        // row is designed to look like — cases either side of the selection,
-        // the way concept-art/1.png shows them — and the first thing anyone
-        // sees should not be a half-empty row with everything piled up to the
-        // right of the one case on offer.
-        Self {
-            // The middle of the GameCube's library. Only the starting value: the
-            // console switch puts the selection in the middle of whichever
-            // console it has just moved to.
-            index: GAMES.len() / 2,
-        }
+        // The first game in the library, rather than its middle. Starting in the
+        // middle is the shape the row is designed to look like — cases either side
+        // of the selection, the way concept-art/1.png shows them — but the row takes
+        // that shape as soon as it is scrolled at all, and a list that opens
+        // somewhere in its middle is one you have to read to find the start of.
+        Self { index: 0 }
     }
 }
 
@@ -55,9 +50,9 @@ pub(crate) struct RememberedSelection(pub(crate) Vec<usize>);
 
 impl Default for RememberedSelection {
     fn default() -> Self {
-        // Each console starts in the middle of its own library, which is where the
-        // row is laid out to look like the concept art.
-        Self(CONSOLES.iter().map(|console| console.middle()).collect())
+        // Every console starts on its first game, and a console remembers nothing
+        // until it has been left at least once.
+        Self(vec![0; CONSOLES.len()])
     }
 }
 

@@ -242,13 +242,6 @@ impl Console {
     pub(crate) fn count(&self) -> usize {
         self.games.len()
     }
-
-    /// The middle of the library, which is where a row starts: cases either side
-    /// of the selection, rather than everything piled up to the right of the
-    /// first one.
-    pub(crate) fn middle(&self) -> usize {
-        self.count() / 2
-    }
 }
 
 /// The consoles, in the order Q/E and L1/R1 step through them.

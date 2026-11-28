@@ -612,9 +612,12 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | `--assets <dir>` | CLI flag: use a different assets root |
 | `--help` | CLI flag: print usage |
 
-The app opens on the **middle** of the library rather than the first game, so the
-first frame shows the row the way it is designed to look — cases either side of
-the selection. `Selection`'s `Default` is where that is set.
+The app opens on the **first game** in the library. Opening in the middle is the
+shape the row is designed to look like — cases either side of the selection, the
+way the concept art shows them — but the row takes that shape as soon as it is
+scrolled at all, and a list that opens somewhere in its middle is one you have to
+read to find the start of. `Selection`'s `Default` is where that is set, and
+switching consoles returns each one to where it was left.
 
 ## Debug overlay & vsync
 

@@ -77,7 +77,7 @@ keep their order — this is the thing that makes them worth doing.
       keeps its own selection: `RememberedSelection` writes the index on the way out
       and reads it back on the way in, so a console returns to the game you were on,
       clamped to the library it actually has. A console being shown for the first
-      time starts in the middle of its own library.
+      time starts on the first game in its list.
       The transition has two 100 ms phases: the row on screen travels
       `CONSOLE_SWITCH_LIFT` straight up and out of the frame while its *reflections*
       fade out, then the row for the new console is built, comes down that same

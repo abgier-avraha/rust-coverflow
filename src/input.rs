@@ -296,11 +296,9 @@ pub(crate) fn smoothing_factor(rate: f32, dt: f32) -> f32 {
 /// Bevy names the shoulder buttons the way an Xbox pad's are named, so L1 and R1
 /// are [`GamepadButton::LeftTrigger`] and [`GamepadButton::RightTrigger`].
 ///
-/// A switch takes the row away and builds the next console's in its place, so the
-/// selection moves to the middle of the new library and the cover goes back the
-/// way it was. The lift it starts is the whole of the transition: the incoming row
-/// eases down into place over [`CONSOLE_SWITCH_SECONDS`], and the HUD's card fades
-/// in over its own fraction of a second as it does for a selection change.
+/// A switch takes the row away and builds the next console's in its place. The
+/// selection goes back to wherever that console was left — see
+/// [`RememberedSelection`] — and the cover returns to the way it was.
 pub(crate) fn switch_input(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
@@ -332,8 +330,8 @@ pub(crate) fn switch_input(
     }
 
     // Away from this console, remembering where the selection was left, then to the
-    // next one, picking up where *it* was left — the middle of the library only the
-    // first time a console is shown.
+    // next one, picking up where *it* was left. Every console starts on its first
+    // game, so the first look at one is the top of its list.
     memory.0[console.0] = selection.index;
     console.0 = next_console(console.0, CONSOLES.len(), step);
     selection.index = remembered_index(memory.0[console.0], console.console().count());
