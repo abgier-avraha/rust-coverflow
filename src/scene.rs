@@ -162,10 +162,14 @@ pub(crate) fn spawn_library(
             // plastic left opaque: if the sleeve is what breaks, the cause is in the
             // texture's handling and not in blending a closed box.
             alpha_mode: AlphaMode::Blend,
-            cull_mode: Some(Face::Back),
+            // BRANCH EXPERIMENT (blend-nocull): culling is what is suspected of dropping
+            // the sleeve — the row band comes out 15% neutral grey against 3% opaque, and
+            // neutral grey is the plastic's own colour, so the artwork is being replaced
+            // by the shell behind it. With no culling both faces draw, which is the
+            // inside-out look the reflections had to solve; but if the artwork comes back,
+            // culling is the cause and the fix is the sleeve mesh's winding.
+            cull_mode: None,
             double_sided: false,
-            // Two centimetres, not one: this is added to the sort key, which is a
-            // distance in metres, and neighbouring cases are only about 13 cm apart.
             depth_bias: -0.02,
             ..default()
         });
