@@ -204,19 +204,17 @@ pub(crate) const GAMECUBE_BADGE: Badge = Badge {
     height: 37.0,
 };
 
-/// The PlayStation 2's badge: the PS2 wordmark, 1781 x 164.
+/// The PlayStation 2's badge: the PS2 wordmark, 798 x 148.
 ///
-/// Deliberately not as tall as the GameCube's badge. That one is a mark and a
-/// wordmark set together into a near-square block; this is one long word, and sized
-/// to the same height it would reach a third of the way across the frame. At 24 px
-/// the letters themselves come out within a pixel or two of the GameCube's own
-/// wordmark, and the badge keeps something like a corner's proportions.
+/// Sized by width rather than by height, to sit in the corner beside the GameCube's
+/// as the same sort of thing: both badges come out about 168 px wide, and this one
+/// 31 px tall against the other's 37, because this is a wordmark alone where that
+/// one is a mark and a wordmark together.
 pub(crate) const PS2_BADGE: Badge = Badge {
-    // The badge-sized copy of `ps2.png`, which is 1781 px wide against this box's
-    // 261.
+    // The badge-sized copy of `ps2.png`, which is 798 px wide against this box's 167.
     path: "textures/platforms/ps2-badge.png",
-    width: 261.0,
-    height: 24.0,
+    width: 167.0,
+    height: 31.0,
 };
 
 /// One console the launcher can show: its library, where its artwork lives, and

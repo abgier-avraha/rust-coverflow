@@ -29,10 +29,11 @@ from PIL import Image
 HERE = pathlib.Path(__file__).resolve().parent
 PLATFORMS = HERE.parent / "assets" / "textures" / "platforms"
 
-# master: (the size the badge draws it at) — the copies come out at twice these.
+# master: (the size the badge draws it at) — the copies come out at twice these, and
+# each pair has to be the master's own aspect ratio: the script checks.
 BADGES = {
     "gc": (168, 37),
-    "ps2": (261, 24),
+    "ps2": (167, 31),
 }
 
 
@@ -42,12 +43,27 @@ def main() -> None:
         copy = PLATFORMS / f"{name}-badge.png"
 
         image = Image.open(master).convert("RGBA")
+
+        # A box of the wrong shape would stretch the logo, and swapping a master for
+        # one of a different shape is exactly how that happens — so say so here,
+        # where the box is written down beside the file it belongs to, rather than
+        # leaving it to be noticed on screen.
+        master_aspect = image.width / image.height
+        box_aspect = width / height
+        if abs(box_aspect / master_aspect - 1.0) > 0.01:
+            raise SystemExit(
+                f"{name}: the drawn box is {width}x{height} = {box_aspect:.3f}:1 but "
+                f"{master.name} is {image.width}x{image.height} = {master_aspect:.3f}:1. "
+                f"Set the box to the file's shape — in BADGES here and in the "
+                f"console's badge in src/library.rs — and run this again."
+            )
+
         # LANCZOS because this is the one resample that decides how the badge's
         # edges look for good; everything after it is a texture fetch.
         image = image.resize((width * 2, height * 2), Image.LANCZOS)
         image.save(copy)
 
-        print(f"{name}: {Image.open(master).size} -> {image.size}  {copy.name}")
+        print(f"{name}: master {Image.open(master).size} -> {copy.name} {image.size}")
 
 
 if __name__ == "__main__":
