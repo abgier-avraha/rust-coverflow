@@ -75,17 +75,21 @@ keep their order — this is the thing that makes them worth doing.
       what the case is shaped like. Q/E and L1/R1 (`GamepadButton::LeftTrigger` and
       `RightTrigger`) step through them, wrapping at both ends, and carry the
       selection to the middle of the new library.
-      The transition has two 100 ms phases: the row on screen fades out and travels
-      `CONSOLE_SWITCH_LIFT` straight up and out of the frame, then the row for the
-      new console is built, fades in and comes down that same distance, with the
-      HUD's card held hidden through the first phase. The *fade* is what the row's
-      materials are for: they are `AlphaMode::AlphaToCoverage` rather than opaque, so
-      a switch can scale their alpha while the depth write stays — which keeps the
-      cases hiding one another and stops the inside of a case showing through its
-      front, the thing that made blending unusable. It costs smoothness: the coverage
-      mask has as many levels as the frame has MSAA samples, so the fade is a stipple
-      over 100 ms rather than a dissolve. Blending would be smooth and would bring
-      the inside-out artefact back with it.
+      The transition has two 100 ms phases: the row on screen travels
+      `CONSOLE_SWITCH_LIFT` straight up and out of the frame while its *reflections*
+      fade out, then the row for the new console is built, comes down that same
+      distance and its reflections fade in, with the HUD's card held hidden through
+      the first phase.
+      **The cases themselves do not fade, deliberately, for now.** A fade needs
+      alpha, and the case materials are opaque for a reason: blending a closed box
+      draws its far faces through its near ones. Alpha-to-coverage was tried — the
+      one mode that keeps the depth write — and it replaced the *selected* case's
+      artwork with a white slab, which is Bevy's placeholder for a texture it has
+      not got: A2C breaks a textured `StandardMaterial` here. So the fade covers what
+      can take it (the reflections, which already blend, and the outline's layers)
+      and the cases leave by moving. The next attempt wants a material of our own
+      rather than `StandardMaterial`: one that samples the sleeve and blends in a
+      pass of its own, so the box keeps its depth and the artwork keeps its alpha.
       **And nothing is loaded during a switch.** `setup` asks for every console's
       sleeves and badges up front, holding the handles in `Preloaded` to keep them
       alive; without that a switch decoded and uploaded thirteen megabytes of scans

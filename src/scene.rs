@@ -120,14 +120,6 @@ pub(crate) fn spawn_library(
             reflectance: 0.7,
             cull_mode: None,
             double_sided: true,
-            // Alpha-to-coverage rather than opaque, so that a switch can fade the row
-            // out by scaling its alpha: this keeps the depth write, so the cases still
-            // hide one another and the inside of a case cannot show through its front,
-            // and at an alpha of 1 it is indistinguishable from opaque. What it is not
-            // is smooth — the coverage mask has as many levels as the frame has MSAA
-            // samples — so a fade reads as a stipple rather than a dissolve, which is
-            // the price of keeping the depth.
-            alpha_mode: AlphaMode::AlphaToCoverage,
             ..default()
         });
         // Every case carries its own scanned sleeve, printed paper: a low
@@ -140,7 +132,6 @@ pub(crate) fn spawn_library(
             reflectance: 0.12,
             cull_mode: None,
             double_sided: true,
-            alpha_mode: AlphaMode::AlphaToCoverage,
             ..default()
         });
         // The reflection's pair differ from those two in how they take
@@ -173,14 +164,19 @@ pub(crate) fn spawn_library(
         });
     }
 
-    // Everything the fade has to touch: the four materials each case is drawn with,
-    // and then the outline's layers, with the fades they were built with so the
-    // stroke keeps its ramp while the row goes.
+    // What the fade can actually fade: the floor reflections, which are drawn with
+    // `Blend` already, and the outline's layers, with the fades they were built with
+    // so the stroke keeps its ramp while the row goes.
+    //
+    // The cases themselves are opaque, and a fade needs alpha. Alpha-to-coverage was
+    // tried, since it is the one mode that keeps the depth write a closed box needs —
+    // and it put a white slab in place of the selected case's artwork, which is
+    // Bevy's placeholder for a texture it has not got. So the cases leave by moving,
+    // which is what the lift is for, and the half of the row that hangs below the
+    // floor dissolves underneath them.
     let mut inks: Vec<(Handle<StandardMaterial>, f32)> = Vec::new();
     for case_materials in &per_case {
         for handle in [
-            &case_materials.plastic,
-            &case_materials.art,
             &case_materials.plastic_reflection,
             &case_materials.art_reflection,
         ] {
