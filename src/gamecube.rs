@@ -313,25 +313,30 @@ fn build_shell() -> Mesh {
     // are the edges of the chamfer, so each face is the case size less the
     // bevel — exactly what the sleeve covers.
     let spec = [(-hd, b), (-hd + b, 0.0), (hd - b, 0.0), (hd, b)];
+    let ring_at = |(z, inset): (f32, f32)| -> Vec<Vec3> {
+        outline(CASE_W, CASE_H, CORNER_R, inset)
+            .into_iter()
+            .map(|p| Vec3::new(p.x, p.y, z))
+            .collect()
+    };
 
     let mut builder = Builder::default();
-    let rings: Vec<Vec<u32>> = spec
-        .iter()
-        .map(|&(z, inset)| {
-            let points: Vec<Vec3> = outline(CASE_W, CASE_H, CORNER_R, inset)
-                .into_iter()
-                .map(|p| Vec3::new(p.x, p.y, z))
-                .collect();
-            builder.ring(&points)
-        })
-        .collect();
+    let rings: Vec<Vec<u32>> = spec.iter().map(|&s| builder.ring(&ring_at(s))).collect();
 
     for pair in rings.windows(2) {
         builder.loft(&pair[0], &pair[1]);
     }
-    let last = rings.len() - 1;
-    builder.cap(&rings[0], Vec3::new(0.0, 0.0, -hd), false);
-    builder.cap(&rings[last], Vec3::new(0.0, 0.0, hd), true);
+
+    // Each face is closed with a ring of its own, not the loft's outer one. Sharing it
+    // averages the face's normal with the chamfer's, and that average tilts diagonally
+    // at the corners of the cap's fan — so a highlight crossing the front of a case
+    // shades as four wedges meeting in the middle, which is the triangulation showing
+    // through. With a copy, every vertex of the face points squarely along Z and the
+    // face is flat, while the chamfer and the walls keep the smooth shading they had.
+    let back = builder.ring(&ring_at(spec[0]));
+    builder.cap(&back, Vec3::new(0.0, 0.0, -hd), false);
+    let front = builder.ring(&ring_at(spec[3]));
+    builder.cap(&front, Vec3::new(0.0, 0.0, hd), true);
 
     builder.build()
 }
@@ -707,6 +712,52 @@ mod tests {
         assert!(
             deepest > CASE_D * 0.5 - EDGE_BEVEL,
             "spine art stops at the flat wall instead of wrapping the chamfers: {deepest}"
+        );
+    }
+
+    /// The plastic's flat faces are flat-*shaded*: their ring is a copy of the loft's
+    /// rather than shared with it. Shared, the face's normal is averaged with the
+    /// chamfer's, and that average tilts diagonally at the corners of the cap's fan — so
+    /// a highlight crossing the front of a case shades as four wedges meeting in the
+    /// middle, which is the triangulation showing through.
+    #[test]
+    fn the_plastic_faces_are_shaded_flat() {
+        let mesh = build_shell();
+        let points = positions(&mesh);
+        let directions = normals(&mesh);
+        let front = CASE_D * 0.5;
+
+        // The loft's four rings, then a ring and a centre for each face.
+        assert_eq!(
+            points.len(),
+            4 * OUTLINE_POINTS + 2 * (OUTLINE_POINTS + 1),
+            "each face should close on a ring of its own"
+        );
+
+        // The front face's own ring, which is the last one added.
+        let first = points.len() - OUTLINE_POINTS - 1;
+        for (i, normal) in directions[first..points.len() - 1].iter().enumerate() {
+            assert!(
+                (points[first + i][2] - front).abs() < 1e-6,
+                "the face's ring should lie on the face"
+            );
+            assert!(
+                normal[2] > 0.999,
+                "vertex {i} of the face faces {normal:?} instead of straight out"
+            );
+        }
+        assert!(
+            directions[points.len() - 1][2] > 0.999,
+            "the face's centre should point straight out too"
+        );
+
+        // The loft's own outer ring lies on the same plane and is *not* flat: it keeps
+        // the chamfer's tilt, which is what stops the chamfer reading as a crease.
+        assert!(
+            directions[3 * OUTLINE_POINTS..4 * OUTLINE_POINTS]
+                .iter()
+                .any(|normal| normal[2] < 0.99),
+            "the chamfer's ring should keep a normal of its own"
         );
     }
 
