@@ -157,6 +157,32 @@ pub(crate) fn setup(
         Transform::from_xyz(-4.0, 5.0, -7.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
+    // The fill: the third light, and the one that was missing. The key comes from
+    // above and the rim from behind, so a case turned to face the floor was lit by
+    // nothing but the ambient — a dim, cool wash — and its sleeve read as grey
+    // instead of as its own colours. Turning a case by hand is the whole point of
+    // this interface, so the artwork has to survive being turned away from the key.
+    //
+    // From below and in front, which is where a cover turned to face the floor is
+    // pointing — and, at about 37 degrees to the front of an upright case, at an
+    // angle to *that* too. Both matter: a light nearly tangent to a surface leaves a
+    // Fresnel sheen over it rather than lighting it, and a fill moved to sit almost
+    // straight underneath was measured washing the sleeve pale — its chroma fell
+    // from 90 to 36 — while doing nothing useful for the floor or the backdrop.
+    //
+    // Nearly white, like the key and unlike the ambient and the rim: a tinted fill
+    // is a filter over the artwork, which is the thing being fixed. Dimmer than the
+    // key, so the key still decides how the row is modelled.
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 2_000.0,
+            color: Color::srgb(1.0, 0.99, 0.98),
+            shadows_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(0.0, -6.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+
     // Mirror floor. The cases are opaque so they draw first; this translucent
     // dark sheet then blends over their reflections.
     //
