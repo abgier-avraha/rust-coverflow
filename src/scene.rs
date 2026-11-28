@@ -35,8 +35,13 @@ pub(crate) struct FadedInk {
     pub(crate) handle: Handle<StandardMaterial>,
     /// The opacity the material was built with, as a fraction of full.
     pub(crate) ink: f32,
-    /// The glow it was built with, at full strength.
-    pub(crate) glow: LinearRgba,
+    /// The glow it was built with, at full strength — or `None` for a material whose
+    /// emissive is not the fade's to write.
+    ///
+    /// The cases need the `None`. Their sleeve's emissive carries the selection's lift,
+    /// written by `layout_cases`; scaling it to nothing here would erase that lift every
+    /// time a switch touched the row.
+    pub(crate) glow: Option<LinearRgba>,
 }
 
 /// The materials a row is drawn with, and their own opacity before a switch scales
@@ -90,7 +95,9 @@ pub(crate) fn fade_row(
             // accent in their emissive, so scaling their alpha alone did nothing
             // visible and the stroke hung there at full brightness over a row that had
             // already gone.
-            material.emissive = entry.glow * alpha;
+            if let Some(glow) = entry.glow {
+                material.emissive = glow * alpha;
+            }
         }
     }
 }
@@ -138,11 +145,16 @@ pub(crate) fn spawn_library(
             base_color: Color::srgb(0.22, 0.23, 0.26),
             perceptual_roughness: 0.18,
             reflectance: 0.7,
-            // Opaque, and it has to be. Every attempt to blend the case body lost the
-            // sleeve's artwork — see the note on the art material below. An opaque shell
-            // writes depth, which is what keeps its own far wall behind the sleeve it
-            // wraps.
-            double_sided: true,
+            // Blended so a switch can fade the whole row, and culled to its outside.
+            //
+            // Culling is what makes the blend legal: a blend writes no depth, so without
+            // it the inside of the shell is drawn over the sleeve it wraps. The floor
+            // reflections have always been culled for this reason, and at `Face::Front`
+            // because mirroring reverses their winding. A case is not mirrored, so this
+            // is `Back`.
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: Some(Face::Back),
+            double_sided: false,
             ..default()
         });
         // Every case carries its own scanned sleeve, printed paper: a low
@@ -153,18 +165,16 @@ pub(crate) fn spawn_library(
             base_color_texture: Some(load_art(asset_server, &sleeve_asset(library, game))),
             perceptual_roughness: 0.68,
             reflectance: 0.12,
-            // Blended, with the plastic deliberately left opaque. This is the one
-            // material in the project carrying a base colour texture, and blending it has
-            // so far cost the sleeve its artwork: it renders as its own base colour,
-            // white, under every culling setting tried.
+            // Blended, so the sleeve fades with the row, and not culled: it is a set of
+            // panels lying on the case's faces rather than a closed box, and
+            // `double_sided` is what gives the panels facing away the right lighting.
             //
-            // Its reflection is a clone of this same material — same texture handle, same
-            // alpha mode — and that clone *is* blended and *does* draw the artwork. The
-            // only structural difference left between the two was the mesh: the
-            // reflection's sleeve carried a vertex colour attribute and this one did not.
-            // Both carry one now (`vertex_coloured`), and this is the test. If the sleeve
-            // keeps its artwork while blended, that attribute was the whole of it, and
-            // the plastic can be blended to match.
+            // This is the material that used to lose its artwork when blended — it
+            // rendered as its own base colour, white, under every culling setting. The
+            // reflection's copy of the same mesh, blended from the same texture, had
+            // always drawn its artwork, and the one structural difference between the two
+            // meshes was that the reflection's carried vertex colours. Both carry them
+            // now (`vertex_coloured`), same geometry and same UVs.
             alpha_mode: AlphaMode::Blend,
             double_sided: true,
             // The reflections keep their tie with the shell they share a translation
@@ -203,21 +213,23 @@ pub(crate) fn spawn_library(
         });
     }
 
-    // What a switch fades: the reflections, which carry the fade in their vertex
-    // colours, and the outline, which carries its glow in its emissive. The cases are
-    // opaque and deliberately absent — a blended case loses its sleeve's artwork, so
-    // the row leaves the frame instead, which needs the full lift.
+    // Every material the row is drawn with, so the whole row can fade — the cases, and
+    // the reflections, which carry the fade in their vertex colours as well so a fading
+    // case has a fading image of itself in the floor.
     let mut inks: Vec<FadedInk> = Vec::new();
     for case_materials in &per_case {
         for handle in [
+            &case_materials.plastic,
+            &case_materials.art,
             &case_materials.plastic_reflection,
             &case_materials.art_reflection,
         ] {
             inks.push(FadedInk {
                 handle: handle.clone(),
                 ink: 1.0,
-                // The reflections do not light themselves: their glow is nothing.
-                glow: LinearRgba::BLACK,
+                // Nothing here lights itself. The reflections are dark, and the case's
+                // sleeve carries the selection's lift, which is not the fade's to write.
+                glow: None,
             });
         }
     }
@@ -253,7 +265,7 @@ pub(crate) fn spawn_library(
         inks.push(FadedInk {
             handle: material.clone(),
             ink: layer.fade,
-            glow: OUTLINE_EMISSIVE,
+            glow: Some(OUTLINE_EMISSIVE),
         });
         commands.spawn((
             Mesh3d(case.shell.clone()),
