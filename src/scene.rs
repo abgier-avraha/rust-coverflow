@@ -153,22 +153,20 @@ pub(crate) fn spawn_library(
             base_color_texture: Some(load_art(asset_server, &sleeve_asset(library, game))),
             perceptual_roughness: 0.68,
             reflectance: 0.12,
-            // Blended, and culled to its outside like the plastic — the sleeve sits
-            // inside the shell, and a blend writes no depth, so the only thing keeping
-            // the shell's far wall off it is that both are culled to one surface.
+            // Opaque. This is the one material in the project carrying a base colour
+            // texture, and it loses that texture when it is blended: the sleeve renders
+            // as its own base colour, white, under every culling setting tried.
             //
-            // `Face::Back`, not `Front`: the reflections cull the *front* because
-            // mirroring reverses their winding, and a case is not mirrored. This is the
-            // setting the earlier branch used and it looked wrong there for a different
-            // reason — its `depth_bias` was a whole metre, which sorted every sleeve
-            // behind its own shell.
-            alpha_mode: AlphaMode::Blend,
-            cull_mode: Some(Face::Back),
-            double_sided: false,
-            // Two centimetres, not one: this is added to the *sort key*, and the key is a
-            // distance in metres while neighbouring cases are only about 13 cm apart. It
-            // breaks the tie between a sleeve and the shell it shares a translation with,
-            // so the artwork is the one drawn last.
+            // Its reflection is a clone of this same material — same texture handle,
+            // same alpha mode — and that clone *is* blended and *does* draw the artwork.
+            // So the texture binds, and the alpha mode is not fatal on its own. The one
+            // structural difference left is that the reflection's mesh carries vertex
+            // colours (see `faded`) and this one does not, which is the next thing to
+            // try. Until then the cases stay opaque and the row leaves the frame instead
+            // of fading.
+            double_sided: true,
+            // The reflections keep their tie with the shell they share a translation
+            // with, and this is what breaks it. Harmless here, where depth does that job.
             depth_bias: -0.02,
             ..default()
         });
