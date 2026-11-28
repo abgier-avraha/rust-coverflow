@@ -67,7 +67,23 @@ keep their order — this is the thing that makes them worth doing.
       hues that were carrying a good deal of both and summing into a wash.
       Left for later: the palette should follow the console's accent, which needs
       more than one console to follow (see the demo path above).
-- [ ] **(M)** Switch consoles with Q/E and L1/R1, with a transition between them.
+- [x] **(M)** Switch consoles with Q/E and L1/R1, with a transition between them.
+      Done. `library.rs` has a `Console` — a slug, a name, the sleeve folder, the
+      badge art, the case's measurements and the library itself — with the GameCube
+      and the PlayStation 2 in `CONSOLES`, and `CurrentConsole` is the resource the
+      whole app reads through: how many cases there are, where the sleeves live,
+      what the case is shaped like. Q/E and L1/R1 (`GamepadButton::LeftTrigger` and
+      `RightTrigger`) step through them, wrapping at both ends, and carry the
+      selection to the middle of the new library.
+      The transition is a lift: the row is built standing `CONSOLE_SWITCH_LIFT`
+      above its place and eased down over `CONSOLE_SWITCH_SECONDS`, with the HUD's
+      card fading in as it does for a selection change. The row is *rebuilt* rather
+      than pre-built and toggled, which was the plan at first and turned out to be
+      the expensive way round: building it once per console at startup needs a
+      console id on every case and a filter in each of the six systems that pick a
+      case out by index, and rebuilding needs neither — only `setup` and
+      `switch_console` know which console is on screen. It costs a few milliseconds
+      and a handful of orphaned assets per switch.
       This is the first thing that needs a *console* above the game list: a
       `Console` resource with a name, an accent, a logo and a library of its own,
       with `GAMES`, `CASE_COUNT` and `SLEEVE_DIR` read through it rather than
@@ -165,9 +181,10 @@ keep their order — this is the thing that makes them worth doing.
       `prepare_test_art.py` flags as possibly upside down — checked by eye, all five
       are upright, so that warning is a false alarm for this batch rather than
       something to act on.
-      **Left**: the console entry itself, the case-size spec, and the badge — there
-      is no PS2 badge artwork, so the badge wants to fall back to the console's name
-      as text where a console has no logo file.
+      **Left**: the per-console accent — the wave's palette and the outline's colour
+      — which is `theme.rs`'s one accent shared by everything at the moment, and
+      wants to become a field on `Console`. Everything else here has landed: the
+      console entry, the library, the badge fallback and the case measurements.
       The first console that is not the GameCube, and so the first real test of
       the console layer above. It needs an entry in the console list, a sleeve
       folder under `assets/textures/` using the same `wrap.jpg` + `wrap.uv`

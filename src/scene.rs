@@ -23,38 +23,45 @@ use crate::row::*;
 use crate::theme::*;
 
 /// Spawn the case row, lighting, a floor and the camera.
-pub(crate) fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    asset_server: Res<AssetServer>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    wrap_layout: Res<WrapLayout>,
-) {
-    // The shell and film meshes are shared by every case; the sleeve meshes are
-    // one per game, because a sleeve's panel boundaries are baked into its UVs.
-    let case = CaseMeshes::build(&mut meshes, &wrap_layout.0);
-    commands.insert_resource(case.clone());
+/// Which console's row is on screen.
+#[derive(Resource, Default)]
+pub(crate) struct Row {
+    pub(crate) console: usize,
+}
 
-    // How much of the library this window can show. The fan is laid out in world
-    // units, so the camera's field of view and the window's aspect decide, not
-    // the layout — worth saying out loud, because it is what people expect to
-    // change when they resize the window.
-    if let Ok(window) = windows.get_single() {
-        let aspect = window.width() / window.height().max(1.0);
-        info!(
-            "a {}x{} window shows {} of the {CASE_COUNT} cases around the selection (aspect {aspect:.2})",
-            window.width(),
-            window.height(),
-            visible_cases(aspect)
-        );
-    }
+/// Build one console's row: its cases, their floor reflections and the outline.
+///
+/// Everything here is per console — the sleeves, their panel boundaries, the
+/// case's measurements, the reflection's materials — which is why a switch builds
+/// the row afresh rather than sliding one into place. It costs a few milliseconds
+/// per switch, and buys something worth more: not one of the systems that pick a
+/// case out by index has to know which console's row it is looking at.
+///
+/// `lift` is how far above its place the row starts, which is what the switch's
+/// transition is made of — a row built in place would have nothing to show.
+pub(crate) fn spawn_library(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    asset_server: &AssetServer,
+    wrap_layout: &[Vec<WrapUv>],
+    console: usize,
+    lift: f32,
+) {
+    let library = &CONSOLES[console % CONSOLES.len()];
+    let case = CaseMeshes::build(meshes, &wrap_layout[console % wrap_layout.len()]);
+    info!(
+        "{}: a row of {} cases ({})",
+        library.slug,
+        library.count(),
+        library.name
+    );
 
     // One set of materials per case, shared with that case's floor reflection.
     // Everything is double sided because the mirrored copy has a negative Y
     // scale, which flips the winding order.
-    let mut per_case = Vec::with_capacity(CASE_COUNT);
-    for game in &GAMES {
+    let mut per_case = Vec::with_capacity(library.count());
+    for game in library.games {
         let plastic = materials.add(StandardMaterial {
             base_color: Color::srgb(0.22, 0.23, 0.26),
             perceptual_roughness: 0.18,
@@ -63,36 +70,25 @@ pub(crate) fn setup(
             double_sided: true,
             ..default()
         });
-        // Every case carries its own scanned sleeve. Rendered as printed paper:
-        // a low reflectance and a rough surface, so the specular does not lay a
-        // veil of white over the artwork in the middle of the row. Both numbers
-        // were pushed further after measuring the result: a white specular lobe
-        // over saturated ink is a desaturating filter, and at 0.30 reflectance the
-        // selected case was carrying half the chroma of its own scan.
+        // Every case carries its own scanned sleeve, printed paper: a low
+        // reflectance and a rough surface, so the specular does not lay a veil of
+        // white over the artwork in the middle of the row. Measured, at 0.30
+        // reflectance the selected case carried half the chroma of its own scan.
         let art_material = materials.add(StandardMaterial {
-            base_color_texture: Some(load_art(&asset_server, &sleeve_asset(game))),
+            base_color_texture: Some(load_art(asset_server, &sleeve_asset(library, game))),
             perceptual_roughness: 0.68,
             reflectance: 0.12,
             cull_mode: None,
             double_sided: true,
             ..default()
         });
-        // The reflection wears the same two materials with two changes, and between
-        // them they are what make a faded reflection work at all.
-        //
-        // `Blend`, because a fade is a gradient and alpha-to-coverage is not: a
-        // dithered alpha has only as many levels as the frame has MSAA samples, so
-        // at 4x it steps through 1.0, 0.75, 0.5, 0.25, 0 — and a ramp from 0.8 to 0
-        // loses more than half of itself at the first step, which reads as the
-        // reflection going hard-edged a third of the way down. That was tried.
-        //
-        // `Face::Front`, because blending does not write depth and a closed case
-        // seen from outside has two layers to blend: without this its near face and
-        // its far face are added together and the row reads as cases turned inside
-        // out. The mirrored copy has a negative Y scale, so its triangles are wound
-        // the other way round and the faces that were front are now back — culling
-        // the front is what keeps the outside of the case and drops what is behind
-        // it, leaving one layer for the blend to draw.
+        // The reflection's pair differ from those two in how they take
+        // transparency: `Blend`, because a fade is a gradient and a dithered alpha
+        // only has as many levels as the frame has MSAA samples; and `Face::Front`
+        // culled, because a blend does not write depth, so without culling both
+        // faces of the mirrored box are drawn and the row reads as cases turned
+        // inside out. The mirrored copy's winding is already reversed, so culling
+        // the front is what keeps the outside of the case and drops what is behind.
         let mut plastic_reflection = materials.get(&plastic).cloned().unwrap_or_default();
         plastic_reflection.alpha_mode = AlphaMode::Blend;
         plastic_reflection.cull_mode = Some(Face::Front);
@@ -101,20 +97,10 @@ pub(crate) fn setup(
         let mut art_reflection = materials.get(&art_material).cloned().unwrap_or_default();
         art_reflection.alpha_mode = AlphaMode::Blend;
         art_reflection.cull_mode = Some(Face::Front);
-        // Bevy sorts the transparent phase by the *entity's* translation plus its
-        // `depth_bias`, not by anything the mesh carries — and a case's sleeve and
-        // its shell are children of the same parent, so they come out at exactly the
-        // same distance and the order the two are drawn in is a tie. A tie is broken
-        // by the order they were pushed, which is not the same every frame, so the
-        // blend flipped between sleeve-over-shell and shell-over-sleeve: the
-        // reflection flickered. Nudging the sleeve a little nearer pins it drawn
-        // last, which is what we want, since the lift that holds the sleeve off the
-        // shell already means it is the nearer surface.
-        //
-        // The number is in the sort key, where it only has to be distinguishable at
-        // all (~36m away at the far end of the row), and in the depth offset, where
-        // one unit is the smallest difference the depth buffer can hold, so it is
-        // invisible in both.
+        // Bevy sorts the transparent phase by the entity's translation, and a
+        // case's sleeve and shell are children of the same parent, so they tie and
+        // the blend order flickers. One unit of bias pins it, which is the smallest
+        // difference the depth buffer can hold.
         art_reflection.depth_bias = -1.0;
         let art_reflection = materials.add(art_reflection);
 
@@ -128,35 +114,29 @@ pub(crate) fn setup(
 
     // Each case, and then its mirror image in the floor.
     for reflection in [false, true] {
-        for (index, game) in GAMES.iter().enumerate() {
+        for (index, game) in library.games.iter().enumerate() {
             spawn_case(
-                &mut commands,
+                commands,
                 &case,
                 &per_case[index],
+                console,
+                library.case,
                 index,
                 game.title,
                 reflection,
+                lift,
             );
         }
     }
 
-    // The outline round the selection, a layer at a time: each one is the shell's
-    // own mesh grown by its own share of the outline's width and drawn with its
-    // front faces culled, so the only part of it that survives is the rim poking
-    // out past the case. Together they are moved onto whichever case is selected
-    // each frame (see `track_case_outline`), and it is the case's own silhouette
-    // the rims follow — which is what makes the outline look right as the case is
-    // turned and tilted, rather than being a border painted on the front of the
-    // artwork. [`OUTLINE_LAYERS`] is where the width and the fade are decided.
+    // The outline round the selection, a layer at a time: the shell's own mesh
+    // grown by its share of the outline's width with its front faces culled, so
+    // only the rim poking past the case survives. `track_case_outline` moves them
+    // onto whichever case is selected, so the rims follow its silhouette as it is
+    // turned. The four layers share a translation, so Bevy's sort ties them: a
+    // bias that grows with how far out a layer reaches puts the widest first,
+    // which is the order `outline_coverage` assumes.
     for layer in OUTLINE_LAYERS {
-        // All four layers sit at the case's own translation, and Bevy's transparent
-        // sort keys off the entity's translation rather than anything the mesh
-        // carries, so they come out tied — which leaves the back-to-front order the
-        // ramp is built on to whatever order they were pushed in, and that is not
-        // the same every frame. A bias that grows with how far out the layer reaches
-        // puts the widest one first, which is the order `outline_coverage` assumes.
-        // A handful of units separates them without being visible in the depth
-        // buffer, where the unit is the smallest difference it can hold.
         let mut material = outline_material(layer.fade);
         material.depth_bias = layer.of * 4.0;
         commands.spawn((
@@ -164,10 +144,170 @@ pub(crate) fn setup(
             MeshMaterial3d(materials.add(material)),
             Transform::default(),
             CaseOutline { of: layer.of },
+            OfConsole(console),
             NotShadowCaster,
             NotShadowReceiver,
         ));
     }
+}
+
+
+/// Move to another console: take the old row away, build the new one, and start
+/// its transition.
+pub(crate) fn switch_console(
+    mut commands: Commands,
+    time: Res<Time>,
+    console: Res<CurrentConsole>,
+    mut row: ResMut<Row>,
+    mut switching: ResMut<ConsoleSwitch>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+    wrap_layout: Res<WrapLayout>,
+    old: Query<Entity, With<OfConsole>>,
+) {
+    // A row on its way in keeps moving whether or not another switch starts.
+    switching.advance(time.delta_secs());
+
+    if console.0 == row.console {
+        return;
+    }
+
+    // The badge goes with the row: it names the console, so the old one is wrong
+    // the moment the console changes. It is rebuilt below rather than despawned
+    // and left off, because `spawn_badge` is the only thing that knows how to put
+    // one up.
+    for entity in &old {
+        commands.entity(entity).despawn_recursive();
+    }
+
+    spawn_library(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &asset_server,
+        &wrap_layout.0,
+        console.0,
+        switching.lift(),
+    );
+    spawn_badge(
+        &mut commands,
+        &asset_server,
+        asset_server.load(FONT_REGULAR),
+        console.0,
+    );
+    row.console = console.0;
+}
+
+
+/// The platform badge, top-left: the console's own logo, or its name where there
+/// is no artwork for one — the PlayStation 2 has no logo file in the repository,
+/// and a badge that says "PlayStation 2" in the menu typeface is worth more than
+/// one pointing at a missing image.
+///
+/// No panel behind it: the interface in concept-art/1.png sits almost directly on
+/// the backdrop, and the badge's own pixels measure about (204, 213, 245) with no
+/// fill behind them to speak of. It sits at `HUD_TEXT_INSET` rather than at the
+/// margin, which is what puts it on the same line as the counter opposite.
+pub(crate) fn spawn_badge(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    body: Handle<Font>,
+    console: usize,
+) {
+    let library = &CONSOLES[console % CONSOLES.len()];
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(HUD_TEXT_INSET),
+                left: Val::Px(HUD_TEXT_INSET),
+                ..default()
+            },
+            OfConsole(console),
+        ))
+        .with_children(|badge| match library.logo {
+            Some(path) => {
+                badge.spawn((
+                    ImageNode {
+                        // Linear filtering and mipmaps, through the same loader the
+                        // sleeves use: the logo is a 478 px picture drawn at 168,
+                        // and the default nearest filter would make its edges crawl
+                        // as the row moves under it.
+                        image: load_art(asset_server, path),
+                        ..default()
+                    },
+                    Node {
+                        width: Val::Px(BADGE_LOGO_WIDTH),
+                        height: Val::Px(BADGE_LOGO_HEIGHT),
+                        ..default()
+                    },
+                ));
+            }
+            None => {
+                badge.spawn((
+                    Text::new(library.name),
+                    TextFont {
+                        font: body,
+                        font_size: BADGE_NAME_SIZE,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.90, 0.93, 1.0)),
+                ));
+            }
+        });
+}
+
+pub(crate) fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    wrap_layout: Res<WrapLayout>,
+    console: Res<CurrentConsole>,
+) {
+    // The row and everything on it — the cases, their floor reflections and the
+    // outline — is per console, so it is built by `spawn_library`: here for the
+    // console the app starts on, and again by `switch_console` on the way into
+    // another one. `Row` starts on that same console, so the first frame does not
+    // throw this row away and build it a second time.
+    let switching = ConsoleSwitch::default();
+    spawn_library(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &asset_server,
+        &wrap_layout.0,
+        console.0,
+        switching.lift(),
+    );
+
+    // How much of the library this window can show. The fan is laid out in world
+    // units, so the camera's field of view and the window's aspect decide, not
+    // the layout — worth saying out loud, because it is what people expect to
+    // change when they resize the window.
+    if let Ok(window) = windows.get_single() {
+        let aspect = window.width() / window.height().max(1.0);
+        let library = console.console();
+        info!(
+            "a {}x{} window shows {} of the {} {} cases around the selection (aspect {aspect:.2})",
+            window.width(),
+            window.height(),
+            visible_cases(aspect, library.count()),
+            library.count(),
+            library.name
+        );
+    }
+
+    // The row itself is built by `spawn_library` above, from the console's own
+    // library: the sleeves, their panel boundaries and the case's measurements are
+    // all per console, so nothing here is shared between two of them.
+    // Everything below is the scene itself — the lights, the camera and the HUD —
+    // and none of it changes with the console.
+
+    // The outline round the selection is per console too — it wears the console's
+    // own shell mesh — so `spawn_library` builds it along with the row.
 
     // Ambient, high and cool but almost neutral. It used to be a saturated blue
     // at (0.42, 0.52, 0.90), and ambient light multiplies the albedo, so a blue
@@ -289,35 +429,10 @@ pub(crate) fn setup(
     let body = asset_server.load(FONT_REGULAR);
     let heading = asset_server.load(FONT_BOLD);
 
-    // Platform badge, top-left: the console's own logo, in place of its name as
-    // text. No panel behind it: the interface in concept-art/1.png sits almost
-    // directly on the backdrop, and the badge's own pixels measure about
-    // (204, 213, 245) with no fill behind them to speak of.
-    //
-    // One image, where this was two text nodes. The lockup is set rather than
-    // typed, and the mark is the full height of it, which is what leaves the
-    // wordmark's own two lines at 12 and 13 px of cap height — smaller than the
-    // text they replace, and the price of the mark standing as tall as the badge.
-    // It is placed at `HUD_TEXT_INSET` rather than at the margin: the padding the
-    // badge used to carry is what that inset is made of, and it is what puts the
-    // badge on the same line as the counter on the other side.
-    commands.spawn((
-        ImageNode {
-            // Linear filtering and mipmaps, through the same loader the sleeves
-            // use: this is a 478 px picture drawn at 168, and left to the default
-            // nearest filter its edges would crawl as the row moves under it.
-            image: load_art(&asset_server, PLATFORM_LOGO),
-            ..default()
-        },
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(HUD_TEXT_INSET),
-            left: Val::Px(HUD_TEXT_INSET),
-            width: Val::Px(BADGE_LOGO_WIDTH),
-            height: Val::Px(BADGE_LOGO_HEIGHT),
-            ..default()
-        },
-    ));
+    // Platform badge, top-left: the console's own logo, or its name where there is
+    // no artwork for one. Its own function because a switch puts a different
+    // console's badge up.
+    spawn_badge(&mut commands, &asset_server, body.clone(), console.0);
 
     // Position in the library, top-right, on the badge's text line.
     commands.spawn((

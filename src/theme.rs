@@ -6,10 +6,11 @@ use bevy::prelude::*;
 use std::f32::consts::PI;
 
 use crate::gamecube::*;
-use crate::library::*;
 
-/// How many cases are laid out in the arc.
-pub(crate) const CASE_COUNT: usize = GAMES.len();
+// How many cases are laid out in the arc is not a constant any more: the row
+// holds one console's library, and how many cases that is depends on which
+// console is showing. Everything that needs the count reads it from
+// `CurrentConsole` in `library`.
 
 /// Angle between neighbouring cases along the arc, in radians.
 ///
@@ -308,6 +309,12 @@ pub(crate) const PLATFORM_LOGO: &str = "textures/platforms/gc.png";
 /// shape is stretched, and a stretched logo is not an error anywhere.
 pub(crate) const BADGE_LOGO_HEIGHT: f32 = 37.0;
 pub(crate) const BADGE_LOGO_WIDTH: f32 = 168.0;
+
+/// What the fallback badge — the console's name, where there is no logo — is set
+/// in. The logo art fills a box `BADGE_LOGO_HEIGHT` tall; the name is set to suit
+/// a single line in the same footprint, so the badge is the same size whichever
+/// console is showing.
+pub(crate) const BADGE_NAME_SIZE: f32 = 24.0;
 /// Colour of the scrim behind the title card, and so the darkest ground any of
 /// the interface's ink sits on. Named, because the contrast checks are made
 /// against a known colour rather than a guess.

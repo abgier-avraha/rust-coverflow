@@ -274,7 +274,10 @@ The look follows `concept-art/1.png`:
   panels barely visible so it reads as light on the backdrop rather than as a row
   of boxes. F3 drops a debug readout in underneath, in monospace.
 * **HUD** — the platform's own logo top-left, one file per console under
-  `assets/textures/platforms/`, then `n / 12` top-right and a centred title
+  `assets/textures/platforms/`, or its name in the menu typeface where there is no
+  artwork for it; the PlayStation 2 has none in the repository, and a badge that
+  says "PlayStation 2" is worth more than one pointing at a missing image. Then
+  `n / 12` top-right and a centred title
   card with the game title, its genre/players/year (the `meta` field of each
   `Game`) and the four actions in a row beneath it. Every dynamic piece goes
   through the `HudPart` enum, so one system updates all of it.
@@ -564,6 +567,17 @@ are the twelve American releases whose flattened-case scans are actually
 available. To use different games, add scans plus slugs there; the folder name
 is the link between the two.
 
+The GameCube's are not the only ones. `scripts/fetch_test_art.sh` takes a console
+name — `gamecube` or `ps2` — and fetches that console's items from the same
+uploader's sets, which store a case the same way: flattened, front, spine and back
+side by side in one `…Box.jpg`. Twelve PlayStation 2 sleeves are committed under
+`assets/textures/ps2/`, and the split needed no new code at all, because a
+PlayStation 2 case is a DVD case and those scans come out at the same 1.5:1 with
+the same panel widths the GameCube's do. Each console carries its own case
+measurements in `library.rs`, so a console whose case is a different shape is a
+number there rather than a new mesh — though a case that differs in *shape*, rather
+than in size, wants the mesh built from those numbers.
+
 Before distributing anything, replace this with your own scans or a properly
 licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 
@@ -583,6 +597,8 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | Pad face buttons | The same four, in the order the prompts draw them: bottom (A / cross) Play, left (X / square) Details, top (Y / triangle) Settings, right (B / circle) Add to Favorites |
 | Left stick | Scroll (one step per push past the deadzone, then repeating and speeding up while it is held) |
 | D-pad down / up | Take the focus into the action row / hand it back to the library |
+| `Q` / `E` | Back / forward through the consoles, wrapping at either end. The selection moves to the middle of the new library and the row rises into place |
+| L1 / R1 | The same two on a pad: Bevy's `GamepadButton::LeftTrigger` and `RightTrigger` |
 | `F11` | Toggle borderless fullscreen |
 | `F3` | Toggle the debug overlay (hidden to begin with) |
 | `--capture [secs]` | CLI flag: save a frame to `shot.png` (next to the exe) and print the frame rate once a second |

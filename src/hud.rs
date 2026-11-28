@@ -227,11 +227,14 @@ pub(crate) fn spawn_card_line(
 /// Keep the HUD in sync with the current selection.
 pub(crate) fn update_hud(
     selection: Res<Selection>,
+    console: Res<CurrentConsole>,
     cases: Query<&CaseItem>,
     mut fade: ResMut<HudFade>,
     mut parts: Query<(&mut Text, &HudPart)>,
 ) {
-    if !selection.is_changed() {
+    // A console switch changes the library, the titles and the counter at once, so
+    // it has to bring the card back the same way selecting a case does.
+    if !selection.is_changed() && !console.is_changed() {
         return;
     }
 
@@ -244,8 +247,9 @@ pub(crate) fn update_hud(
         .iter()
         .find(|case| case.index == selection.index && !case.reflection)
         .map_or("?", |case| case.title);
-    let meta = GAMES.get(selection.index).map_or("", |game| game.meta);
-    let counter = format!("{} / {CASE_COUNT}", selection.index + 1);
+    let library = console.console();
+    let meta = library.games.get(selection.index).map_or("", |game| game.meta);
+    let counter = format!("{} / {}", selection.index + 1, library.count());
 
     for (mut text, part) in &mut parts {
         text.0 = match part {

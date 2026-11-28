@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
 
 use crate::hud::*;
+use crate::library::*;
 use crate::row::*;
 use crate::theme::*;
 
@@ -109,6 +110,7 @@ pub(crate) fn scroll_input(
     mut wheel: EventReader<MouseWheel>,
     mut repeat: ResMut<ScrollRepeat>,
     mut carried: Local<f32>,
+    console: Res<CurrentConsole>,
     mut selection: ResMut<Selection>,
 ) {
     let mut delta: i32 = 0;
@@ -130,7 +132,7 @@ pub(crate) fn scroll_input(
     }
 
     if delta != 0 {
-        selection.index = stepped_index(selection.index, delta, CASE_COUNT);
+        selection.index = stepped_index(selection.index, delta, console.console().count());
     }
 }
 
@@ -175,6 +177,7 @@ pub(crate) fn gamepad_input(
     time: Res<Time>,
     gamepads: Query<&Gamepad>,
     row: Res<ActionRow>,
+    console: Res<CurrentConsole>,
     mut selection: ResMut<Selection>,
     mut cover: ResMut<CoverRotation>,
     mut pushed: Local<i32>,
@@ -224,7 +227,7 @@ pub(crate) fn gamepad_input(
     step += held_scroll_steps(&mut repeat, held, time.delta_secs());
 
     if step != 0 {
-        selection.index = stepped_index(selection.index, step, CASE_COUNT);
+        selection.index = stepped_index(selection.index, step, console.console().count());
     }
 
     // The right stick turns the case continuously, in radians per second.
@@ -288,6 +291,59 @@ pub(crate) fn smoothing_factor(rate: f32, dt: f32) -> f32 {
 /// Pure step function for horizontal navigation: move `current` by `delta`,
 /// clamped to `0..CASE_COUNT`. Kept separate from the ECS system so it can be
 /// unit-tested without spinning up an App (or a GPU).
+/// Q and E step through the consoles, and so do L1 and R1 on a pad.
+///
+/// Bevy names the shoulder buttons the way an Xbox pad's are named, so L1 and R1
+/// are [`GamepadButton::LeftTrigger`] and [`GamepadButton::RightTrigger`].
+///
+/// A switch takes the row away and builds the next console's in its place, so the
+/// selection moves to the middle of the new library and the cover goes back the
+/// way it was. The lift it starts is the whole of the transition: the incoming row
+/// eases down into place over [`CONSOLE_SWITCH_SECONDS`], and the HUD's card fades
+/// in over its own fraction of a second as it does for a selection change.
+pub(crate) fn switch_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    mut console: ResMut<CurrentConsole>,
+    mut selection: ResMut<Selection>,
+    mut cover: ResMut<CoverRotation>,
+    mut switching: ResMut<ConsoleSwitch>,
+) {
+    let mut step = 0;
+    if keys.just_pressed(KeyCode::KeyE) {
+        step += 1;
+    }
+    if keys.just_pressed(KeyCode::KeyQ) {
+        step -= 1;
+    }
+    if let Some(pad) = gamepads.iter().next() {
+        if pad.just_pressed(GamepadButton::RightTrigger) {
+            step += 1;
+        }
+        if pad.just_pressed(GamepadButton::LeftTrigger) {
+            step -= 1;
+        }
+    }
+
+    // Nothing to switch to, and no switch to start.
+    if step == 0 || CONSOLES.len() < 2 {
+        return;
+    }
+
+    console.0 = next_console(console.0, CONSOLES.len(), step);
+    selection.index = console.console().middle();
+    cover.reset();
+    switching.start();
+}
+
+/// The console `step` places along from `current`, wrapping at both ends.
+///
+/// Pure, so the wrap can be held by a test: the two consoles are meant to go round
+/// rather than stopping at the last one.
+pub(crate) fn next_console(current: usize, count: usize, step: i32) -> usize {
+    (current as i32 + step).rem_euclid(count as i32) as usize
+}
+
 pub(crate) fn stepped_index(current: usize, delta: i32, count: usize) -> usize {
     let last = count.saturating_sub(1) as i32;
     (current as i32 + delta).clamp(0, last) as usize

@@ -8,6 +8,7 @@ use std::f32::consts::PI;
 
 use crate::gamecube::*;
 use crate::input::*;
+use crate::library::*;
 use crate::popup::*;
 use crate::theme::*;
 
@@ -36,8 +37,46 @@ impl Default for Selection {
         // sees should not be a half-empty row with everything piled up to the
         // right of the one case on offer.
         Self {
-            index: CASE_COUNT / 2,
+            // The middle of the GameCube's library. Only the starting value: the
+            // console switch puts the selection in the middle of whichever
+            // console it has just moved to.
+            index: GAMES.len() / 2,
         }
+    }
+}
+
+/// A console switch in progress.
+///
+/// The row that has just arrived comes down from above over
+/// [`CONSOLE_SWITCH_SECONDS`], which is the whole of the transition: the outgoing
+/// row is gone by then, and the HUD's card fades in over its own fraction of a
+/// second as it does for any selection change.
+#[derive(Resource, Default)]
+pub(crate) struct ConsoleSwitch {
+    /// How far through the move, from 0 to 1. Starts settled, so nothing is
+    /// lifted before the first switch.
+    pub(crate) progress: f32,
+}
+
+impl ConsoleSwitch {
+    /// Start the move, called when the console changes.
+    pub(crate) fn start(&mut self) {
+        self.progress = 0.0;
+    }
+
+    /// Advance by one frame's time. Returns whether the move is still running.
+    pub(crate) fn advance(&mut self, dt: f32) -> bool {
+        if self.progress >= 1.0 {
+            return false;
+        }
+        self.progress = (self.progress + dt / CONSOLE_SWITCH_SECONDS).min(1.0);
+        true
+    }
+
+    /// How far above its place the row stands, in metres: the whole lift at the
+    /// start of the move, nothing at the end.
+    pub(crate) fn lift(&self) -> f32 {
+        (1.0 - self.progress).max(0.0) * CONSOLE_SWITCH_LIFT
     }
 }
 
@@ -120,15 +159,28 @@ pub(crate) fn spawn_case(
     commands: &mut Commands,
     meshes: &CaseMeshes,
     materials: &CaseMaterials,
+    console: usize,
+    spec: CaseSpec,
     index: usize,
     title: &'static str,
     reflection: bool,
+    lift: f32,
 ) {
-    let layout = case_layout(index as f32);
+    let (position, rotation, size) = case_layout(index as f32);
+    // A row that has just been built stands where the switch's lift says: the
+    // easing in `layout_cases` then brings it down into place over the next
+    // fraction of a second. Spawning it already in place would mean the row
+    // arrived with nothing to show for the switch.
+    let position = position + Vec3::Y * lift;
+    // The case is the shape the meshes are built as, scaled to this console's
+    // measurements. The scale has to be applied *before* the mirror: the
+    // reflection reflects the case's own Y scale, so scaling a mirrored copy would
+    // flip the case over instead of sizing it.
+    let scale = size * spec.scale();
     let (position, rotation, scale) = if reflection {
-        reflect_in_floor(layout, FLOOR_Y)
+        reflect_in_floor((position, rotation, scale), FLOOR_Y)
     } else {
-        layout
+        (position, rotation, scale)
     };
 
     let children = if reflection {
@@ -162,6 +214,7 @@ pub(crate) fn spawn_case(
                 art: materials.art.clone(),
                 reflection,
             },
+            OfConsole(console),
         ))
         .with_children(|case_entity| {
             for (mesh, material) in children {
@@ -296,14 +349,14 @@ pub(crate) fn rotate_selected_case(
 /// This is pure, so the arrangement is pinned down by tests rather than by
 /// looking: 11 of the 12 show in a 16:9 window, which is what concept-art/1.png
 /// shows, and 7 in a 4:3 one.
-pub(crate) fn visible_cases(aspect: f32) -> usize {
-    visible_cases_in(aspect, &Tuning::default())
+pub(crate) fn visible_cases(aspect: f32, count: usize) -> usize {
+    visible_cases_in(aspect, &Tuning::default(), count)
 }
 
 /// The same, with the arc's numbers taken from the debug popup rather than from
 /// [`crate::theme`]: widen the step or shorten the radius and more of the library
 /// lands inside the window.
-pub(crate) fn visible_cases_in(aspect: f32, tuning: &Tuning) -> usize {
+pub(crate) fn visible_cases_in(aspect: f32, tuning: &Tuning, count: usize) -> usize {
     // Bevy's camera takes a *vertical* fov, so the horizontal half-extent at
     // depth `d` is tan(fov / 2) * aspect * d.
     let half_width_per_depth = (CAMERA_FOV * 0.5).tan() * aspect;
@@ -319,7 +372,7 @@ pub(crate) fn visible_cases_in(aspect: f32, tuning: &Tuning) -> usize {
         steps_each_side = step;
     }
 
-    (1 + 2 * steps_each_side).min(CASE_COUNT)
+    (1 + 2 * steps_each_side).min(count)
 }
 
 /// Animate every case towards its fanned-out coverflow position.
@@ -328,6 +381,7 @@ pub(crate) fn layout_cases(
     selection: Res<Selection>,
     cover: Res<CoverRotation>,
     tuning: Res<Tuning>,
+    switching: Res<ConsoleSwitch>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut query: Query<(&CaseItem, &mut Transform)>,
 ) {
@@ -335,6 +389,10 @@ pub(crate) fn layout_cases(
         let chosen = case.index == selection.index;
         let offset = case.index as f32 - selection.index as f32;
         let (position, mut rotation, scale) = case_layout_in(offset, &tuning);
+        // A switch brings the whole row down from above. One lift for the row
+        // rather than one per case, so it arrives together, and it is eased by the
+        // same smoothing everything else here is.
+        let position = position + Vec3::Y * switching.lift();
 
         // The selected case carries the hand-turned rotation on top of its
         // coverflow pose; its reflection mirrors that like any other.

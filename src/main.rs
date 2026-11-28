@@ -40,6 +40,7 @@ use crate::cli::*;
 use crate::debug::*;
 use crate::hud::*;
 use crate::input::*;
+use crate::library::*;
 use crate::outline::*;
 use crate::popup::*;
 use crate::prompts::*;
@@ -95,6 +96,11 @@ pub(crate) fn main() {
     .init_resource::<PointerOn>()
     .init_resource::<ScrollRepeat>()
     .init_resource::<HudFade>()
+    // Which console is showing, the row built for it, and the move between one
+    // console and the next.
+    .init_resource::<CurrentConsole>()
+    .init_resource::<Row>()
+    .init_resource::<ConsoleSwitch>()
     // The popups' numbers, starting at what `theme` ships, and which of them is
     // open — F4 for the layout, F5 for the outline.
     .init_resource::<Tuning>()
@@ -109,6 +115,10 @@ pub(crate) fn main() {
     .insert_resource(DebugOverlayVisible(false))
     .insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref())))
     .add_systems(Startup, (setup, spawn_backdrop, spawn_popups))
+    // A switch reads the keys and the pad, changes the console, and rebuilds the
+    // row before anything lays it out. Registered on its own because the tuple
+    // below is already at the twenty systems Bevy's tuples stop at.
+    .add_systems(Update, (switch_input, switch_console).chain())
     .add_systems(
         Update,
         (

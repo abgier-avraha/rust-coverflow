@@ -37,6 +37,65 @@ pub const CASE_D: f32 = 0.14;
 /// means rounding the sleeve's corners to the same radius, or the artwork's
 /// corners would hang past the case.
 const CORNER_R: f32 = 0.0;
+
+/// The printed size of a console's case, in the same units as the meshes above:
+/// a GameCube insert is 135 x 190 mm in a 14 mm shell, so (1.35, 1.90, 0.14).
+///
+/// One console's case is built above; every other console's is that shape scaled
+/// to these numbers, which is exact for anything box-shaped. The front face ends
+/// up at the case's own proportions whatever they are, and the artwork — mapped
+/// panel by panel, from the case's own scans — goes onto it unstretched. What does
+/// not survive the scaling is the moulding: the chamfer round the faces scales
+/// with the case, so a case half this tall gets a chamfer half as deep. Invisible
+/// at coverflow distance, and a case whose *shape* differs from this one — round
+/// corners, a moulded lip — wants the mesh built from the spec instead.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct CaseSpec {
+    /// Width of the printed face.
+    pub front: f32,
+    /// Height of the printed face.
+    pub height: f32,
+    /// Thickness of the case, which is the width of the spine's artwork.
+    pub spine: f32,
+}
+
+impl CaseSpec {
+    /// The scale that turns the case built above into this one.
+    pub fn scale(&self) -> Vec3 {
+        Vec3::new(
+            self.front / CASE_W,
+            self.height / CASE_H,
+            self.spine / CASE_D,
+        )
+    }
+}
+
+/// A GameCube case: what the meshes above are built as.
+pub(crate) const GAMECUBE_CASE: CaseSpec = CaseSpec {
+    front: CASE_W,
+    height: CASE_H,
+    spine: CASE_D,
+};
+
+/// A PlayStation 2 case: a DVD case, and the same 135 x 190 x 14 mm as a
+/// GameCube's. The two consoles' boxes really are the same size, and the spec is
+/// here so that the case is decided per console rather than baked in — which is
+/// what the console after this one will want.
+pub(crate) const PS2_CASE: CaseSpec = CaseSpec {
+    front: CASE_W,
+    height: CASE_H,
+    spine: CASE_D,
+};
+
+/// How far the row moves, in metres, on the way in or out during a console
+/// switch: the incoming row starts this far above its place and the outgoing one
+/// ends this far below its own. About a case and a half, so the row is clear of
+/// the frame's own edge by the time the switch is over.
+pub(crate) const CONSOLE_SWITCH_LIFT: f32 = 2.6;
+
+/// How long a console switch takes, in seconds: the row travels for this long and
+/// the HUD's card fades in over [`crate::theme::HUD_FADE_SECONDS`] as usual.
+pub(crate) const CONSOLE_SWITCH_SECONDS: f32 = 0.45;
 /// Chamfer running around the front and back faces.
 const EDGE_BEVEL: f32 = 0.022;
 /// The printed cover sits a hair proud of the plastic beneath it.

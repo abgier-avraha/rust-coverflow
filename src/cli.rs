@@ -87,7 +87,8 @@ pub(crate) fn as_asset_root(path: PathBuf) -> PathBuf {
 /// The file whose presence proves a directory really is the assets root: the
 /// first game's sleeve.
 pub(crate) fn artwork_marker(root: &Path) -> PathBuf {
-    root.join("assets").join(sleeve_asset(&GAMES[0]))
+    root.join("assets")
+        .join(sleeve_asset(&CONSOLES[0], &CONSOLES[0].games[0]))
 }
 
 /// Parse the two normalised U boundaries written beside the wrap texture:
@@ -128,14 +129,20 @@ pub(crate) fn load_wrap_uv(path: &Path) -> WrapUv {
     })
 }
 
-/// Panel boundaries for every game, in library order, so the sleeve meshes can
-/// be built before the app starts.
-pub(crate) fn load_wrap_layout(root: Option<&Path>) -> Vec<WrapUv> {
-    GAMES
+/// Panel boundaries for every console's every game, in library order, so the
+/// sleeve meshes can be built before the app starts.
+pub(crate) fn load_wrap_layout(root: Option<&Path>) -> Vec<Vec<WrapUv>> {
+    CONSOLES
         .iter()
-        .map(|game| match root {
-            Some(root) => load_wrap_uv(&sleeve_uv_path(root, game)),
-            None => WrapUv::FALLBACK,
+        .map(|console| {
+            console
+                .games
+                .iter()
+                .map(|game| match root {
+                    Some(root) => load_wrap_uv(&sleeve_uv_path(root, console, game)),
+                    None => WrapUv::FALLBACK,
+                })
+                .collect()
         })
         .collect()
 }
@@ -189,7 +196,7 @@ pub(crate) fn report_asset_root(root: Option<&Path>) {
         Some(root) => warn!(
             "found assets at {} but {} is missing - run scripts/fetch_test_art.sh",
             root.display(),
-            sleeve_asset(&GAMES[0])
+            sleeve_asset(&CONSOLES[0], &CONSOLES[0].games[0])
         ),
         None => warn!(
             "could not find an assets folder - run scripts/fetch_test_art.sh, \
@@ -201,4 +208,9 @@ pub(crate) fn report_asset_root(root: Option<&Path>) {
 /// Where each face of each case samples its sleeve, read from the games'
 /// `wrap.uv` sidecars before the app starts. In library order.
 #[derive(Resource)]
-pub(crate) struct WrapLayout(pub(crate) Vec<WrapUv>);
+/// The panel boundaries of every console's sleeves, in library order.
+///
+/// One list per console, and one entry per game within it, so a console's row can
+/// be built on its own — the sleeves are meshes with their panel boundaries baked
+/// into the UVs, and every console's panels are cut differently.
+pub(crate) struct WrapLayout(pub(crate) Vec<Vec<WrapUv>>);

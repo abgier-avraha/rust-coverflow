@@ -154,16 +154,16 @@ fn every_game_has_a_title_metadata_and_its_own_sleeve() {
             game.slug
         );
     }
-    assert_eq!(slugs.len(), CASE_COUNT, "every case needs its own sleeve");
+    assert_eq!(slugs.len(), GAMES.len(), "every case needs its own sleeve");
 }
 
 #[test]
 fn a_sleeve_is_loaded_from_the_games_own_folder() {
     assert_eq!(
-        sleeve_asset(&GAMES[0]),
+        sleeve_asset(&CONSOLES[0], &GAMES[0]),
         "textures/gamecube/star-fox-adventures/wrap.jpg"
     );
-    assert!(sleeve_uv_path(Path::new("/tmp/root"), &GAMES[3])
+    assert!(sleeve_uv_path(Path::new("/tmp/root"), &CONSOLES[0], &GAMES[3])
         .ends_with("assets/textures/gamecube/donkey-konga-2/wrap.uv"));
 }
 
@@ -281,23 +281,23 @@ fn the_fan_fills_a_wide_window_and_shows_less_in_a_narrow_one() {
     // A case's size in pixels and the spacing between cases both come from
     // the field of view rather than from the window, so the window shows the
     // fan at the same sizes and simply reveals more of it.
-    let narrow = visible_cases(4.0 / 3.0);
-    let wide = visible_cases(16.0 / 9.0);
+    let narrow = visible_cases(4.0 / 3.0, GAMES.len());
+    let wide = visible_cases(16.0 / 9.0, GAMES.len());
     assert!(narrow < wide, "4:3 showed {narrow}, 16:9 showed {wide}");
 
     // Nine in a 16:9 window — the selection and four either side — and five in a
     // 4:3 one, against the seven and five the old, looser arc showed. The whole
     // library is in the row either way; this is how much of it the window shows,
     // which is what "as many as fit" comes to.
-    assert_eq!(wide, 9, "16:9 showed {wide} of {CASE_COUNT}");
-    assert_eq!(narrow, 5, "4:3 showed {narrow} of {CASE_COUNT}");
+    assert_eq!(wide, 9, "16:9 showed {wide} of {}", GAMES.len());
+    assert_eq!(narrow, 5, "4:3 showed {narrow} of {}", GAMES.len());
 
     // The count is decided by the window rather than by the fan's own limit: if
     // the limit fell inside the row it would cap the count, and cases past it
     // only recede and hide behind their neighbours.
     let spread_until = (ARC_MAX_ANGLE / ARC_STEP).floor() as usize;
     assert!(
-        visible_cases(16.0 / 9.0) < 1 + 2 * spread_until,
+        visible_cases(16.0 / 9.0, GAMES.len()) < 1 + 2 * spread_until,
         "the fan stops spreading inside the window, at {spread_until} steps"
     );
 }
@@ -509,6 +509,18 @@ fn every_action_icon_is_a_file_on_disk() {
             "{label}'s source SVG is missing: {svg}"
         );
     }
+}
+
+#[test]
+fn a_console_switch_wraps_round_both_ends() {
+    // Two consoles, so one step either way reaches the other, and one more comes
+    // back: the row goes round rather than stopping at the last console.
+    assert_eq!(next_console(0, 2, 1), 1);
+    assert_eq!(next_console(1, 2, 1), 0);
+    assert_eq!(next_console(0, 2, -1), 1);
+    assert_eq!(next_console(1, 2, -1), 0);
+    // And with however many consoles the app actually has.
+    assert_eq!(next_console(0, CONSOLES.len(), -1), CONSOLES.len() - 1);
 }
 
 #[test]

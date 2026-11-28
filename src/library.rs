@@ -9,6 +9,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
 
+use crate::gamecube::*;
 use crate::theme::*;
 
 /// One entry in the GameCube library.
@@ -90,18 +91,170 @@ pub(crate) const GAMES: [Game; 12] = [
     },
 ];
 
-/// Asset-server path of one game's sleeve.
-pub(crate) fn sleeve_asset(game: &Game) -> String {
-    format!("{SLEEVE_DIR}/{}/{SLEEVE_FILE}", game.slug)
+/// The PlayStation 2 library: twelve American releases, each with its own scanned
+/// sleeve, fetched from the same uploader's "…-ps2-hiresscans" sets by
+/// `scripts/fetch_test_art.sh ps2`.
+///
+/// The titles and years are the ones the items carry. The genres are the shelf's
+/// own one-word labels — the items record a title and a year and nothing else —
+/// so they are shorter than the GameCube's lines, which also give a player count.
+pub(crate) const PS2_GAMES: [Game; 12] = [
+    Game {
+        slug: "gran-turismo-3-a-spec",
+        title: "Gran Turismo 3: A-Spec",
+        meta: "Racing | 2001",
+    },
+    Game {
+        slug: "gran-turismo-4",
+        title: "Gran Turismo 4",
+        meta: "Racing | 2005",
+    },
+    Game {
+        slug: "tony-hawks-pro-skater-4",
+        title: "Tony Hawk's Pro Skater 4",
+        meta: "Sports | 2002",
+    },
+    Game {
+        slug: "tony-hawks-underground",
+        title: "Tony Hawk's Underground",
+        meta: "Sports | 2003",
+    },
+    Game {
+        slug: "time-splitters",
+        title: "TimeSplitters",
+        meta: "Shooter | 2000",
+    },
+    Game {
+        slug: "dragon-ball-z-sagas",
+        title: "Dragon Ball Z: Sagas",
+        meta: "Action | 2005",
+    },
+    Game {
+        slug: "pac-man-world-2",
+        title: "Pac-Man World 2",
+        meta: "Platformer | 2002",
+    },
+    Game {
+        slug: "summoner",
+        title: "Summoner",
+        meta: "RPG | 2000",
+    },
+    Game {
+        slug: "tom-clancys-ghost-recon-2",
+        title: "Tom Clancy's Ghost Recon 2",
+        meta: "Shooter | 2004",
+    },
+    Game {
+        slug: "front-mission-4",
+        title: "Front Mission 4",
+        meta: "Strategy RPG | 2004",
+    },
+    Game {
+        slug: "athens-2004",
+        title: "Athens 2004",
+        meta: "Sports | 2004",
+    },
+    Game {
+        slug: "hot-wheels-stunt-track-challenge",
+        title: "Hot Wheels: Stunt Track Challenge",
+        meta: "Racing | 2004",
+    },
+];
+
+/// Asset-server path of one game's sleeve, on one console.
+pub(crate) fn sleeve_asset(console: &Console, game: &Game) -> String {
+    format!("{}/{}/{SLEEVE_FILE}", console.sleeve_dir, game.slug)
 }
 
-/// Filesystem path of one game's panel-boundary sidecar.
-pub(crate) fn sleeve_uv_path(root: &Path, game: &Game) -> PathBuf {
+/// Filesystem path of one game's panel-boundary sidecar, on one console.
+pub(crate) fn sleeve_uv_path(root: &Path, console: &Console, game: &Game) -> PathBuf {
     root.join("assets")
-        .join(SLEEVE_DIR)
+        .join(console.sleeve_dir)
         .join(game.slug)
         .join(SLEEVE_UV_FILE)
 }
+
+/// One console the launcher can show: its library, where its artwork lives, and
+/// how its case is printed.
+///
+/// This is the layer the game list used to stand in for. Nothing clever: the same
+/// data with a console's name on it, which is what makes switching between two of
+/// them a change of index rather than a rebuild of the app.
+pub(crate) struct Console {
+    /// Short name, for logs and for naming the artwork's folder.
+    pub(crate) slug: &'static str,
+    /// The name to draw when the console has no logo of its own.
+    pub(crate) name: &'static str,
+    /// Folder under `assets/textures/` holding one `wrap.jpg` per game.
+    pub(crate) sleeve_dir: &'static str,
+    /// The badge's artwork, or `None` to draw the console's name as text.
+    pub(crate) logo: Option<&'static str>,
+    /// What the console's case is printed as.
+    pub(crate) case: CaseSpec,
+    pub(crate) games: &'static [Game],
+}
+
+impl Console {
+    /// How many cases this console's row holds.
+    pub(crate) fn count(&self) -> usize {
+        self.games.len()
+    }
+
+    /// The middle of the library, which is where a row starts: cases either side
+    /// of the selection, rather than everything piled up to the right of the
+    /// first one.
+    pub(crate) fn middle(&self) -> usize {
+        self.count() / 2
+    }
+}
+
+/// The consoles, in the order Q/E and L1/R1 step through them.
+///
+/// The GameCube first because it is the one the project was built around, and
+/// because its case is the shape the meshes are built as: every other console's
+/// is that shape at its own measurements.
+pub(crate) const CONSOLES: [Console; 2] = [
+    Console {
+        slug: "gamecube",
+        name: "GameCube",
+        sleeve_dir: SLEEVE_DIR,
+        logo: Some(PLATFORM_LOGO),
+        case: GAMECUBE_CASE,
+        games: &GAMES,
+    },
+    Console {
+        slug: "ps2",
+        name: "PlayStation 2",
+        sleeve_dir: "textures/ps2",
+        // No badge artwork for it yet: the badge falls back to the name.
+        logo: None,
+        case: PS2_CASE,
+        games: &PS2_GAMES,
+    },
+];
+
+/// Which console the row is showing.
+///
+/// A resource rather than a constant because the whole library is read through it
+/// — how many cases there are, where the sleeves live, what the case is shaped
+/// like — so switching is a matter of changing this one number.
+#[derive(Resource, Default)]
+pub(crate) struct CurrentConsole(pub(crate) usize);
+
+impl CurrentConsole {
+    /// The console being shown.
+    pub(crate) fn console(&self) -> &'static Console {
+        &CONSOLES[self.0 % CONSOLES.len()]
+    }
+}
+
+/// Marks an entity as belonging to one console's row.
+///
+/// A switch takes the outgoing row away and builds the incoming one in its place,
+/// and this is what tells the two apart — the cases, their floor reflections, the
+/// outline round the selection and the badge all carry it.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct OfConsole(pub(crate) usize);
 
 /// Load artwork with anisotropic filtering and mipmaps, which is what keeps a
 /// high-resolution cover crisp once a case is tilted away from the camera.
