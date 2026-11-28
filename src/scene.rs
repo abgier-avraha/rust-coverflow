@@ -7,7 +7,9 @@
 use bevy::core_pipeline::bloom::Bloom;
 use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
+use bevy::render::alpha::AlphaMode;
 use bevy::render::camera::{PerspectiveProjection, Projection};
+use bevy::render::render_resource::Face;
 use bevy::window::PrimaryWindow;
 
 use crate::cli::*;
@@ -75,7 +77,53 @@ pub(crate) fn setup(
             double_sided: true,
             ..default()
         });
-        per_case.push((plastic, art_material));
+        // The reflection wears the same two materials with two changes, and between
+        // them they are what make a faded reflection work at all.
+        //
+        // `Blend`, because a fade is a gradient and alpha-to-coverage is not: a
+        // dithered alpha has only as many levels as the frame has MSAA samples, so
+        // at 4x it steps through 1.0, 0.75, 0.5, 0.25, 0 — and a ramp from 0.8 to 0
+        // loses more than half of itself at the first step, which reads as the
+        // reflection going hard-edged a third of the way down. That was tried.
+        //
+        // `Face::Front`, because blending does not write depth and a closed case
+        // seen from outside has two layers to blend: without this its near face and
+        // its far face are added together and the row reads as cases turned inside
+        // out. The mirrored copy has a negative Y scale, so its triangles are wound
+        // the other way round and the faces that were front are now back — culling
+        // the front is what keeps the outside of the case and drops what is behind
+        // it, leaving one layer for the blend to draw.
+        let mut plastic_reflection = materials.get(&plastic).cloned().unwrap_or_default();
+        plastic_reflection.alpha_mode = AlphaMode::Blend;
+        plastic_reflection.cull_mode = Some(Face::Front);
+        let plastic_reflection = materials.add(plastic_reflection);
+
+        let mut art_reflection = materials.get(&art_material).cloned().unwrap_or_default();
+        art_reflection.alpha_mode = AlphaMode::Blend;
+        art_reflection.cull_mode = Some(Face::Front);
+        // Bevy sorts the transparent phase by the *entity's* translation plus its
+        // `depth_bias`, not by anything the mesh carries — and a case's sleeve and
+        // its shell are children of the same parent, so they come out at exactly the
+        // same distance and the order the two are drawn in is a tie. A tie is broken
+        // by the order they were pushed, which is not the same every frame, so the
+        // blend flipped between sleeve-over-shell and shell-over-sleeve: the
+        // reflection flickered. Nudging the sleeve a little nearer pins it drawn
+        // last, which is what we want, since the lift that holds the sleeve off the
+        // shell already means it is the nearer surface.
+        //
+        // The number is in the sort key, where it only has to be distinguishable at
+        // all (~36m away at the far end of the row), and in the depth offset, where
+        // one unit is the smallest difference the depth buffer can hold, so it is
+        // invisible in both.
+        art_reflection.depth_bias = -1.0;
+        let art_reflection = materials.add(art_reflection);
+
+        per_case.push(CaseMaterials {
+            plastic,
+            art: art_material,
+            plastic_reflection,
+            art_reflection,
+        });
     }
 
     // Each case, and then its mirror image in the floor.
@@ -84,7 +132,7 @@ pub(crate) fn setup(
             spawn_case(
                 &mut commands,
                 &case,
-                per_case[index].clone(),
+                &per_case[index],
                 index,
                 game.title,
                 reflection,
@@ -101,9 +149,19 @@ pub(crate) fn setup(
     // turned and tilted, rather than being a border painted on the front of the
     // artwork. [`OUTLINE_LAYERS`] is where the width and the fade are decided.
     for layer in OUTLINE_LAYERS {
+        // All four layers sit at the case's own translation, and Bevy's transparent
+        // sort keys off the entity's translation rather than anything the mesh
+        // carries, so they come out tied — which leaves the back-to-front order the
+        // ramp is built on to whatever order they were pushed in, and that is not
+        // the same every frame. A bias that grows with how far out the layer reaches
+        // puts the widest one first, which is the order `outline_coverage` assumes.
+        // A handful of units separates them without being visible in the depth
+        // buffer, where the unit is the smallest difference it can hold.
+        let mut material = outline_material(layer.fade);
+        material.depth_bias = layer.of * 4.0;
         commands.spawn((
             Mesh3d(case.shell.clone()),
-            MeshMaterial3d(materials.add(outline_material(layer.fade))),
+            MeshMaterial3d(materials.add(material)),
             Transform::default(),
             CaseOutline { of: layer.of },
             NotShadowCaster,
