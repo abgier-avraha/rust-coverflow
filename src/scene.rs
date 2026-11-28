@@ -5,7 +5,6 @@
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
 use bevy::core_pipeline::bloom::Bloom;
-use bevy::core_pipeline::fxaa::Fxaa;
 use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
@@ -139,17 +138,18 @@ pub(crate) fn spawn_library(
             base_color: Color::srgb(0.22, 0.23, 0.26),
             perceptual_roughness: 0.18,
             reflectance: 0.7,
-            // Blended so a console switch can fade the row — and nothing else changed.
+            // Blended so a console switch can fade the row, and culled to its outside.
             //
-            // Every earlier attempt also changed the *culling*, and that is what killed
-            // the textures: the sleeve came out as its own base colour, white, because
-            // the culling took the face the artwork is on. Culling is not needed for a
-            // blend here: the floor reflections are a mirrored copy of these same
-            // materials, drawing their artwork correctly with `double_sided` and no
-            // culling at all.
+            // A blend does not write depth, so without culling the *interior* of the
+            // shell is drawn over what is inside it — and the sleeve lives inside the
+            // shell, so it was being covered by the case's own back wall. That is why
+            // the sleeves came out white (drawn, untextured) or grey (not drawn). An
+            // opaque shell hides this, because it writes depth and the far wall fails
+            // the test; blending it took that away. The floor reflections have always
+            // been culled for this exact reason, and they still draw their artwork.
             alpha_mode: AlphaMode::Blend,
-            cull_mode: None,
-            double_sided: true,
+            cull_mode: Some(Face::Back),
+            double_sided: false,
             ..default()
         });
         // Every case carries its own scanned sleeve, printed paper: a low
@@ -160,17 +160,18 @@ pub(crate) fn spawn_library(
             base_color_texture: Some(load_art(asset_server, &sleeve_asset(library, game))),
             perceptual_roughness: 0.68,
             reflectance: 0.12,
-            // Blended, and otherwise exactly as it always was — the fix on this branch.
+            // Blended, and culled to its outside like the plastic — the sleeve sits
+            // inside the shell, and a blend writes no depth, so the only thing keeping
+            // the shell's far wall off it is that both are culled to one surface.
             //
-            // Every earlier attempt also changed the *culling*, and the culling is what
-            // killed the artwork: the sleeve came out white, which is its own base
-            // colour, because the face the texture is painted on was being dropped. The
-            // floor reflections are a mirrored copy of this same material and they draw
-            // their artwork correctly with `double_sided` and no culling at all — which is
-            // the evidence that neither is needed for a blend here.
+            // `Face::Back`, not `Front`: the reflections cull the *front* because
+            // mirroring reverses their winding, and a case is not mirrored. This is the
+            // setting the earlier branch used and it looked wrong there for a different
+            // reason — its `depth_bias` was a whole metre, which sorted every sleeve
+            // behind its own shell.
             alpha_mode: AlphaMode::Blend,
-            cull_mode: None,
-            double_sided: true,
+            cull_mode: Some(Face::Back),
+            double_sided: false,
             // Two centimetres, not one: this is added to the *sort key*, and the key is a
             // distance in metres while neighbouring cases are only about 13 cm apart. It
             // breaks the tie between a sleeve and the shell it shares a translation with,
@@ -585,14 +586,6 @@ pub(crate) fn setup(
             ..default()
         },
         Bloom::NATURAL,
-        // And FXAA over the top of that, for the edges MSAA cannot reach: MSAA
-        // antialiases *geometry* edges, and the wave's ribbons are a screen-space
-        // shader painted on a sphere, so its edges are drawn by the fragment shader and
-        // have none. FXAA is a post pass over the finished frame, so it catches those.
-        // The cost is a slight softening of the whole 3D image, which shows on the
-        // sleeve artwork as a fraction of a pixel of blur. The interface is drawn after
-        // this, so text and icons stay sharp.
-        Fxaa::default(),
         // The sample count, which in Bevy 0.15 is a *component on the camera* rather
         // than a resource: 4x, which is the default made explicit. The blended cases and
         // reflections need it — a blend without MSAA keeps a hard, aliased edge.
