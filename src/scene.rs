@@ -9,7 +9,6 @@ use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
 use bevy::render::camera::{PerspectiveProjection, Projection};
-use bevy::ui::widget::NodeImageMode;
 use bevy::window::PrimaryWindow;
 
 use crate::cli::*;
@@ -303,39 +302,20 @@ pub(crate) fn setup(
         HudPart::Counter,
     ));
 
-    // The scrim the title card sits on. Spawned before the card so it stays
-    // behind it, and tall enough to cover the block plus the reflection that
-    // runs through it.
-    commands.spawn((
-        ImageNode {
-            image: images.add(scrim_texture(256)),
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        },
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(0.0),
-            right: Val::Px(0.0),
-            bottom: Val::Px(0.0),
-            height: Val::Px(SCRIM_HEIGHT),
-            ..default()
-        },
-    ));
-
-    // Title card and the action row, along the bottom, on the scrim.
+    // Title card and the action row, hung under the box art.
     //
-    // The card is anchored near the bottom edge rather than on the corners' own
-    // margin of 30 px. Measured off concept-art/1.png, its action row sits at
-    // 0.89 to 0.93 of the frame height, and its four items span 0.25 to 0.73 of
-    // the width; the block here is 0.16 of the frame tall, so anchoring its
-    // bottom 8% up puts the row at 0.88 to 0.92 and the title at about 0.76. With
-    // the cases' floor line at 0.58, that leaves a fifth of the frame clear
-    // between the row and the words underneath it — which is the room the row's
-    // smaller size is for.
+    // Anchored from the top rather than the bottom: the cases' floor line is
+    // 0.587 of the frame (see `CAMERA_Y`), so a block whose top is at 0.60 sits
+    // directly beneath the row of cases, with about 9 px of floor between them at
+    // 720. The block is about 0.15 of the frame tall, which puts its title near
+    // 0.61 and its action row near 0.71 — well above concept-art/1.png's own row
+    // at 0.89-0.93, which is the point: the words belong with the artwork they
+    // describe rather than down in the corner. The row keeps its 22 px of space
+    // above it, which is what the smaller label size was for.
     commands
         .spawn(Node {
             position_type: PositionType::Absolute,
-            bottom: Val::Percent(8.0),
+            top: Val::Percent(65.0),
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
@@ -360,7 +340,7 @@ pub(crate) fn setup(
             spawn_card_line(
                 panel,
                 heading.clone(),
-                25.0,
+                30.0,
                 TITLE_INK,
                 SCRIM_INK,
                 HudPart::Title,
@@ -368,7 +348,7 @@ pub(crate) fn setup(
             spawn_card_line(
                 panel,
                 body.clone(),
-                17.0,
+                20.0,
                 META_INK,
                 SCRIM_INK,
                 HudPart::Meta,
@@ -387,20 +367,22 @@ pub(crate) fn setup(
             // boxes. Centred rather than packed left, which is what had the
             // shortest label sitting hard against one rule and far from the other.
             //
-            // The widths are not guesses: 13 px Poppins renders the longest label,
-            // "Add to Favorites", at 104.9 px, and an item is that label, the 22 px
-            // icon box, the 18 px hotkey prompt and two 7 px gaps — 158.9 px, so
-            // 170 px carries it with a hair to spare. The pitch is then
-            // 170 + 7.5 + 1 + 7.5 = 186 px, or 0.145 of the frame at 1280, which is
-            // wider than concept-art/1.png's own 0.122 because the concept art has
-            // no prompts in it.
-            const ITEM_WIDTH: f32 = 170.0;
-            const ITEM_HEIGHT: f32 = 26.0;
+            // The widths are not guesses. 14 px Poppins renders the longest label,
+            // "Add to Favorites", at about 113 px — 104.9 px is what it measures at
+            // 13 — and an item is that label, the 36 px icon box, the 32 px hotkey
+            // prompt and two 10 px gaps: 201 px, so 208 px carries it with the 7 px
+            // of slack that keeps the words clear of the icon. The pitch is then
+            // 208 + 7.5 + 1 + 7.5 = 224 px, or 0.175 of the frame at 1280 — the row
+            // is 880 px of the 1280 wide.
+            const ITEM_WIDTH: f32 = 208.0;
+            // Tall enough for the icon box rather than for the words: the row's
+            // height is the icons' to set, and they are 36 px with the outline.
+            const ITEM_HEIGHT: f32 = 38.0;
             const ITEM_GAP: f32 = 7.5;
-            const LABEL_SIZE: f32 = 13.0;
+            const LABEL_SIZE: f32 = 14.0;
             const SEPARATOR_WIDTH: f32 = 1.0;
             const SEPARATOR_HEIGHT: f32 = 20.0;
-            // The box an icon and its outline are drawn in: 18 px of icon with
+            // The box an icon and its outline are drawn in: 40 px of icon with
             // `ICON_OUTLINE_PX` of outline on each side of it.
             const ICON_BOX: f32 = ICON_SIZE + 2.0 * ICON_OUTLINE_PX;
             panel
@@ -435,7 +417,7 @@ pub(crate) fn setup(
                             Node {
                                 width: Val::Px(ITEM_WIDTH),
                                 height: Val::Px(ITEM_HEIGHT),
-                                column_gap: Val::Px(7.0),
+                                column_gap: Val::Px(10.0),
                                 align_items: AlignItems::Center,
                                 // Centred, so an item has the same space on its
                                 // right as on its left.
@@ -514,6 +496,15 @@ pub(crate) fn setup(
                             // eight directions behind it. Bevy 0.15 has no text
                             // stroke, so that ring of copies is the stroke — which
                             // is why one label is nine text nodes.
+                            //
+                            // None of the nine wraps. At 13 px "Add to Favorites"
+                            // is about 105 px, and an item has 170 less the 40 px
+                            // prompt, the 22 px icon box and the two 7 px gaps —
+                            // 94 px — left for it, so the longest label breaks in
+                            // two and the row stops being a row. A label is one
+                            // line by definition here, and an item whose text runs
+                            // a little past its own box reads better than one
+                            // twice the height of its neighbours.
                             item.spawn(Node::default()).with_children(|words| {
                                 for (ox, oy) in TEXT_OUTLINE_OFFSETS {
                                     words.spawn((
@@ -521,6 +512,10 @@ pub(crate) fn setup(
                                         TextFont {
                                             font: body.clone(),
                                             font_size: LABEL_SIZE,
+                                            ..default()
+                                        },
+                                        TextLayout {
+                                            linebreak: LineBreak::NoWrap,
                                             ..default()
                                         },
                                         TextColor(look.outline.into()),
@@ -540,6 +535,10 @@ pub(crate) fn setup(
                                         font_size: LABEL_SIZE,
                                         ..default()
                                     },
+                                    TextLayout {
+                                        linebreak: LineBreak::NoWrap,
+                                        ..default()
+                                    },
                                     TextColor(look.ink.into()),
                                     ActionLabel(index),
                                 ));
@@ -548,30 +547,6 @@ pub(crate) fn setup(
                     }
                 });
         });
-
-    // Controls reminder, in the bottom-left corner. It has been here before: it
-    // used to run straight through the Play action, which is why it was moved up
-    // onto its own line — and now that the action row has gone up to where the
-    // concept art puts it, the corner is clear again. 12 px rather than 15: it is
-    // documentation, not interface, and the action labels are 13.
-    commands.spawn((
-        Text::new(
-            "Arrows / stick  scroll, hold to speed up     Wheel  scroll     \
-             Drag / right stick  turn     F11  fullscreen     F3  debug",
-        ),
-        TextFont {
-            font: body.clone(),
-            font_size: 12.0,
-            ..default()
-        },
-        TextColor(Color::srgb(0.80, 0.84, 0.95)),
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(HUD_MARGIN),
-            left: Val::Px(HUD_MARGIN),
-            ..default()
-        },
-    ));
 
     // Debug overlay, tucked under the counter so F3 can hide it.
     //

@@ -185,17 +185,19 @@ pub(crate) const TEXT_OUTLINE_OFFSETS: [(f32, f32); 8] = [
 ];
 /// How big an icon is drawn, in pixels, and — since an icon's outline is grown
 /// from its own shape — the size its outline texture is built around.
-pub(crate) const ICON_SIZE: f32 = 18.0;
+///
+/// The same 32 px as [`PROMPT_SIZE`]: a prompt and the icon beside it are read as
+/// one pair, and a row where one is twice the other reads as two rows. The masks
+/// are drawn at 64 px and resampled down, so there are texels to spare.
+pub(crate) const ICON_SIZE: f32 = 32.0;
 /// Thickness of an icon's outline, in pixels. An icon grows by this on every
-/// side, so an 18 px icon is drawn inside a 22 px box.
+/// side, so a 32 px icon is drawn inside a 36 px box.
 pub(crate) const ICON_OUTLINE_PX: f32 = 2.0;
 /// Size of a hotkey prompt on screen, in pixels.
 ///
-/// The prompts ship as 128 px squares, so this is a 3.2:1 downscale, which is
-/// still a clean one. Larger than [`ICON_SIZE`], the 18 px this started at,
-/// because unlike the drawn icons a prompt is a keycap with a legend inside its
-/// own shape — at 18 the letter on it had nowhere to be.
-pub(crate) const PROMPT_SIZE: f32 = 40.0;
+/// The prompts ship as 128 px squares, so this is a 4:1 downscale, which is a
+/// clean one.
+pub(crate) const PROMPT_SIZE: f32 = 32.0;
 
 /// Folder under `assets/` holding one directory per game's sleeve.
 pub(crate) const SLEEVE_DIR: &str = "textures/gamecube";
@@ -271,11 +273,6 @@ pub(crate) const HUD_MARGIN: f32 = 30.0;
 pub(crate) const BADGE_PADDING: f32 = 14.0;
 /// Where the first line of interface text starts, measured from the frame edge.
 pub(crate) const HUD_TEXT_INSET: f32 = HUD_MARGIN + BADGE_PADDING;
-/// Height of the scrim behind the title card.
-pub(crate) const SCRIM_HEIGHT: f32 = 290.0;
-/// How dark the scrim is at the bottom of the frame.
-pub(crate) const SCRIM_DEPTH: f32 = 0.72;
-
 /// Colour of the scrim behind the title card, and so the darkest ground any of
 /// the interface's ink sits on. Named, because the contrast checks are made
 /// against a known colour rather than a guess.

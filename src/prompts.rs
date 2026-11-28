@@ -62,49 +62,56 @@ pub(crate) const BUTTONS: [GamepadButton; 4] = [
 const KEY_LETTERS: [&str; 4] = ["P", "I", "S", "F"];
 
 /// The pad prompts, per family, in the same order as [`KEYS`].
+///
+/// The `_Light` files, which are the white ones: see [`InputDevice::style`] for
+/// what the default ones measure.
 const PAD_PROMPTS: [(InputDevice, [&str; 4]); 4] = [
     (
         InputDevice::Xbox,
         [
-            "T_X_A_White.png",
-            "T_X_X_White.png",
-            "T_X_Y_White.png",
-            "T_X_B_White.png",
+            "T_X_A_White_Light.png",
+            "T_X_X_White_Light.png",
+            "T_X_Y_White_Light.png",
+            "T_X_B_White_Light.png",
         ],
     ),
     (
         InputDevice::PlayStation4,
         [
-            "T_P4_Cross.png",
-            "T_P4_Square.png",
-            "T_P4_Triangle.png",
-            "T_P4_Circle.png",
+            "T_P4_Cross_Light.png",
+            "T_P4_Square_Light.png",
+            "T_P4_Triangle_Light.png",
+            "T_P4_Circle_Light.png",
         ],
     ),
     (
         InputDevice::PlayStation5,
         [
-            "T_P5_Cross.png",
-            "T_P5_Square.png",
-            "T_P5_Triangle.png",
-            "T_P5_Circle.png",
+            "T_P5_Cross_Light.png",
+            "T_P5_Square_Light.png",
+            "T_P5_Triangle_Light.png",
+            "T_P5_Circle_Light.png",
         ],
     ),
     (
         InputDevice::Switch,
-        ["T_S_A.png", "T_S_X.png", "T_S_Y.png", "T_S_B.png"],
+        [
+            "T_S_A_Light.png",
+            "T_S_X_Light.png",
+            "T_S_Y_Light.png",
+            "T_S_B_Light.png",
+        ],
     ),
 ];
 
 /// Which style of the keyboard's set the prompts are drawn in.
 ///
-/// `Alt`: a dark keycap with a bright legend on it, measured across the set at a
-/// mean luminance of 34 over the opaque pixels with the legend's own pixels at
-/// 255. That is the one style that reads as a picture of a key rather than as a
-/// line drawing of one, which is why its prompts are left untinted — see
-/// `update_prompts`. The light styles (`White` at 216, `Retro` at 209) are for
-/// tinting, and would disappear into a light interface's ink if they were not.
-pub(crate) const KEYBOARD_STYLE: &str = "Alt";
+/// `White`: a light keycap with a dark legend on it, measured across the set at a
+/// mean luminance of 216 over the opaque pixels, against `Alt` at 34 and `Dark` at
+/// 63. The light one, because the row hangs on the floor now: a dark cap on a dark
+/// floor is a prompt nobody can read, where a light cap keeps its own edge against
+/// the artwork behind it.
+pub(crate) const KEYBOARD_STYLE: &str = "White";
 
 impl InputDevice {
     /// The folder this family's prompts live in.
@@ -118,12 +125,21 @@ impl InputDevice {
         }
     }
 
-    /// The style within that folder: `Default` for a pad, the lightest of the
+    /// The style within that folder: `Light` for a pad, the lightest of the
     /// keyboard's own set for the keyboard.
+    ///
+    /// `Light` rather than `Default`, which is what these were first: the default
+    /// pad prompts are *dark*. Measured across the opaque pixels of one button per
+    /// family, the Xbox A comes out at a mean of 72 with 14% of its pixels near
+    /// white, the PlayStation cross at 66 with 11%, the Switch A at 72 with 14% —
+    /// button outlines with a legend on them, drawn to be seen on a light page.
+    /// A tint multiplies, so no amount of `Color::WHITE` would ever have made one
+    /// of them white. `Light` is the set that is: 214 to 219 across the four
+    /// families, which is the keyboard's own 216.
     pub(crate) fn style(self) -> &'static str {
         match self {
             InputDevice::Keyboard => KEYBOARD_STYLE,
-            _ => "Default",
+            _ => "Light",
         }
     }
 }
@@ -319,13 +335,11 @@ pub(crate) fn track_input_device(
 
 /// Show the prompts the device in the player's hands actually has.
 ///
-/// Also sets the prompt's colour, which is why this owns it rather than
-/// `apply_action_row`: the pads' prompts are monochrome line art and take the
-/// item's own ink, so they light up with the label beside them, while the
-/// keyboard's are pictures of keycaps and are left exactly as they were drawn —
-/// tinting a dark cap with the interface's near-white ink would turn the cap the
-/// colour of the ink and eat the letter on it, which is the one part of a prompt
-/// that has to survive.
+/// Also sets the prompt's colour: white, which draws every style exactly as it was
+/// made. They took the item's own ink before, so that a prompt lit up with the
+/// label beside it, but a prompt is a picture of a button rather than a shape the
+/// interface draws — the keyboard's is a keycap with a legend on it, the pads' are
+/// button outlines — and a tint only ever dulled half of one.
 pub(crate) fn update_prompts(
     state: Res<InputDeviceState>,
     asset_server: Res<AssetServer>,
@@ -340,9 +354,6 @@ pub(crate) fn update_prompts(
             continue;
         };
         image.image = asset_server.load(path);
-        image.color = match state.device {
-            InputDevice::Keyboard => Color::WHITE,
-            _ => item_look(false, false, false).ink.into(),
-        };
+        image.color = Color::WHITE;
     }
 }

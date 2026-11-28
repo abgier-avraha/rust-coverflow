@@ -1,11 +1,9 @@
-//! The title card, the action row, and the scrim they sit on.
+//! The title card and the action row.
 //!
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
-use bevy::asset::RenderAssetUsages;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::library::*;
 use crate::prompts::*;
@@ -167,49 +165,6 @@ pub(crate) fn next_focus(current: usize, count: usize, backwards: bool) -> usize
     } else {
         (current + 1) % count
     }
-}
-
-/// A vertical scrim: transparent at the top, dark at the bottom.
-///
-/// It sits behind the title card, because the reflection of the selected case
-/// runs straight through that block and text over artwork cannot be relied on to
-/// stay legible: measured on the frame, the meta line fell to 1.99:1 against the
-/// brightest part of the reflection and the 20 px counter would have gone the
-/// same way on a brighter sleeve. A scrim fixes it for every sleeve at once,
-/// where brightening the text would only fix this one.
-pub(crate) fn scrim_texture(height: u32) -> Image {
-    pub(crate) const WIDTH: u32 = 4;
-    let mut data = vec![0u8; (WIDTH * height * 4) as usize];
-
-    for y in 0..height {
-        // Near-linear, and starting from nothing: a squared ramp left the meta
-        // line — which sits over the brightest part of the reflection — at only
-        // 9% coverage, which was no coverage at all. Starting from zero is also
-        // what stops the scrim's top edge showing as a seam across the floor.
-        let v = y as f32 / (height - 1).max(1) as f32;
-        let alpha = (v.powf(1.2) * SCRIM_DEPTH * 255.0).round() as u8;
-        for x in 0..WIDTH {
-            let pixel = ((y * WIDTH + x) * 4) as usize;
-            data[pixel] = (SCRIM_INK.red * 255.0).round() as u8;
-            data[pixel + 1] = (SCRIM_INK.green * 255.0).round() as u8;
-            data[pixel + 2] = (SCRIM_INK.blue * 255.0).round() as u8;
-            data[pixel + 3] = alpha;
-        }
-    }
-
-    let mut image = Image::new(
-        Extent3d {
-            width: WIDTH,
-            height,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    );
-    image.sampler = smooth_sampler();
-    image
 }
 
 /// Spawn one line of the title card: the words, and a copy of them pushed out in

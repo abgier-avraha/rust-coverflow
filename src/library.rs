@@ -207,11 +207,12 @@ pub(crate) fn smooth_sampler() -> ImageSampler {
 
 /// One icon as a square white mask with an alpha channel.
 ///
-/// Drawn at 32 px because that is what it is shown at, near enough: 64 px down
-/// to 20 threw away most of the anti-aliasing, and a smooth sampler now carries
-/// the rest.
+/// Drawn at 64 px and shown at [`ICON_SIZE`], 32: the shape is maths rather than a
+/// picture, so the extra texels are anti-aliasing to throw away rather than detail
+/// to lose. It was 32 px when the icons were shown at 18, and doubling both keeps
+/// the ratio between what is drawn and what is seen.
 pub(crate) fn icon_texture(icon: Icon) -> Image {
-    pub(crate) const SIZE: u32 = 32;
+    pub(crate) const SIZE: u32 = 64;
     let mut data = vec![0u8; (SIZE * SIZE * 4) as usize];
 
     for y in 0..SIZE {
@@ -257,7 +258,7 @@ pub(crate) fn icon_texture(icon: Icon) -> Image {
 /// `contains` asked about nine points — the pixel and eight around it — instead
 /// of one.
 pub(crate) fn icon_outline_texture(icon: Icon) -> Image {
-    pub(crate) const SIZE: u32 = 32;
+    pub(crate) const SIZE: u32 = 64;
     // The box the outline is shown in, and so how much smaller the shape has to
     // be drawn inside it to leave room for the growth.
     let shown = ICON_SIZE + 2.0 * ICON_OUTLINE_PX;

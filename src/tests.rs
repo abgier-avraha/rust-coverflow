@@ -489,7 +489,7 @@ fn the_hotkeys_are_the_ones_the_prompts_advertise() {
 fn every_icon_fills_about_the_same_area_and_keeps_its_corners_clear() {
     // Four icons drawn from four different bits of maths, so nothing but a
     // test will notice if one of them comes out as a blob or disappears.
-    const SIZE: u32 = 32;
+    const SIZE: u32 = 64;
     let areas: Vec<usize> = [Icon::Play, Icon::Details, Icon::Settings, Icon::Favourite]
         .into_iter()
         .map(|icon| {
@@ -612,29 +612,6 @@ fn focus_walks_the_row_and_wraps_at_both_ends() {
     assert_eq!(next_focus(2, 4, true), 1);
     // Degenerate: an empty row must not divide by zero or panic.
     assert_eq!(next_focus(0, 0, false), 0);
-}
-
-#[test]
-fn the_scrim_is_clear_at_the_top_and_dark_at_the_bottom() {
-    let image = scrim_texture(64);
-    assert_eq!(image.texture_descriptor.size.height, 64);
-    let pixels = image.data.as_chunks::<4>().0;
-    let alpha = |row: usize| pixels[row * 4][3];
-
-    // Nothing at the top, where it meets the cases; dense at the bottom,
-    // where the text is.
-    assert_eq!(alpha(0), 0, "the scrim starts opaque");
-    assert!(alpha(63) > 140, "the scrim ends too clear: {}", alpha(63));
-    // And it only ever gets darker on the way down, or the ramp would show
-    // as a seam across the title.
-    for row in 1..64 {
-        assert!(
-            alpha(row) >= alpha(row - 1),
-            "alpha fell at row {row}: {} then {}",
-            alpha(row - 1),
-            alpha(row)
-        );
-    }
 }
 
 #[test]
@@ -968,7 +945,7 @@ fn the_outline_is_the_same_width_all_the_way_round() {
 
 #[test]
 fn an_icon_outline_grows_the_icon_by_its_own_thickness() {
-    const SIDE: usize = 32;
+    const SIDE: usize = 64;
     const BOX: f32 = ICON_SIZE + 2.0 * ICON_OUTLINE_PX;
     let fill = icon_texture(Icon::Details);
     let outline = icon_outline_texture(Icon::Details);
@@ -976,10 +953,10 @@ fn an_icon_outline_grows_the_icon_by_its_own_thickness() {
     let outline = outline.data.as_chunks::<4>().0;
 
     // How far the shape reaches from the middle of its texture, in texture
-    // pixels. Both textures are 32 px across, but they are shown over boxes of
+    // pixels. Both textures are 64 px across, but they are shown over boxes of
     // different sizes, so the two have to be brought onto the screen before
-    // they can be compared: a texture pixel is 18/32 of a screen pixel on the
-    // icon and 22/32 on its outline.
+    // they can be compared: a texture pixel is 32/64 of a screen pixel on the
+    // icon and 36/64 on its outline.
     let middle = SIDE as f32 / 2.0;
     let reach = |pixels: &[[u8; 4]]| {
         let mut farthest = 0.0f32;
