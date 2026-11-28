@@ -230,14 +230,49 @@ const OUTLINE_EMISSIVE: LinearRgba = LinearRgba::new(
     OUTLINE_INK.blue * OUTLINE_GAIN,
     OUTLINE_INK.alpha,
 );
-/// How much of the case's outline is actually laid down: 1.0 would be an opaque
-/// stroke.
+/// One layer of the case's outline: how far out it reaches, and how much of the
+/// accent it lays down along the way.
+#[derive(Clone, Copy)]
+struct OutlineLayer {
+    /// How much of [`OUTLINE_METRES`] this layer reaches, as a fraction of it.
+    of: f32,
+    /// How much of the accent it puts on the screen there, where 1.0 is opaque.
+    fade: f32,
+}
+/// The layers the case's outline is drawn in, from its outer edge inwards.
 ///
-/// At 0.7 the rim blends with the space around the case — the backdrop above the
-/// row, the floor below it — so the edge fades into it instead of stopping at it.
-/// The whole stroke fades, its light included, because an alpha-blended fragment
-/// carries its own emissive term into the blend.
-const OUTLINE_FADE: f32 = 0.7;
+/// A grown shell on its own is one flat band, so its stroke stops dead at its own
+/// edge and reads as a line drawn on the picture. Stacking shells that reach
+/// different distances outward turns that band into a ramp: every layer spans the
+/// whole distance from the case's silhouette out to its own edge, so the light
+/// piles up against the case and thins towards the outer edge, which is what a
+/// fade is. It is also what makes the stroke heaviest where it meets the case and
+/// faintest where it lets go of it.
+///
+/// Four layers across a stroke this thin is a step every half pixel, and half a
+/// pixel of step reads as a fade rather than as a step — the same reason an
+/// anti-aliased edge does. Between them they put 0.82 of the accent at the case
+/// and 0.18 at the edge, so the stroke starts more than four times as heavy as it
+/// ends. The outermost reaches exactly [`OUTLINE_METRES`], so none of this makes
+/// the outline any thicker than it was.
+const OUTLINE_LAYERS: [OutlineLayer; 4] = [
+    OutlineLayer {
+        of: 1.0,
+        fade: 0.18,
+    },
+    OutlineLayer {
+        of: 0.75,
+        fade: 0.25,
+    },
+    OutlineLayer {
+        of: 0.5,
+        fade: 0.35,
+    },
+    OutlineLayer {
+        of: 0.25,
+        fade: 0.55,
+    },
+];
 /// How far a text outline's copies are pushed out from the words they outline,
 /// in pixels.
 const TEXT_OUTLINE_PX: f32 = 1.5;
@@ -389,15 +424,20 @@ struct CaseItem {
 
 /// The outline drawn round the selected case.
 ///
-/// One entity, moved onto whichever case is selected each frame, rather than one
-/// per case: only one can ever be visible, and a second copy of every case would
-/// be eleven more objects to draw for nothing. It wears the shell's own mesh
-/// grown by [`OUTLINE_METRES`] on every side, drawn with its front faces culled,
-/// so what shows is the rim of it that pokes out past the case — a stroke that
-/// follows the case's silhouette from wherever the viewer is standing, and so
-/// follows the case as it is turned and tilted rather than being painted on it.
+/// One entity per layer of [`OUTLINE_LAYERS`], moved onto whichever case is
+/// selected each frame, rather than a set per case: only one case is ever
+/// outlined, and these round every case would be eleven times the objects to draw
+/// for nothing. Each wears the shell's own mesh grown by its layer's share of
+/// [`OUTLINE_METRES`] on every side, drawn with its front faces culled, so what
+/// shows is the rim of it that pokes out past the case — a stroke that follows the
+/// case's silhouette from wherever the viewer is standing, and so follows the case
+/// as it is turned and tilted rather than being painted on it.
 #[derive(Component)]
-struct CaseOutline;
+struct CaseOutline {
+    /// How much of [`OUTLINE_METRES`] this layer reaches, from
+    /// [`OUTLINE_LAYERS`].
+    of: f32,
+}
 
 /// Which case is currently centred / "selected".
 #[derive(Resource)]
@@ -1158,41 +1198,44 @@ fn icon_texture(icon: Icon) -> Image {
     image
 }
 
-/// How much a case has to grow so that the outline round it is [`OUTLINE_METRES`]
-/// wide, as a multiplier on that case's own scale.
+/// How much a case has to grow for its outline to reach `metres` past it, as a
+/// multiplier on that case's own scale.
 ///
 /// Per axis rather than one number for all three. A case is 1.35 x 1.90 x 0.14 m,
 /// so growing all three by the same 6% would lay eight centimetres of outline
 /// across the front and back and five millimetres along the edges. Adding a fixed
 /// distance to each half extent means multiplying each axis by
-/// `1 + 2 * OUTLINE_METRES / extent`, which is what this works out. Pure, so the
-/// arithmetic can be checked without a renderer to look at.
-fn outline_scale(case_scale: Vec3) -> Vec3 {
+/// `1 + 2 * metres / extent`, which is what this works out — once per layer of
+/// [`OUTLINE_LAYERS`], at that layer's own distance. Pure, so the arithmetic can
+/// be checked without a renderer to look at.
+fn outline_scale(case_scale: Vec3, metres: f32) -> Vec3 {
     Vec3::new(
-        1.0 + 2.0 * OUTLINE_METRES / (CASE_W * case_scale.x),
-        1.0 + 2.0 * OUTLINE_METRES / (CASE_H * case_scale.y),
-        1.0 + 2.0 * OUTLINE_METRES / (CASE_D * case_scale.z),
+        1.0 + 2.0 * metres / (CASE_W * case_scale.x),
+        1.0 + 2.0 * metres / (CASE_H * case_scale.y),
+        1.0 + 2.0 * metres / (CASE_D * case_scale.z),
     )
 }
 
-/// The material the case outline is drawn with.
+/// The material one layer of the case outline is drawn with.
 ///
 /// Black, so that the only thing this surface can contribute is its own light:
 /// it carries no reflectance and a flat roughness, and the accent goes on the
 /// emissive term. Emissive rather than unlit, because the emissive term is the
 /// one that can pass 1.0 and so the one the bloom pass can catch.
 ///
-/// Blended, at [`OUTLINE_FADE`], so the stroke is laid over the space around the
-/// case rather than covering it.
+/// Blended, laying `fade` of itself over the space around the case, which is what
+/// lets the layers stack into a ramp instead of a flat band: every layer is drawn,
+/// and what is left of each one at a given distance out from the case is what
+/// makes the stroke heaviest at the case and faintest at its edge.
 ///
 /// Culling the *front* faces is the trick that makes any of this an outline: the
 /// grown shell's front faces would hide the case behind a sheet of blue, and what
 /// is left showing, round the outside, is its back faces. That is also why this
 /// is not double sided. Pure, so what it decides can be checked without a
 /// renderer.
-fn outline_material() -> StandardMaterial {
+fn outline_material(fade: f32) -> StandardMaterial {
     StandardMaterial {
-        base_color: Color::srgba(0.0, 0.0, 0.0, OUTLINE_FADE),
+        base_color: Color::srgba(0.0, 0.0, 0.0, fade),
         reflectance: 0.0,
         perceptual_roughness: 1.0,
         emissive: OUTLINE_EMISSIVE,
@@ -1201,6 +1244,29 @@ fn outline_material() -> StandardMaterial {
         double_sided: false,
         ..default()
     }
+}
+
+/// How much of the accent the layers put down `across` of the way out from the
+/// case's silhouette: 0.0 is the case's own edge, 1.0 is the outline's outer edge.
+///
+/// The layers reach further out the wider they are, so a layer covers every part
+/// of the stroke inside its own edge. They are drawn back to front, so what this
+/// comes to is one minus the product of what each layer reaching this far leaves
+/// showing.
+///
+/// The outline itself is whatever the GPU makes of the stack; this is the model of
+/// it that the tests hold [`OUTLINE_LAYERS`] to, which is why it is only built for
+/// them: heaviest at the case, never lighter as it goes out, and faint by the time
+/// it reaches its edge.
+#[cfg(test)]
+fn outline_coverage(across: f32) -> f32 {
+    let mut clear = 1.0;
+    for layer in OUTLINE_LAYERS {
+        if layer.of > across {
+            clear *= 1.0 - layer.fade;
+        }
+    }
+    1.0 - clear
 }
 
 /// The outline round one icon: the same shape as [`icon_texture`], grown by
@@ -1381,22 +1447,24 @@ fn setup(
         }
     }
 
-    // The outline round the selection: the shell's own mesh, grown a little and
-    // drawn with its front faces culled, so the only part of it that survives is
-    // the rim poking out past the case. One entity, moved onto whichever case is
-    // selected each frame (see `track_case_outline`), and it is the case's own
-    // silhouette the rim follows — which is what makes it look right as the case
-    // is turned and tilted, rather than being a border painted on the front of
-    // the artwork. How wide that rim is, and how far it fades, is decided in
-    // `outline_material`.
-    commands.spawn((
-        Mesh3d(case.shell.clone()),
-        MeshMaterial3d(materials.add(outline_material())),
-        Transform::default(),
-        CaseOutline,
-        NotShadowCaster,
-        NotShadowReceiver,
-    ));
+    // The outline round the selection, a layer at a time: each one is the shell's
+    // own mesh grown by its own share of the outline's width and drawn with its
+    // front faces culled, so the only part of it that survives is the rim poking
+    // out past the case. Together they are moved onto whichever case is selected
+    // each frame (see `track_case_outline`), and it is the case's own silhouette
+    // the rims follow — which is what makes the outline look right as the case is
+    // turned and tilted, rather than being a border painted on the front of the
+    // artwork. [`OUTLINE_LAYERS`] is where the width and the fade are decided.
+    for layer in OUTLINE_LAYERS {
+        commands.spawn((
+            Mesh3d(case.shell.clone()),
+            MeshMaterial3d(materials.add(outline_material(layer.fade))),
+            Transform::default(),
+            CaseOutline { of: layer.of },
+            NotShadowCaster,
+            NotShadowReceiver,
+        ));
+    }
 
     // Ambient, high and cool but almost neutral. It used to be a saturated blue
     // at (0.42, 0.52, 0.90), and ambient light multiplies the albedo, so a blue
@@ -2402,16 +2470,16 @@ fn layout_cases(
     }
 }
 
-/// Put the outline on whichever case is selected.
+/// Put the outline on whichever case is selected, one layer at a time.
 ///
-/// It follows the case's *eased* transform rather than its target, so the outline
-/// travels with the row instead of arriving ahead of it, and it borrows the
-/// case's scale so that the stroke stays the width [`OUTLINE_METRES`] asks for
-/// whatever the fan has done to the size of that case.
+/// Each layer follows the case's *eased* transform rather than its target, so the
+/// outline travels with the row instead of arriving ahead of it, and each borrows
+/// the case's scale so that its band stays the width its share of
+/// [`OUTLINE_METRES`] asks for whatever the fan has done to the size of that case.
 fn track_case_outline(
     selection: Res<Selection>,
     cases: Query<(&CaseItem, &Transform)>,
-    mut outline: Query<&mut Transform, (With<CaseOutline>, Without<CaseItem>)>,
+    mut outline: Query<(&CaseOutline, &mut Transform), Without<CaseItem>>,
 ) {
     let Some((_, case)) = cases
         .iter()
@@ -2420,10 +2488,10 @@ fn track_case_outline(
         return;
     };
 
-    for mut transform in &mut outline {
+    for (layer, mut transform) in &mut outline {
         transform.translation = case.translation;
         transform.rotation = case.rotation;
-        transform.scale = case.scale * outline_scale(case.scale);
+        transform.scale = case.scale * outline_scale(case.scale, OUTLINE_METRES * layer.of);
     }
 }
 
@@ -3364,45 +3432,93 @@ mod tests {
     }
 
     #[test]
-    fn the_outline_is_thin_and_faded_but_still_lit() {
-        let material = outline_material();
+    fn every_layer_of_the_outline_is_lit_and_faded() {
+        for layer in OUTLINE_LAYERS {
+            let material = outline_material(layer.fade);
 
-        // Front faces culled, and not double sided: this is what turns a grown
-        // shell into a rim, and what keeps it from covering the case it is round.
-        assert_eq!(material.cull_mode, Some(Face::Front));
-        assert!(!material.double_sided);
+            // Front faces culled, and not double sided: this is what turns a grown
+            // shell into a rim, and what keeps it from covering the case it is round.
+            assert_eq!(material.cull_mode, Some(Face::Front));
+            assert!(!material.double_sided);
 
-        // It carries its own light and nothing else, and that light is the accent
-        // turned up far enough for the bloom pass to see.
-        assert_eq!(material.reflectance, 0.0);
-        assert_eq!(material.emissive, OUTLINE_EMISSIVE);
-        // Asked of the material rather than the constant, so this is a check on
-        // what is drawn and not an assertion about a number in this file: the
-        // fade leaves this much of the light on screen.
-        let lit = material.emissive.blue * material.base_color.alpha();
-        assert!(
-            lit > 1.0,
-            "the outline puts only {lit:.2} of blue on screen"
-        );
+            // It carries its own light and nothing else, and that light is the accent
+            // turned up far enough for the bloom pass to see once the layers have
+            // stacked — which the test below asks about.
+            assert_eq!(material.reflectance, 0.0);
+            assert_eq!(material.emissive, OUTLINE_EMISSIVE);
 
-        // Laid over the space around the case rather than painted on it, which is
-        // what the fade is.
-        assert_eq!(material.alpha_mode, AlphaMode::Blend);
-        assert_eq!(
-            material.base_color,
-            Color::srgba(0.0, 0.0, 0.0, OUTLINE_FADE)
-        );
-        assert!(
-            material.base_color.alpha() < 1.0,
-            "an outline that does not fade is an opaque one"
-        );
-
+            // Laid over the space around the case rather than painted on it, which is
+            // what lets the layers stack into a fade rather than a flat band.
+            assert_eq!(material.alpha_mode, AlphaMode::Blend);
+            assert_eq!(material.base_color, Color::srgba(0.0, 0.0, 0.0, layer.fade));
+            assert!(
+                material.base_color.alpha() < 1.0,
+                "a layer that does not fade is an opaque one"
+            );
+            assert!(
+                layer.of > 0.0 && layer.of <= 1.0,
+                "a layer reaches {:.2} of the outline's width",
+                layer.of
+            );
+        }
         // Thinner than the four pixels it was — a metre is 162 px at the depth the
         // selection stands at — but not so thin it disappears between two pixels.
         let px = OUTLINE_METRES * 162.0;
         assert!(
             (2.0..3.0).contains(&px),
             "the stroke is {px:.1} px across, which is not thinner"
+        );
+    }
+
+    #[test]
+    fn the_outline_is_heaviest_at_the_case_and_faintest_at_its_edge() {
+        // None of this makes the outline thicker than it was: the widest layer
+        // reaches exactly OUTLINE_METRES out and nothing reaches further.
+        let farthest = OUTLINE_LAYERS.iter().fold(0.0f32, |far, l| far.max(l.of));
+        assert!(
+            (farthest - 1.0).abs() < 1e-6,
+            "the outline reaches {farthest} of the width it is allowed"
+        );
+
+        // And it fades the way round it is meant to: never lighter on the way out.
+        // Steps of an eighth, because the layers land on quarters. The first step
+        // is measured against 1.0, which the stroke can only ever be lighter than.
+        let mut previous = 1.0;
+        for step in 0..=8 {
+            let across = step as f32 / 8.0;
+            let coverage = outline_coverage(across);
+            assert!(
+                coverage <= previous + 1e-6,
+                "the outline lightens at {across:.3} of the way out"
+            );
+            previous = coverage;
+        }
+
+        // Heavy where it meets the case and faint where it lets go of it: an
+        // outline that ended as strongly as it started is the flat band this was.
+        let at_the_case = outline_coverage(0.0);
+        let at_the_edge = outline_coverage(0.99);
+        assert!(
+            at_the_case > 0.7,
+            "the stroke starts at {at_the_case:.2} of the accent, which is thin"
+        );
+        assert!(
+            at_the_edge < 0.3,
+            "the stroke ends at {at_the_edge:.2} of the accent, which is not faint"
+        );
+        assert!(
+            at_the_case > at_the_edge * 2.0,
+            "the fade is only {:.1} times over the stroke",
+            at_the_case / at_the_edge
+        );
+
+        // The heavy end still has to clear 1.0 of blue, or the bloom pass never
+        // sees the outline at all — which is the brightness the flat stroke had,
+        // at the place along it that matters.
+        let lit = OUTLINE_EMISSIVE.blue * at_the_case;
+        assert!(
+            lit > 1.0,
+            "the stroke puts only {lit:.2} of blue against the case"
         );
     }
 
@@ -3414,7 +3530,7 @@ mod tests {
         // single number for all three would lay centimetres of outline across the
         // front and back of a case and millimetres along its edges.
         for scale in [Vec3::splat(CASE_SCALE), Vec3::splat(CASE_SCALE * 0.6)] {
-            let grown = scale * outline_scale(scale);
+            let grown = scale * outline_scale(scale, OUTLINE_METRES);
             // Each axis in turn: the case's own extent, the scale the fan gave it,
             // and the scale its outline wears.
             for (extent, plain, outlined) in [
@@ -3434,7 +3550,7 @@ mod tests {
         // And the three axes are the right way round: the thin one needs the most
         // growth to gain the same millimetres, and the wide one the least.
         let scale = Vec3::splat(CASE_SCALE);
-        let grown = scale * outline_scale(scale);
+        let grown = scale * outline_scale(scale, OUTLINE_METRES);
         assert!(grown.z > grown.x, "the thin axis should grow the most");
         assert!(grown.x > grown.y, "and the wide one more than the tall one");
     }

@@ -212,14 +212,16 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
       rim poking past the case — a stroke that follows the case's silhouette from
       wherever the viewer is, and so follows the case as it is turned and tilted.
       Grown one axis at a time, because a single multiplier would lay centimetres
-      of outline across the front of a case and millimetres along its edges. Thin
-      and faded, because four pixels of saturated accent round a case reads as a
-      line drawn on the picture: the stroke is 36% narrower than it was, and it is
-      alpha blended at 0.7 of its own strength over whatever is behind it, on an
-      emissive term turned up 2.2. Measured across the case's left edge: 102, 139,
-      159, 173, 168, 152 and then the artwork — a peak of 173 against 230 for the
-      four-pixel stroke it replaced, nothing blown out — where the halo it
-      replaced ramped 140, 145, 149, 151, 135 and washed into it
+      of outline across the front of a case and millimetres along its edges. Thin,
+      and fading outwards rather than lying flat: four shells at once, reaching a
+      quarter, a half, three quarters and all of the width, each blended over what
+      is behind it, so the stroke is 0.82 of the accent against the case and 0.18
+      by the time it reaches its outer edge — and no thicker for it, because the
+      outermost layer still reaches exactly the width asked for. Measured outwards
+      from the case along its left edge: 135, 124, 110, 89, 73, 67 and then the
+      space beyond at 62, where the flat stroke this replaced read 68, 168, 102 —
+      darkest against the case and brightest through the middle, which is what a
+      band looks like
 - [x] **(M)** The same stroke on text and icons: a dark rim round the title and
       the meta line, and the accent colour round the focused action's label and
       icon. Bevy 0.15 has no text stroke, so a label is nine text nodes — the fill

@@ -210,24 +210,31 @@ The look follows `concept-art/1.png`:
   across the front and back of it and millimetres along the edges. This is also
   why the outline follows the case's silhouette as it is turned and tilted
   rather than being painted on the front of the artwork: it is the case's own
-  shape, seen from wherever the viewer is. It is thin, and it is faded, both on
-  purpose: four pixels of saturated accent round a case reads as a line drawn on
-  the picture rather than as light catching its edge, and a stroke that lays down
-  all of itself — `OUTLINE_FADE` at 1.0 — stops dead at the case instead of
-  mixing with the space around it. At 0.7 the material blends, so the backdrop
-  above the row and the floor below it both show through the rim. Fading it is
-  also what makes it read as thin, because at this brightness the outer half of
-  the profile is the bloom's spread as much as the stroke's own width: the stroke
-  itself is 36% narrower than it was, and its profile at half maximum is about as
-  wide as it ever was. Measured across the case's left edge, the blue reads 102,
-  139, 159, 173, 168, 152 and then the artwork: a peak of 173 where the
-  four-pixel stroke it replaced reached 230, and every pixel of it below the top
-  of the range. The
+  shape, seen from wherever the viewer is. It is thin, and it fades outward, both
+  on purpose: four pixels of saturated accent round a case reads as a line drawn
+  on the picture rather than as light catching its edge, and a stroke that lays
+  down the same amount of itself from the case all the way to its outer edge reads
+  as a band lying on the artwork. So the outline is drawn as four shells at once,
+  each reaching a different distance out — a quarter, a half, three quarters and
+  all of `OUTLINE_METRES` — each blended over whatever is behind it. Every layer
+  spans the whole way from the case's silhouette out to its own edge, so the bands
+  they leave are heaviest against the case and lightest at the outside: 0.82 of
+  the accent where the stroke starts, 0.18 where it lets go. Four bands across a
+  stroke two and a half pixels wide is a step every half pixel, and half a pixel
+  of step reads as a fade, for the same reason an anti-aliased edge does. None of
+  this makes the outline thicker — the outermost layer reaches exactly
+  `OUTLINE_METRES` — so the stroke is still 36% narrower than the four pixels it
+  was.
+
+  Measured along the case's left edge, going outwards from the case, the blue
+  reads 135, 124, 110, 89, 73, 67 and then the space beyond it at 62: a stroke that
+  starts heavy against the case and dissolves into the space by its outer edge,
+  across the same seven columns the stroke has ever taken. The flat stroke this
+  replaced read 68, 168, 102 over the same span — darkest against the case,
+  brightest through the middle of the band, which is what a band looks like. The
   halo before that ramped 140, 145, 149, 151, 135 and washed into the artwork.
   `OUTLINE_GAIN` is how far past 1.0 the accent burns, which is what the bloom
-  pass picks up, and `OUTLINE_FADE` is how much of that reaches the screen: about
-  1.5 of blue at the edge, enough for the bloom to notice and not enough for a
-  line.
+  pass picks up, and each layer's `fade` is how much of that reaches the screen.
 * **Background** — one lit sphere behind the row. Measured over the top of the
   frame its luminance is a median of 46 against the concept art's 52, where it
   used to be 24: the cases were floating in a room half as lit as the one they
