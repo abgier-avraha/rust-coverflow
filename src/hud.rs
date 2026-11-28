@@ -302,12 +302,20 @@ pub(crate) fn track_pointer(
 /// give rather than pretending something happened.
 ///
 /// Each action also has a hotkey of its own, and that one does not care where the
-/// focus is: P, I, S and F on the keyboard, and the four face buttons on a pad.
-/// They are what the prompts beside the labels promise, so they have to mean the
-/// action beside them and not "whichever one happens to be focused" — which is
-/// why the pad's bottom button presses Play now rather than confirming the row.
-/// Tab still walks the row, and the d-pad still moves between the actions while
-/// the row is engaged, so nothing has been lost by it.
+/// focus is: Space, I, S and F on the keyboard, and the face buttons on a pad. They are
+/// what the prompts beside the labels promise, so they have to mean the action beside
+/// them and not "whichever one happens to be focused".
+///
+/// The pad's bottom button is the exception, and has been since the detail view
+/// arrived: it brings the selected game forward, which is what the same button does
+/// once the details are open. It is not a fourth hotkey for the row, so it is left out
+/// of the scan below.
+///
+/// Space is Play on both screens for the same reason: it is the key that picks a game
+/// up, so it is the key that starts it.
+///
+/// Tab still walks the row, and the d-pad still moves between the actions while the row
+/// is engaged, so nothing has been lost by it.
 ///
 /// On a pad the d-pad moves the focus while the row is engaged and scrolls the
 /// library while it is not, so one control does both without a modifier key. The

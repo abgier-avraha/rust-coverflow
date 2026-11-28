@@ -278,15 +278,13 @@ pub(crate) fn detail_input(
         return;
     }
 
-    // Shut: Space, Enter or P opens whatever is selected, and so does the pad's bottom
+    // Shut: Space opens whatever is selected, and so do Enter and the pad's bottom
     // button — which is what a PlayStation player reads as X, and what a GameCube
-    // player reads as A. P is here as well as the row's own hotkey because bringing a
-    // game forward is what a player expects it to do, and pressing it while the row is
-    // up cannot also flash the row: this system runs first, and the row's own input
-    // stands down for as long as the details are open.
+    // player reads as A. Space is the one the play button wears too, so the key that
+    // brings a game forward is the key that starts it once it is forward: one key,
+    // one meaning, either side of the transition.
     let confirm = keys.just_pressed(KeyCode::Space)
         || keys.just_pressed(KeyCode::Enter)
-        || keys.just_pressed(KeyCode::KeyP)
         || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::South));
     if confirm {
         if !switching.moving() {

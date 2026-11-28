@@ -35,11 +35,13 @@ pub(crate) enum InputDevice {
 
 /// Which key presses each action, in the row's own order.
 ///
-/// P, I, S and F: the mnemonics, and none of them a key the rest of the interface
-/// already uses — the arrows, A/D, Tab, Enter, Space, F3, F4, F5 and F11 are all
-/// spoken for.
+/// Space, I, S and F. Space is the row's Play because it is the key that brings a game
+/// forward in the first place: press it to pick a game up, press it again to start it,
+/// which is the whole gesture. The other three are the mnemonics. None of them is a key
+/// the rest of the interface already uses — the arrows, A/D, Tab, Enter, Escape, F3,
+/// F4, F5 and F11 are all spoken for.
 pub(crate) const KEYS: [KeyCode; 4] = [
-    KeyCode::KeyP,
+    KeyCode::Space,
     KeyCode::KeyI,
     KeyCode::KeyS,
     KeyCode::KeyF,
@@ -59,7 +61,7 @@ pub(crate) const BUTTONS: [GamepadButton; 4] = [
 
 /// The keyboard's prompts are named after the key *and* the style, and the pads'
 /// are not, so the two sets are looked up separately.
-const KEY_LETTERS: [&str; 4] = ["P", "I", "S", "F"];
+const KEY_LETTERS: [&str; 4] = ["Space", "I", "S", "F"];
 
 /// The pad prompts, per family, in the same order as [`KEYS`].
 ///

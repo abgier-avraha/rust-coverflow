@@ -733,7 +733,7 @@ fn the_hotkeys_are_the_ones_the_prompts_advertise() {
     // pad and a PlayStation one.
     assert_eq!(KEYS.len(), ACTIONS.len());
     assert_eq!(BUTTONS.len(), ACTIONS.len());
-    assert_eq!(KEYS[0], KeyCode::KeyP);
+    assert_eq!(KEYS[0], KeyCode::Space);
     assert_eq!(KEYS[3], KeyCode::KeyF);
     assert_eq!(BUTTONS[0], GamepadButton::South);
     assert_eq!(BUTTONS[3], GamepadButton::East);

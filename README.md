@@ -346,12 +346,15 @@ The look follows `concept-art/1.png`:
   read as one row, and a single coloured one reads as the selected item of four
   rather than as the one that happens to be first. Every action also carries a hotkey prompt to the left
   of its icon — a keycap or a pad button out of `assets/textures/input`, swapped
-  for whichever device was last touched (`prompts`) — and unlike Enter and Space
-  those press their own action rather than the focused one, because that is what a
-  prompt beside a label promises. P, I, S and F are the keyboard's four; the pads'
-  are their face buttons, bottom-left-top-right, which is A/X/Y/B on an Xbox pad
-  and cross/square/triangle/circle in the same four places on a PlayStation one, so
-  one row of prompts reads correctly on both. The keyboard's are drawn untinted —
+  for whichever device was last touched (`prompts`) — and each presses its own action
+  rather than the focused one, because that is what a prompt beside a label promises.
+  Space, I, S and F are the keyboard's four: Space for Play, because it is the key that
+  brings a game forward in the first place, so it is the key that starts one too. The
+  pads' are their face buttons, and only three of them are the row's — the bottom one
+  is left to the detail view, which is where it brings a game forward and then plays
+  it. Those three are X, Y and B on an Xbox pad and square, triangle and circle in the
+  same places on a PlayStation one, so one row of prompts reads correctly on both. The
+  keyboard's are drawn untinted —
   `Alt` is a dark keycap with a bright legend on it, and tinting would eat the
   letter — while the pads' are monochrome line art and take the item's own ink. The
   four items are one width with their contents centred, so each has the same space
@@ -599,9 +602,13 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | Right stick | Turn the selected case, to the same limits as the drag. Turning and tilting run at the **same rate**, and pushing up leans the case back |
 | D-pad left/right | Scroll (one step per press, repeating while held) — or move between the actions while the row has the focus |
 | `Tab` / `Shift+Tab` | Move between the actions, and give the row the focus |
-| `Enter` / `Space` | Press the focused action (a flash: nothing is wired up yet) |
-| `P` / `I` / `S` / `F` | Play, Details, Settings, Add to Favorites: each action's own hotkey, whatever has the focus |
-| Pad face buttons | The same four, in the order the prompts draw them: bottom (A / cross) Play, left (X / square) Details, top (Y / triangle) Settings, right (B / circle) Add to Favorites |
+| `Enter` | Press the focused action (a flash: nothing is wired up yet) |
+| `Space` / `I` / `S` / `F` | Play, Details, Settings, Add to Favorites: each action's own hotkey, whatever has the focus |
+| Left click on a case | Bring that game forward: the row shifts it to the middle and its details open, the case taking the left half of the frame with the game's own screen beside it |
+| `Space` / `Enter` / pad bottom button | The same for the case already in the middle — the button a PlayStation player reads as X |
+| `Space` / `Enter` / pad bottom button, details open | Play. The button flashes and the log says what would have started: nothing is wired to an emulator yet |
+| `Esc` / right click / pad right button | Shut the details, unwinding the same animation |
+| Pad face buttons | The row's three, in the order the prompts draw them: left (X / square) Details, top (Y / triangle) Settings, right (B / circle) Add to Favorites. The bottom one belongs to the detail view |
 | Left stick | Scroll (one step per push past the deadzone, then repeating and speeding up while it is held) |
 | D-pad down / up | Take the focus into the action row / hand it back to the library |
 | `Q` / `E` | Back / forward through the consoles, wrapping at either end. The row travels up and out of frame as its floor reflections fade out, there is a short pause with nothing on screen — where the library is swapped — and then the next console's row comes down and its reflections fade in. Each console keeps its place, so switching away and back returns to the game you were on |

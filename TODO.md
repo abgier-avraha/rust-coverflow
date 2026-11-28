@@ -174,7 +174,7 @@ keep their order — this is the thing that makes them worth doing.
       by the depth of field and by the reflections being transparent, but not fixed.
       The fix is either to write `wrap.jpg` smaller (`TARGET_HEIGHT` in
       `prepare_test_art.py`) or to build mip chains by hand.
-- [ ] **(M)** Clicking a case: shift it central, or flip the selection round.
+- [x] **(M)** Clicking a case: shift it central, or flip the selection round.
       A click on a case that is *not* the selection shifts it to the middle — the
       same outcome as scrolling to it, and it should use the same easing so the
       row does not lurch. A click on the case that *is* the selection turns it a
@@ -187,6 +187,23 @@ keep their order — this is the thing that makes them worth doing.
       `concept-art/3.png` is the reference for how the brought-forward case and
       whatever sits to its right are arranged. What the right half holds is not
       settled yet — read it off the concept art.
+      Done as `src/detail.rs`, with the concept art followed for the right half: the
+      title, the meta line under it, the description and a Play button, in a pane of
+      glass from 49% of the frame's width to 95%. The case turns once as it comes
+      forward — it has to be a whole number of turns, since half of one would leave it
+      showing its back — and stands on the floor line the row's cases stand on, so its
+      reflection still meets its own foot. It is clamped by width as well as height, so
+      at any aspect ratio it neither crosses the middle of the frame nor reaches its
+      left edge. A click on any case does both halves at once: the row shifts it to the
+      middle and the details open, from the row's own target pose (`RowPose`) rather
+      than from the eased transform, which turned out to be carrying the previous
+      frame's turn and made the case look as though it spun more than once.
+      Everything else fades — the other cases and their reflections, the title card,
+      the counter, the action row and its trim — leaving the badge, the backdrop and
+      the selected case's glow. Space opens a game and then plays it, which is why the
+      row's Play carries Space rather than P: one key, one meaning, on both screens.
+      The flip is its own animation rather than more `CoverRotation`, as the note above
+      intended, and the hand-turned yaw is kept and comes back on the way out.
 
 - [x] **(M)** Hotkeys on the action row, and the right prompt for the device.
       Done as `src/prompts.rs`: P, I, S and F on the keyboard, the four face
