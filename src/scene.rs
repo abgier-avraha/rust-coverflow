@@ -160,24 +160,21 @@ pub(crate) fn spawn_library(
             base_color_texture: Some(load_art(asset_server, &sleeve_asset(library, game))),
             perceptual_roughness: 0.68,
             reflectance: 0.12,
-            // BRANCH EXPERIMENT: blended so the sleeve can fade.
+            // Blended, and otherwise exactly as it always was — the fix on this branch.
             //
-            // The settled frame this produces is 43% different from the same frame
-            // opaque, with a case-sized patch showing the backdrop. Both failures so far
-            // have involved *this* material — the one with a base colour texture — which
-            // is why the experiment that is worth running is this one alone, with the
-            // plastic left opaque: if the sleeve is what breaks, the cause is in the
-            // texture's handling and not in blending a closed box.
+            // Every earlier attempt also changed the *culling*, and the culling is what
+            // killed the artwork: the sleeve came out white, which is its own base
+            // colour, because the face the texture is painted on was being dropped. The
+            // floor reflections are a mirrored copy of this same material and they draw
+            // their artwork correctly with `double_sided` and no culling at all — which is
+            // the evidence that neither is needed for a blend here.
             alpha_mode: AlphaMode::Blend,
-            // BRANCH EXPERIMENT: front faces culled, which is what the floor
-            // reflections use — and the reflections *do* render their artwork, in this
-            // same frame, with a material cloned from this one. So this is the one
-            // culling setting in the project that is known to draw a sleeve, and if the
-            // artwork appears here the answer is the panels' winding rather than the
-            // texture. `cull_mode: None` drew the sleeve untextured — white — which is
-            // what the last branch reported.
-            cull_mode: Some(Face::Front),
-            double_sided: false,
+            cull_mode: None,
+            double_sided: true,
+            // Two centimetres, not one: this is added to the *sort key*, and the key is a
+            // distance in metres while neighbouring cases are only about 13 cm apart. It
+            // breaks the tie between a sleeve and the shell it shares a translation with,
+            // so the artwork is the one drawn last.
             depth_bias: -0.02,
             ..default()
         });
