@@ -67,7 +67,41 @@ else
     echo "warning: no shaders at $shaders - the backdrop would render as clear colour" >&2
 fi
 
+# The hotkey prompts. Five folders of the icon set rather than all five families
+# whole: the set is 1601 files and 20 MB, and the prompts this build can ask for
+# all live in the keyboard's Alt style and the pads' Default ones. The folders are
+# named rather than derived, because a prompt that is missing is not an error
+# anywhere — it is a blank space beside a label.
+prompts="$root/assets/textures/input"
+if [ -d "$prompts" ]; then
+    for folder in Keyboard_Mouse/Alt XGamepad/Default P4Gamepad/Default \
+                  P5Gamepad/Default SGamepad/Default; do
+        if [ -d "$prompts/$folder" ]; then
+            mkdir -p "$dist/assets/textures/input/$folder"
+            cp "$prompts/$folder"/T_*.png "$dist/assets/textures/input/$folder/"
+        else
+            echo "warning: no prompts at $prompts/$folder" >&2
+        fi
+    done
+else
+    echo "warning: no input icon set at $prompts - the action row's prompts would be blank" >&2
+fi
+
 if [ -n "$windows_dest" ] && [ -d "$(dirname "$windows_dest")" ]; then
+    # Clearing the destination fails when the app is still running from it, and a
+    # half-cleared copy is worse than a stale one: what is left behind is missing
+    # artwork, and it fails silently rather than loudly. Removing the exe on its
+    # own first is the test, because it is the file Windows will not let go of —
+    # and unlike renaming it, which Windows allows even while it runs, a failed
+    # removal destroys nothing and so can be checked before anything else is
+    # touched. The file is replaced by the copy below either way.
+    if [ -f "$windows_dest/rust-coverflow.exe" ] \
+        && ! rm -f "$windows_dest/rust-coverflow.exe" 2>/dev/null; then
+        echo "error: $windows_dest/rust-coverflow.exe is in use." >&2
+        echo "       Close the running app and run this again." >&2
+        exit 1
+    fi
+
     echo "==> copying to $windows_dest"
     rm -rf "$windows_dest"
     mkdir -p "$windows_dest"

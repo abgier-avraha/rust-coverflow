@@ -81,6 +81,10 @@ LAYOUT
                                              flat as back | spine | front
   assets/textures/gamecube/<game>/wrap.uv    which part of it each face uses
   assets/shaders/wave_backdrop.wgsl          the wave behind the row
+  assets/textures/input/<family>/<style>/    the hotkey prompts the action row
+                                             draws beside each action: the
+                                             keyboard's Alt keycaps and each
+                                             pad's Default buttons
   README.txt                                 this file
 
   There is one folder per game, twelve in all. The folder names are in the
