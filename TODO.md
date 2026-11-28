@@ -81,13 +81,21 @@ keep their order — this is the thing that makes them worth doing.
       add to.
       Note that L1 and R1 are `GamepadButton::LeftTrigger` and `RightTrigger` in
       Bevy: the d-pad, the left stick and the south button are already spoken for.
-- [ ] **(S)** Platform logos beside the platform name.
-      The badge in the top-left draws `Text::new("GameCube")` — a hardcoded
-      string. It should draw the console's logo and then its name, the logo on
-      the left of the name inside the one badge. `assets/textures/` is where the
-      logos belong, one per console, and the badge wants a gap between the two
-      (`BADGE_PADDING`) so the pair reads as a single label rather than as a logo
-      that happens to be near some text.
+- [x] **(S)** Platform logos, in place of the platform name.
+      Done as the logo *instead of* the name: `assets/textures/platforms/gc.png` is
+      the console's whole lockup — the cube mark, `NINTENDO` and `GAMECUBE` already
+      set together the way the branding has them — so the badge draws one image
+      rather than a logo beside a typed name. It sits at `HUD_TEXT_INSET`, which is
+      what used to put the badge's two text lines on the counter's line, and it is
+      sized by `BADGE_LOGO_WIDTH`/`BADGE_LOGO_HEIGHT`: measured on a frame, the
+      badge occupies x 0.034-0.165, y 0.062-0.110 against the concept art's
+      0.04-0.16, 0.05-0.10. The wordmark's own lines come out at 12 and 13 px of cap
+      height where the text they replace was 12 and 25 px, because the mark stands
+      the full height of the badge — that is the lockup's own proportion, not a
+      choice. A test holds the box to the file's aspect ratio, read out of the PNG
+      header, so the logo cannot be drawn stretched.
+      The file is named for the console, so the second console's logo is a file and
+      a line rather than a rewrite of the badge — see the console item above.
 - [ ] **(M)** Clicking a case: shift it central, or flip the selection round.
       A click on a case that is *not* the selection shifts it to the middle — the
       same outcome as scrolling to it, and it should use the same easing so the

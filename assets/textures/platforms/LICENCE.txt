@@ -1,0 +1,14 @@
+The platform logo in this folder is the console's own mark — the Nintendo GameCube
+lockup, its cube symbol with the NINTENDO and GAMECUBE wordmark set beside it — and
+is a trademark of the console's manufacturer rather than an asset covered by this
+project's licence.
+
+It is committed so that a clone draws the badge it is meant to draw, and it is used
+only to say which console's games are on the shelf. Replace it with your own
+artwork, or drop the file and point `PLATFORM_LOGO` elsewhere, before distributing a
+build.
+
+The file is 478 x 105 px with the mark on transparency, and `theme.rs` gives the
+badge a box of that ratio: a test reads the width and height out of this file's PNG
+header and fails if the two no longer match, which is what a stretched logo would
+look like from the code's side.

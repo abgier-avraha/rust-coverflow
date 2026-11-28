@@ -273,13 +273,16 @@ The look follows `concept-art/1.png`:
   measures, with the top of the screen a touch brighter than the bottom, and the
   panels barely visible so it reads as light on the backdrop rather than as a row
   of boxes. F3 drops a debug readout in underneath, in monospace.
-* **HUD** — platform badge top-left, `n / 12` top-right, then a centred title
+* **HUD** — the platform's own logo top-left, one file per console under
+  `assets/textures/platforms/`, then `n / 12` top-right and a centred title
   card with the game title, its genre/players/year (the `meta` field of each
   `Game`) and the four actions in a row beneath it. Every dynamic piece goes
   through the `HudPart` enum, so one system updates all of it.
-* **Margins and rhythm** — one margin, `HUD_MARGIN` (30 px), for the badge, the
-  counter and the controls hint, and one text inset that the badge's padding
-  produces. The card is anchored 8% of the way up from the bottom edge rather
+* **Margins and rhythm** — one margin, `HUD_MARGIN` (30 px), for the counter, the
+  controls hint and the debug popup, and one text inset, `HUD_TEXT_INSET`, which
+  is that margin plus the badge's own `BADGE_PADDING`: the badge's logo and the
+  counter are both placed from it, which is what puts them on the same line. The
+  card is anchored 8% of the way up from the bottom edge rather
   than on that margin, because concept-art/1.png puts its action row at 0.89 to
   0.93 of the frame height: this card is 0.16 of the frame tall, so that lands
   the row at 0.88 to 0.92 and the title at about 0.76, with the cases' floor line
@@ -421,8 +424,9 @@ colour — as fractions of the frame as well as in pixels.
 
 Run it on `concept-art/1.png` and on a screenshot, and the fractions are
 directly comparable whatever the two sizes, which is how this HUD was set: the
-badge occupies x 0.03-0.14, y 0.05-0.10 of the frame against the concept art's
-0.04-0.16, 0.05-0.10, the title came down from 40 px to 28 px to match a title
+badge — the console's logo now, where it used to be its name in text — occupies
+x 0.034-0.165, y 0.062-0.110 of the frame against the concept art's 0.04-0.16,
+0.05-0.10, the title came down from 40 px to 28 px to match a title
 block measured at 259x28 px of a 1280x720 frame, and the counter dropped to 6-9%
 down the frame where the concept art puts it.
 
@@ -505,6 +509,12 @@ The scans are **third-party copyrighted material**, used only as a test asset.
 They **are committed**, deliberately: a clone has nothing to render without them,
 and the web demo has nothing to serve. Replace them with your own scans, or a
 properly licensed source, before distributing anything.
+
+The console's logo in `assets/textures/platforms/` is the same kind of thing: it is
+Nintendo's mark, committed so that the badge has something to draw, and used only to
+identify whose games are on the shelf. It is not covered by the project's own
+licence — see the note in that folder — and a build that would rather not carry it
+can drop the file and point `PLATFORM_LOGO` at its own artwork.
 
 ```bash
 ./scripts/fetch_test_art.sh        # downloads and composes all twelve sleeves

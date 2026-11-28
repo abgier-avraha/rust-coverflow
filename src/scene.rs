@@ -289,41 +289,35 @@ pub(crate) fn setup(
     let body = asset_server.load(FONT_REGULAR);
     let heading = asset_server.load(FONT_BOLD);
 
-    // Platform badge, top-left. No panel behind it: the interface in
-    // concept-art/1.png sits almost directly on the backdrop, and the badge's own
-    // pixels measure about (204, 213, 245) with no fill behind them to speak of.
-    // The padding stays, because it is what puts the badge's text on the same line
-    // as the counter on the other side.
-    commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(HUD_MARGIN),
-            left: Val::Px(HUD_MARGIN),
-            padding: UiRect::all(Val::Px(BADGE_PADDING)),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
+    // Platform badge, top-left: the console's own logo, in place of its name as
+    // text. No panel behind it: the interface in concept-art/1.png sits almost
+    // directly on the backdrop, and the badge's own pixels measure about
+    // (204, 213, 245) with no fill behind them to speak of.
+    //
+    // One image, where this was two text nodes. The lockup is set rather than
+    // typed, and the mark is the full height of it, which is what leaves the
+    // wordmark's own two lines at 12 and 13 px of cap height — smaller than the
+    // text they replace, and the price of the mark standing as tall as the badge.
+    // It is placed at `HUD_TEXT_INSET` rather than at the margin: the padding the
+    // badge used to carry is what that inset is made of, and it is what puts the
+    // badge on the same line as the counter on the other side.
+    commands.spawn((
+        ImageNode {
+            // Linear filtering and mipmaps, through the same loader the sleeves
+            // use: this is a 478 px picture drawn at 168, and left to the default
+            // nearest filter its edges would crawl as the row moves under it.
+            image: load_art(&asset_server, PLATFORM_LOGO),
             ..default()
-        })
-        .with_children(|badge| {
-            badge.spawn((
-                Text::new("NINTENDO"),
-                TextFont {
-                    font: body.clone(),
-                    font_size: 12.0,
-                    ..default()
-                },
-                TextColor(Color::srgb(0.74, 0.79, 0.94)),
-            ));
-            badge.spawn((
-                Text::new("GameCube"),
-                TextFont {
-                    font: body.clone(),
-                    font_size: 25.0,
-                    ..default()
-                },
-                TextColor(Color::srgb(0.90, 0.93, 1.0)),
-            ));
-        });
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(HUD_TEXT_INSET),
+            left: Val::Px(HUD_TEXT_INSET),
+            width: Val::Px(BADGE_LOGO_WIDTH),
+            height: Val::Px(BADGE_LOGO_HEIGHT),
+            ..default()
+        },
+    ));
 
     // Position in the library, top-right, on the badge's text line.
     commands.spawn((

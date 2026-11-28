@@ -512,6 +512,37 @@ fn every_action_icon_is_a_file_on_disk() {
 }
 
 #[test]
+fn the_platform_logo_is_drawn_in_a_box_of_its_own_shape() {
+    // The badge gives the logo a width and a height, and a picture drawn into a box
+    // of the wrong shape comes out stretched — which is not an error anywhere, just
+    // a logo that looks wrong, and the sort of thing that survives a review. The
+    // file's own size is read out of its PNG header, where a width and a height sit
+    // as two big-endian u32s at byte 16, so the two can be held to each other
+    // without pulling in a decoder.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let path = root.join(PLATFORM_LOGO);
+    assert!(path.is_file(), "the platform logo is missing: {PLATFORM_LOGO}");
+
+    let bytes = std::fs::read(&path).expect("the platform logo should be readable");
+    assert_eq!(
+        &bytes[..8],
+        b"\x89PNG\r\n\x1a\n",
+        "{PLATFORM_LOGO} is not a PNG"
+    );
+    let file_width = u32::from_be_bytes(bytes[16..20].try_into().unwrap()) as f32;
+    let file_height = u32::from_be_bytes(bytes[20..24].try_into().unwrap()) as f32;
+
+    let box_aspect = BADGE_LOGO_WIDTH / BADGE_LOGO_HEIGHT;
+    let file_aspect = file_width / file_height;
+    assert!(
+        (box_aspect / file_aspect - 1.0).abs() < 0.01,
+        "the badge draws {PLATFORM_LOGO} in {BADGE_LOGO_WIDTH}x{BADGE_LOGO_HEIGHT} px, \
+         which is {box_aspect:.2}:1, but the file is {file_width}x{file_height}, which \
+         is {file_aspect:.2}:1 — it would come out stretched"
+    );
+}
+
+#[test]
 fn every_prompt_path_is_a_file_in_the_icon_set() {
     // A prompt path that does not exist is not an error anywhere — it is a prompt
     // that silently never appears. All twenty are checked against the set itself.
