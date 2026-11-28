@@ -240,26 +240,21 @@ pub(crate) fn setup(
     let body = asset_server.load(FONT_REGULAR);
     let heading = asset_server.load(FONT_BOLD);
 
-    // Platform badge, top-left. The panel sits on the interface's one margin,
-    // so its text starts `HUD_TEXT_INSET` in — the same line as the counter on
-    // the other side.
+    // Platform badge, top-left. No panel behind it: the interface in
+    // concept-art/1.png sits almost directly on the backdrop, and the badge's own
+    // pixels measure about (204, 213, 245) with no fill behind them to speak of.
+    // The padding stays, because it is what puts the badge's text on the same line
+    // as the counter on the other side.
     commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(HUD_MARGIN),
-                left: Val::Px(HUD_MARGIN),
-                padding: UiRect::all(Val::Px(BADGE_PADDING)),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BorderRadius::all(Val::Px(18.0)),
-            // Barely there. In the concept art the interface sits almost
-            // directly on the backdrop: the badge's own pixels come out at about
-            // (204, 213, 245) with no fill behind them to speak of.
-            BackgroundColor(Color::srgba(0.05, 0.06, 0.14, 0.55)),
-        ))
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(HUD_MARGIN),
+            left: Val::Px(HUD_MARGIN),
+            padding: UiRect::all(Val::Px(BADGE_PADDING)),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            ..default()
+        })
         .with_children(|badge| {
             badge.spawn((
                 Text::new("NINTENDO"),
