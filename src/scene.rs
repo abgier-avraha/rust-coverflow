@@ -140,14 +140,15 @@ pub(crate) fn spawn_library(
             reflectance: 0.7,
             // Double sided, and opaque.
             //
-            // `Blend` with the back faces culled was tried, to let a switch fade the
-            // row: it turns the cases into the one layer a blend can draw, and should
-            // in principle look identical at an alpha of 1. It does not — measured
-            // against the same frame before the change, 43% of the row's pixels moved,
-            // including a case-sized cell that fell to the backdrop's own brightness,
-            // which is a face being culled that the row needs. So the meshes are built
-            // to be seen from either side and the cases stay opaque; a fade wants the
-            // winding redone first.
+            // `Blend` with the back faces culled was tried twice more, with the sorting
+            // given a great deal of thought the second time: the casing is verified to
+            // be wound outward (see `every_face_of_a_case_is_wound_outward`) and the
+            // `depth_bias` values were reduced from a metre to two centimetres, since
+            // that number is added to the *sort key* and the key is a distance in
+            // metres. The settled frame still came out 43% different from the same frame
+            // opaque, with a case-sized patch of it showing the backdrop — a hole, not a
+            // sorting shimmer — so the cause is something else about blending a case,
+            // and it needs someone who can watch the two frames side by side.
             cull_mode: None,
             double_sided: true,
             ..default()
@@ -196,12 +197,8 @@ pub(crate) fn spawn_library(
 
     // What the fade covers: the floor reflections, which are drawn with `Blend`
     // already, and the outline's layers, with the fades they were built with so the
-    // stroke keeps its ramp as the row goes.
-    //
-    // The cases are not in here, and cannot be while they are opaque — see the note
-    // on the plastic material for the two ways that was tried. So the cases leave by
-    // moving, and the half of the row that hangs below the floor dissolves beneath
-    // them on the way.
+    // stroke keeps its ramp as the row goes. The cases are not in here: they are
+    // opaque, and every attempt to make them otherwise has ended in a hole in the row.
     let mut inks: Vec<FadedInk> = Vec::new();
     for case_materials in &per_case {
         for handle in [
