@@ -86,11 +86,13 @@ keep their order — this is the thing that makes them worth doing.
       the visible left-and-right shifting during a switch between consoles whose
       selections differed. The lift could not hide that, since both happen in the same
       hundred milliseconds.
-      The transition has three parts of 100 ms each: the row on screen travels
-      `CONSOLE_SWITCH_LIFT` straight up and out of the frame while its *reflections*
-      fade out, then it holds — nothing on screen, which is where the library is
-      swapped — and then the new row comes down that same distance and its
-      reflections fade in, with the HUD's card held hidden through the first two.
+      The transition has three parts: the row on screen travels `CONSOLE_SWITCH_LIFT`
+      straight up and out of the frame, then it holds for `CONSOLE_SWITCH_HOLD` with
+      nothing on screen — which is where the library is swapped — and then the new row
+      comes down that same distance, with the HUD's card held hidden through the first
+      two. Each of the two moves takes `CONSOLE_SWITCH_SECONDS`, which is close to
+      0.3 s: nearly three times slower than the first cut, and as slow as it can be
+      while the row still clears the frame in time.
       `CONSOLE_SWITCH_LIFT` is not a round number on purpose: the row has to *clear*
       the frame, or the swap shows as the cases jumping sideways, since the two
       consoles' selections sit at different places in their arcs. Measured, a case

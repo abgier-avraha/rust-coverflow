@@ -89,10 +89,10 @@ pub(crate) const PS2_CASE: CaseSpec = CaseSpec {
 
 /// How far the row moves, in metres, on the way in or out during a console switch.
 ///
-/// It has to *clear the frame*, because the library is swapped between the two
-/// moves: if any of the row is still on screen when that happens, the swap shows as
-/// the row jumping sideways, since the two consoles' selections are at different
-/// places in their arcs.
+/// It still has to clear the frame. The row *cannot* fade — see the note on the
+/// plastic material: blending a closed box draws its far faces through its near
+/// ones, and culling them away takes faces the meshes need — so the swap between the
+/// two consoles happens while the row is off screen, and this is what puts it there.
 ///
 /// Measured off a 1280x720 frame: a 1.9 m case covers 0.383 of the frame's height,
 /// so the frame is about 4.96 m tall where the row stands, and the foot of a case
@@ -100,18 +100,24 @@ pub(crate) const PS2_CASE: CaseSpec = CaseSpec {
 /// with a margin, and it is why the number is not smaller.
 pub(crate) const CONSOLE_SWITCH_LIFT: f32 = 3.4;
 
+/// How long each of a switch's three parts takes, in seconds: the row travelling up
+/// and out, a pause with nothing on screen, and the next row coming down.
+///
+/// As slow as this can be while the row still clears the frame in time. Slower was
+/// wanted, and this is nearly three times slower than it started: what is left of the
+/// speed is the distance the lift has to cover, and that comes down as soon as a
+/// working fade does.
+pub(crate) const CONSOLE_SWITCH_SECONDS: f32 = 0.28;
+
 /// How long a switch holds between its two moves, in seconds.
 ///
-/// The row is out of frame for all of it, so this is the moment the library is
-/// swapped with nothing to see: it makes a switch read as one row leaving and
-/// another arriving rather than as one movement with a jump hidden inside it.
+/// Nothing is on screen for all of it: the row has faded, and the pause is where the
+/// library — the cases, the selection, the badge and the card's words — changes
+/// hands, with nothing to see it happen through.
 pub(crate) const CONSOLE_SWITCH_HOLD: f32 = 0.1;
 
-/// How long each half of a console switch takes, in seconds: a tenth of a second
-/// for the row on screen to travel up and out, and a tenth for the row that
-/// replaces it to come down. Two tenths in all, which is short enough to read as
-/// one movement.
-pub(crate) const CONSOLE_SWITCH_SECONDS: f32 = 0.1;
+// How long each part of a console switch takes is with the switch's other numbers,
+// below `CONSOLE_SWITCH_LIFT`.
 /// Chamfer running around the front and back faces.
 const EDGE_BEVEL: f32 = 0.022;
 /// The printed cover sits a hair proud of the plastic beneath it.
