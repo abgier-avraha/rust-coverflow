@@ -305,6 +305,7 @@ pub(crate) fn switch_input(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
     mut console: ResMut<CurrentConsole>,
+    mut memory: ResMut<RememberedSelection>,
     mut selection: ResMut<Selection>,
     mut cover: ResMut<CoverRotation>,
     mut switching: ResMut<ConsoleSwitch>,
@@ -330,8 +331,12 @@ pub(crate) fn switch_input(
         return;
     }
 
+    // Away from this console, remembering where the selection was left, then to the
+    // next one, picking up where *it* was left — the middle of the library only the
+    // first time a console is shown.
+    memory.0[console.0] = selection.index;
     console.0 = next_console(console.0, CONSOLES.len(), step);
-    selection.index = console.console().middle();
+    selection.index = remembered_index(memory.0[console.0], console.console().count());
     cover.reset();
     switching.start();
 }

@@ -91,6 +91,7 @@ pub(crate) fn main() {
         wave_backdrop_plugin(),
     ))
     .init_resource::<Selection>()
+    .init_resource::<RememberedSelection>()
     .init_resource::<CoverRotation>()
     .init_resource::<ActionRow>()
     .init_resource::<PointerOn>()

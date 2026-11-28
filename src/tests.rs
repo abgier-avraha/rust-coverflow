@@ -511,6 +511,19 @@ fn every_action_icon_is_a_file_on_disk() {
 }
 
 #[test]
+fn a_console_remembers_where_its_selection_was() {
+    // Coming back to a console lands on the game that was showing, not in the middle
+    // of its library.
+    assert_eq!(remembered_index(9, 12), 9);
+    assert_eq!(remembered_index(0, 12), 0);
+
+    // And inside the library that console actually has, so one whose list is
+    // shorter than the index left on it cannot land past its own end.
+    assert_eq!(remembered_index(9, 4), 3);
+    assert_eq!(remembered_index(0, 0), 0);
+}
+
+#[test]
 fn a_switch_fades_the_row_out_and_the_next_one_in() {
     // The row leaves at full strength and the next one arrives from nothing: the
     // fade is what makes the two halves of a switch read as one row being replaced

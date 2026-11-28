@@ -44,6 +44,33 @@ impl Default for Selection {
     }
 }
 
+/// Where the selection was left on each console.
+///
+/// Switching away and back should put you where you were rather than in the middle
+/// of the library. Scrolling to a game, glancing at another console and coming back
+/// is a thing people do constantly, and losing the place every time makes the two
+/// consoles feel like one list that keeps resetting.
+#[derive(Resource)]
+pub(crate) struct RememberedSelection(pub(crate) Vec<usize>);
+
+impl Default for RememberedSelection {
+    fn default() -> Self {
+        // Each console starts in the middle of its own library, which is where the
+        // row is laid out to look like the concept art.
+        Self(CONSOLES.iter().map(|console| console.middle()).collect())
+    }
+}
+
+/// Where a console's row should land when it comes back: where the selection was
+/// left, and inside the library that console has now.
+///
+/// Pure, so the clamping can be held by a test. The count is read live rather than
+/// remembered, so a console whose library is shorter than the index that was left
+/// on it cannot land past its own end.
+pub(crate) fn remembered_index(left_at: usize, count: usize) -> usize {
+    left_at.min(count.saturating_sub(1))
+}
+
 /// A console switch in progress: the row on screen leaving, then the next one
 /// arriving.
 ///
