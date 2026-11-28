@@ -49,8 +49,12 @@ impl Default for HudFade {
 /// How long the title card takes to fade in, in seconds.
 pub(crate) const HUD_FADE_SECONDS: f32 = 0.16;
 
-/// The action row, in order. The first is the primary action, which is the one
-/// the concept art draws filled.
+/// The action row, in order.
+///
+/// All four are drawn alike. concept-art/1.png paints its first action in the
+/// accent, which is the one thing about this row that has been left off: four bare
+/// labels read as one row, and a single coloured one reads as the selected item of
+/// four rather than as the one that happens to be first.
 pub(crate) const ACTIONS: [(Icon, &str); 4] = [
     (Icon::Play, "Play"),
     (Icon::Details, "Details"),
@@ -131,25 +135,20 @@ pub(crate) struct ItemLook {
 
 /// Resolve one action's state into an ink colour and an outline colour.
 ///
-/// Four states, in order of precedence: pressed, focused, hovered, at rest — and
-/// the primary action, which wears the accent at rest. Pressed wins over
-/// everything, so clicking the item that already has the focus still reads as a
-/// press. The outline is what a player with a pad and no pointer has to go by,
-/// so focus gets the ring's own colour, a press gets the accent, and hover gets a
-/// paler version of the ring. Pure, so every state can be checked without a
-/// running interface.
-pub(crate) fn item_look(primary: bool, hovered: bool, focused: bool, pressed: bool) -> ItemLook {
+/// Three states, in order of precedence: pressed, focused, hovered — and at rest,
+/// which all four actions share, because nothing in the row is more important than
+/// the rest of the row. Pressed wins over everything, so clicking the item that
+/// already has the focus still reads as a press. The outline is what a player with
+/// a pad and no pointer has to go by, so focus gets the ring's own colour, a press
+/// gets the accent, and hover gets a paler version of the ring. Pure, so every
+/// state can be checked without a running interface.
+pub(crate) fn item_look(hovered: bool, focused: bool, pressed: bool) -> ItemLook {
     let (ink, outline) = if pressed {
         (ITEM_INK_STRONG, OUTLINE_INK)
     } else if focused {
         (ITEM_INK_STRONG, ITEM_RING)
     } else if hovered {
         (ITEM_INK_STRONG, ITEM_RING.with_alpha(0.55))
-    } else if primary {
-        // The primary action is the one the concept art draws in the accent, so
-        // its label wears that colour and the stroke round it is the same blue at
-        // low opacity: brighter than nothing, dimmer than a press.
-        (OUTLINE_INK, OUTLINE_INK.with_alpha(0.35))
     } else {
         (ITEM_INK, ITEM_RING.with_alpha(0.0))
     };
@@ -413,7 +412,7 @@ pub(crate) fn apply_action_row(
                 .is_some_and(|(flash, left)| flash == index && left > 0.0);
         let hovered = pointer.hovered == Some(index);
         let focused = row.engaged && row.focused == index;
-        item_look(index == 0, hovered, focused, pressed)
+        item_look(hovered, focused, pressed)
     };
 
     for (label, mut text) in &mut labels {

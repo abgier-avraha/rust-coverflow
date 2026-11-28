@@ -100,10 +100,10 @@ pub(crate) const FLOOR_Y: f32 = -CASE_H * 0.5 * CASE_SCALE - 0.015;
 pub(crate) const OUTLINE_METRES: f32 = 0.016;
 /// The accent: the colour the concept art gives the thing it is pointing at.
 ///
-/// The *interface's* accent — the stroke round a focused action's label and icon,
-/// and the primary action's label. The glow round the selected case is white
-/// instead, below: it is light catching the case rather than part of the
-/// interface, and white is what a highlight is.
+/// The *interface's* accent — the stroke round an action while it is being
+/// pressed, which is the only time the interface raises its voice. The glow round
+/// the selected case is white instead, below: it is light catching the case
+/// rather than part of the interface, and white is what a highlight is.
 pub(crate) const OUTLINE_INK: Srgba = Srgba::new(0.45, 0.66, 1.0, 1.0);
 /// The colour of the glow round the selected case: plain white.
 pub(crate) const GLOW_INK: Srgba = Srgba::new(1.0, 1.0, 1.0, 1.0);
@@ -191,10 +191,11 @@ pub(crate) const ICON_SIZE: f32 = 18.0;
 pub(crate) const ICON_OUTLINE_PX: f32 = 2.0;
 /// Size of a hotkey prompt on screen, in pixels.
 ///
-/// The prompts ship as 128 px squares, so this is a clean eighth. The same 18 px
-/// as [`ICON_SIZE`]: one is what the action does, the other is what presses it,
-/// and neither should be reading as more important than the other.
-pub(crate) const PROMPT_SIZE: f32 = 18.0;
+/// The prompts ship as 128 px squares, so this is a 3.2:1 downscale, which is
+/// still a clean one. Larger than [`ICON_SIZE`], the 18 px this started at,
+/// because unlike the drawn icons a prompt is a keycap with a legend inside its
+/// own shape — at 18 the letter on it had nowhere to be.
+pub(crate) const PROMPT_SIZE: f32 = 40.0;
 
 /// Folder under `assets/` holding one directory per game's sleeve.
 pub(crate) const SLEEVE_DIR: &str = "textures/gamecube";

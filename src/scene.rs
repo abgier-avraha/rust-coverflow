@@ -443,7 +443,7 @@ pub(crate) fn setup(
                             ));
                         }
 
-                        let look = item_look(index == 0, false, false, false);
+                        let look = item_look(false, false, false);
                         row.spawn((
                             Button,
                             Action { index },

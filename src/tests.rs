@@ -435,24 +435,51 @@ fn only_the_reflection_meshes_carry_the_fade() {
 fn a_pad_is_recognised_from_what_the_os_hands_over() {
     // Vendor IDs first: they are the part that does not depend on how a driver
     // spells its own name.
-    assert_eq!(classify_pad("anything", Some(0x045E)), InputDevice::Xbox);
-    assert_eq!(classify_pad("anything", Some(0x057E)), InputDevice::Switch);
-
-    // Sony's two share a vendor ID, so the name is what decides between them.
     assert_eq!(
-        classify_pad("DualSense Wireless Controller", Some(0x054C)),
+        classify_pad("anything", Some(0x045E), None),
+        InputDevice::Xbox
+    );
+    assert_eq!(
+        classify_pad("anything", Some(0x057E), None),
+        InputDevice::Switch
+    );
+
+    // Sony's two share a vendor ID *and* their name over Bluetooth — a DualSense
+    // reports itself as "Wireless Controller", which is what a DualShock 4 calls
+    // itself too — so the product ID is what settles them, and the name is the
+    // fallback for when the OS reports none.
+    assert_eq!(
+        classify_pad("Wireless Controller", Some(0x054C), Some(0x0CE6)),
         InputDevice::PlayStation5
     );
     assert_eq!(
-        classify_pad("Wireless Controller", Some(0x054C)),
+        classify_pad("Wireless Controller", Some(0x054C), Some(0x05C4)),
+        InputDevice::PlayStation4
+    );
+    assert_eq!(
+        classify_pad("DualSense Wireless Controller", Some(0x054C), None),
+        InputDevice::PlayStation5
+    );
+    assert_eq!(
+        classify_pad("Wireless Controller", Some(0x054C), None),
         InputDevice::PlayStation4
     );
 
-    // And a pad that arrives with nothing useful still gets a family rather than
-    // the keyboard's prompts: "HID-compliant game controller" is what Windows
-    // reports for one it has no driver for.
+    // A pad that arrives with nothing useful still gets a family rather than the
+    // keyboard's prompts: "HID-compliant game controller" is what Windows reports
+    // for one it has no driver for.
     assert_eq!(
-        classify_pad("HID-compliant game controller", None),
+        classify_pad("HID-compliant game controller", None, None),
+        InputDevice::Xbox
+    );
+
+    // And where a name is all there is, the name is what decides.
+    assert_eq!(
+        classify_pad("Pro Controller", None, None),
+        InputDevice::Switch
+    );
+    assert_eq!(
+        classify_pad("Xbox Wireless Controller", None, None),
         InputDevice::Xbox
     );
 }
@@ -564,12 +591,11 @@ fn contrast_ratio(a: Srgba, b: Srgba) -> f32 {
 
 #[test]
 fn every_action_state_is_distinguishable_and_legible() {
-    let rest = item_look(false, false, false, false);
-    let hovered = item_look(false, true, false, false);
-    let focused = item_look(false, false, true, false);
-    let pressed = item_look(false, false, false, true);
-    let primary = item_look(true, false, false, false);
-    let looks = [rest, hovered, focused, pressed, primary];
+    let rest = item_look(false, false, false);
+    let hovered = item_look(true, false, false);
+    let focused = item_look(false, true, false);
+    let pressed = item_look(false, false, true);
+    let looks = [rest, hovered, focused, pressed];
 
     // With no fill to change, the ink and the outline round it together have
     // to say what the pointer and the pad are doing, and no two states may
@@ -587,17 +613,19 @@ fn every_action_state_is_distinguishable_and_legible() {
     // the focus still reads as a press.
     assert_eq!(pressed.ink, ITEM_INK_STRONG);
     assert_eq!(pressed.outline, OUTLINE_INK);
-    assert_eq!(item_look(true, true, true, true).outline, OUTLINE_INK);
+    assert_eq!(item_look(true, true, true).outline, OUTLINE_INK);
 
-    // Nothing at all is drawn round an item at rest, which is what "no
-    // bubbles" comes to; the primary action wears the accent, faintly; and
-    // the three states a player needs feedback for are all more definite
-    // than that, in the order a player would expect them.
+    // Nothing at all is drawn round an item at rest, which is what "no bubbles"
+    // comes to, and the three states a player needs feedback for are then all
+    // more definite than that, in the order a player would expect them.
     assert_eq!(rest.outline.alpha, 0.0);
-    assert!(primary.outline.alpha > 0.0, "the primary has no outline");
     assert!(hovered.outline.alpha > 0.0 && hovered.outline.alpha < focused.outline.alpha);
-    assert!(focused.outline.alpha > primary.outline.alpha);
-    assert!(pressed.outline.alpha > primary.outline.alpha);
+    assert!(pressed.outline.alpha > focused.outline.alpha);
+
+    // And at rest every item is the same as every other one: the row has no
+    // favourite, so nothing picks the first action out of the four.
+    assert_eq!(rest.ink, ITEM_INK);
+    assert_eq!(rest.outline, ITEM_RING.with_alpha(0.0));
 
     // Legibility: every ink clears AA (4.5:1) against the scrim, which is
     // what a label sits on now that the fills are gone. That is the scrim's

@@ -321,9 +321,11 @@ The look follows `concept-art/1.png`:
   behind the fill; that is why one 13 px label is nine text nodes. The icons get
   theirs from `icon_outline_texture`, the same shape grown by `ICON_OUTLINE_PX`
   with the icon drawn on top of it, and the grown shape is drawn small enough
-  inside its texture that it reaches the edge and no further. The primary action
-  is the one that wears the accent colour at rest, which is what the concept art
-  does with its Play label. Every action also carries a hotkey prompt to the left
+  inside its texture that it reaches the edge and no further. At rest all four are
+  the same colour. concept-art/1.png paints its first action in the accent, and
+  that is the one thing about this row that has been left off: four bare labels
+  read as one row, and a single coloured one reads as the selected item of four
+  rather than as the one that happens to be first. Every action also carries a hotkey prompt to the left
   of its icon — a keycap or a pad button out of `assets/textures/input`, swapped
   for whichever device was last touched (`prompts`) — and unlike Enter and Space
   those press their own action rather than the focused one, because that is what a

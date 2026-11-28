@@ -9,6 +9,8 @@
 //!
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
+use std::collections::HashMap;
+
 use bevy::ecs::system::SystemParam;
 use bevy::input::gamepad::{
     Gamepad, GamepadAxis, GamepadButton, GamepadConnection, GamepadConnectionEvent,
@@ -153,42 +155,77 @@ pub(crate) fn prompt_path(device: InputDevice, action: usize) -> Option<String> 
 /// The vendor IDs are the reliable part — Microsoft 0x045E, Sony 0x054C, Nintendo
 /// 0x057E — and the name is the fallback, for pads that arrive with none, or with
 /// the generic "HID-compliant game controller" Windows hands to one it has no
-/// driver for. Sony's two share a vendor ID and are told apart by name, since a
-/// DualSense says so and a DualShock does not. Anything unrecognised gets the Xbox
-/// prompts, which is what most pads plugged into a Windows machine are.
-pub(crate) fn classify_pad(name: &str, vendor_id: Option<u16>) -> InputDevice {
+/// driver for. Anything unrecognised gets the Xbox prompts, which is what most
+/// pads plugged into a Windows machine are. Pure, so every case can be checked
+/// without a pad to hand.
+pub(crate) fn classify_pad(
+    name: &str,
+    vendor_id: Option<u16>,
+    product_id: Option<u16>,
+) -> InputDevice {
     let name = name.to_ascii_lowercase();
-    let by_name = || {
-        if name.contains("dualsense") {
-            InputDevice::PlayStation5
-        } else if name.contains("dualshock")
-            || name.contains("playstation")
-            || name.contains("wireless controller")
-        {
-            InputDevice::PlayStation4
-        } else if name.contains("switch") || name.contains("nintendo") || name.contains("joy-con") {
-            InputDevice::Switch
-        } else {
-            InputDevice::Xbox
-        }
-    };
 
     match vendor_id {
         Some(0x045E) => InputDevice::Xbox,
         Some(0x057E) => InputDevice::Switch,
-        Some(0x054C) => by_name(),
-        _ => by_name(),
+        Some(0x054C) => playstation(&name, product_id),
+        _ => {
+            // "xbox" first: "Xbox Wireless Controller" contains "wireless
+            // controller", which is the DualShock 4's own name over Bluetooth, and
+            // reading that before this one turns an Xbox pad into a PlayStation.
+            if name.contains("xbox") {
+                InputDevice::Xbox
+            } else if name.contains("dualsense") || name.contains("ps5") {
+                InputDevice::PlayStation5
+            } else if name.contains("dualshock")
+                || name.contains("playstation")
+                || name.contains("ps4")
+                || name.contains("wireless controller")
+            {
+                InputDevice::PlayStation4
+            } else if name.contains("switch")
+                || name.contains("nintendo")
+                || name.contains("joy-con")
+                || name.contains("pro controller")
+            {
+                InputDevice::Switch
+            } else {
+                InputDevice::Xbox
+            }
+        }
     }
 }
 
-/// Which device the prompts are drawn for, and the family of the pad in play.
+/// Which of Sony's two a Sony pad is.
+///
+/// It needs saying on its own because the two share a vendor ID *and*, over
+/// Bluetooth, a name: a DualSense reports itself as "Wireless Controller", which
+/// is what a DualShock 4 calls itself as well. The product IDs are what settle
+/// that — 0x0CE6 is the DualSense, 0x05C4 and 0x09CC are the DualShock 4 — and
+/// where the OS reports none, the name is read for "DualSense" and the older pad
+/// assumed otherwise.
+fn playstation(name: &str, product_id: Option<u16>) -> InputDevice {
+    match product_id {
+        Some(0x0CE6) => InputDevice::PlayStation5,
+        Some(0x05C4) | Some(0x09CC) => InputDevice::PlayStation4,
+        _ if name.contains("dualsense") || name.contains("ps5") => InputDevice::PlayStation5,
+        _ => InputDevice::PlayStation4,
+    }
+}
+
+/// Which device the prompts are drawn for, and what each connected pad is.
 #[derive(Resource, Default)]
 pub(crate) struct InputDeviceState {
     /// The family the row is showing.
     pub(crate) device: InputDevice,
-    /// The family of the first pad seen, which is the pad the app reads: one
-    /// player, one pad.
-    pad: Option<InputDevice>,
+    /// The family of every connected pad, by entity.
+    ///
+    /// Per pad rather than one "the pad", because more than one thing can present
+    /// itself as a gamepad — a DualSense and a driver's virtual controller in its
+    /// image are two of them — and which is in the player's hands is only knowable
+    /// from which one they touched. Keyed by entity so the pad that was used is
+    /// the pad whose prompts are shown, rather than whichever connected last.
+    families: HashMap<Entity, InputDevice>,
 }
 
 /// Everything that says the player is at the keyboard or the mouse rather than on
@@ -226,22 +263,35 @@ impl KeyboardUse<'_, '_> {
 pub(crate) fn track_input_device(
     mut keyboard: KeyboardUse,
     mut connections: EventReader<GamepadConnectionEvent>,
-    gamepads: Query<&Gamepad>,
+    gamepads: Query<(Entity, &Gamepad)>,
     mut state: ResMut<InputDeviceState>,
 ) {
     if keyboard.used() {
         state.device = InputDevice::Keyboard;
     }
 
-    // The pad's family, the first time it is plugged in. Nothing re-reads it after
-    // that: a pad does not change family while it is connected.
+    // Every pad is classified as it arrives, and logged. The log is the only place
+    // the name and the IDs that judgement was made on can be seen, and a pad read
+    // as the wrong family is otherwise invisible: the prompts simply show the
+    // wrong buttons and nothing says why.
     for event in connections.read() {
-        if let GamepadConnection::Connected { name, vendor_id, .. } = &event.connection {
-            state.pad = Some(classify_pad(name, *vendor_id));
+        match &event.connection {
+            GamepadConnection::Connected {
+                name,
+                vendor_id,
+                product_id,
+            } => {
+                let family = classify_pad(name, *vendor_id, *product_id);
+                info!("pad {family:?}: {name:?}, vendor {vendor_id:?}, product {product_id:?}");
+                state.families.insert(event.gamepad, family);
+            }
+            GamepadConnection::Disconnected => {
+                state.families.remove(&event.gamepad);
+            }
         }
     }
 
-    for pad in &gamepads {
+    for (entity, pad) in &gamepads {
         let moving = [
             GamepadAxis::LeftStickX,
             GamepadAxis::LeftStickY,
@@ -255,9 +305,14 @@ pub(crate) fn track_input_device(
         });
 
         if moving || pad.get_just_pressed().next().is_some() {
-            if let Some(family) = state.pad {
-                state.device = family;
-            }
+            // The pad whose buttons these are, rather than the last one to
+            // connect. A pad that never announced itself gets the Xbox prompts.
+            let family = state
+                .families
+                .get(&entity)
+                .copied()
+                .unwrap_or(InputDevice::Xbox);
+            state.device = family;
         }
     }
 }
@@ -287,7 +342,7 @@ pub(crate) fn update_prompts(
         image.image = asset_server.load(path);
         image.color = match state.device {
             InputDevice::Keyboard => Color::WHITE,
-            _ => item_look(prompt.0 == 0, false, false, false).ink.into(),
+            _ => item_look(false, false, false).ink.into(),
         };
     }
 }
