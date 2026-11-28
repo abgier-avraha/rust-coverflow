@@ -19,6 +19,7 @@ mod hud;
 mod input;
 mod library;
 mod outline;
+mod popup;
 mod row;
 mod scene;
 mod theme;
@@ -37,6 +38,7 @@ use crate::debug::*;
 use crate::hud::*;
 use crate::input::*;
 use crate::outline::*;
+use crate::popup::*;
 use crate::row::*;
 use crate::scene::*;
 
@@ -84,13 +86,17 @@ pub(crate) fn main() {
     .init_resource::<PointerOn>()
     .init_resource::<ScrollRepeat>()
     .init_resource::<HudFade>()
+    // The popups' numbers, starting at what `theme` ships, and which of them is
+    // open — F4 for the layout, F5 for the outline.
+    .init_resource::<Tuning>()
+    .init_resource::<Popups>()
     // Deep space blue behind the glow, rather than the default grey.
     .insert_resource(ClearColor(Color::srgb(0.015, 0.02, 0.05)))
     // Hidden to begin with: F3 is a development readout, not part of the
     // interface, and it should not be in the way of one.
     .insert_resource(DebugOverlayVisible(false))
     .insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref())))
-    .add_systems(Startup, setup)
+    .add_systems(Startup, (setup, spawn_popups))
     .add_systems(
         Update,
         (
@@ -114,6 +120,14 @@ pub(crate) fn main() {
             apply_action_row,
             toggle_debug_overlay,
             update_debug_overlay,
+            // The popups run last: the systems above read their numbers on the
+            // next frame, so a knob lands in one piece rather than halfway
+            // through a frame's layout.
+            toggle_popups,
+            popup_keys,
+            popup_buttons,
+            sync_blur,
+            update_popups,
         )
             .chain(),
     );

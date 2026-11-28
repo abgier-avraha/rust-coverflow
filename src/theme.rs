@@ -74,6 +74,14 @@ pub(crate) const CAMERA_Y: f32 = -0.47;
 /// The camera's Z. Its depth to the *selected* case is this minus
 /// [`SELECT_FORWARD`], and that is the distance the case is sized against.
 pub(crate) const CAMERA_Z: f32 = 5.82;
+/// Depth of field: the widest blur a case can pick up, in pixels.
+///
+/// The focal distance is the selected case's own depth, so the row behind it
+/// blurs with distance; this is the ceiling on that. Six pixels is a background
+/// that reads as out of focus without the cases either side of the selection
+/// turning to mush — and it is a number worth trying rather than a taste, which
+/// is why the debug popup can move it.
+pub(crate) const BLUR_COC_PX: f32 = 6.0;
 /// How far in front of the arc the selected case sits.
 ///
 /// The selected case standing proud of the row is what a coverflow looks like,

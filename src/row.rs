@@ -8,6 +8,7 @@ use std::f32::consts::PI;
 
 use crate::gamecube::*;
 use crate::input::*;
+use crate::popup::*;
 use crate::theme::*;
 
 /// One case in the arc, or its reflection in the floor.
@@ -159,23 +160,34 @@ pub(crate) fn spawn_case(
 /// Returns `(translation, rotation, scale)` and is pure, so the coverflow can be
 /// validated by tests rather than by eye.
 pub(crate) fn case_layout(offset: f32) -> (Vec3, Quat, Vec3) {
-    let wanted = offset * ARC_STEP;
+    case_layout_in(offset, &Tuning::default())
+}
+
+/// The same, with the arc's numbers taken from the debug popup rather than from
+/// [`crate::theme`]. `case_layout` is this at the shipped values, so the tests
+/// that pin the row down are testing what the app is built with.
+pub(crate) fn case_layout_in(offset: f32, tuning: &Tuning) -> (Vec3, Quat, Vec3) {
+    let wanted = offset * tuning.arc_step;
     let theta = wanted.clamp(-ARC_MAX_ANGLE, ARC_MAX_ANGLE);
     let over = (wanted.abs() - ARC_MAX_ANGLE).max(0.0);
 
     // Only the selection comes forward; everything else holds the arc, so the
     // row keeps its shape as the selection moves along it.
-    let forward = if offset == 0.0 { SELECT_FORWARD } else { 0.0 };
+    let forward = if offset == 0.0 {
+        tuning.select_forward
+    } else {
+        0.0
+    };
 
     let translation = Vec3::new(
-        ARC_RADIUS * theta.sin(),
+        tuning.arc_radius * theta.sin(),
         0.0,
-        -ARC_RADIUS * (1.0 - theta.cos()) - over * ARC_RECEDE + forward,
+        -tuning.arc_radius * (1.0 - theta.cos()) - over * ARC_RECEDE + forward,
     );
     let rotation = Quat::from_rotation_y(-theta);
     // Every case is [`CASE_SCALE`] of a real one, which is what makes the row
     // shorter in the frame and leaves the title card its room underneath.
-    let scale = Vec3::splat((1.0 - offset.abs() * SCALE_FALLOFF).max(0.55) * CASE_SCALE);
+    let scale = Vec3::splat((1.0 - offset.abs() * SCALE_FALLOFF).max(0.55) * tuning.art);
 
     (translation, rotation, scale)
 }
@@ -245,14 +257,21 @@ pub(crate) fn rotate_selected_case(
 /// looking: 11 of the 12 show in a 16:9 window, which is what concept-art/1.png
 /// shows, and 7 in a 4:3 one.
 pub(crate) fn visible_cases(aspect: f32) -> usize {
+    visible_cases_in(aspect, &Tuning::default())
+}
+
+/// The same, with the arc's numbers taken from the debug popup rather than from
+/// [`crate::theme`]: widen the step or shorten the radius and more of the library
+/// lands inside the window.
+pub(crate) fn visible_cases_in(aspect: f32, tuning: &Tuning) -> usize {
     // Bevy's camera takes a *vertical* fov, so the horizontal half-extent at
     // depth `d` is tan(fov / 2) * aspect * d.
     let half_width_per_depth = (CAMERA_FOV * 0.5).tan() * aspect;
-    let spread_until = (ARC_MAX_ANGLE / ARC_STEP).floor() as usize;
+    let spread_until = (ARC_MAX_ANGLE / tuning.arc_step).floor() as usize;
 
     let mut steps_each_side = 0;
     for step in 1..=spread_until {
-        let (position, _, _) = case_layout(step as f32);
+        let (position, _, _) = case_layout_in(step as f32, tuning);
         let depth = CAMERA_Z - position.z;
         if position.x.abs() > half_width_per_depth * depth {
             break;
@@ -260,7 +279,7 @@ pub(crate) fn visible_cases(aspect: f32) -> usize {
         steps_each_side = step;
     }
 
-    (1 + 2 * steps_each_side).min(CASE_COUNT)
+    (1 + 2 * steps_each_side).min(tuning.games)
 }
 
 /// Animate every case towards its fanned-out coverflow position.
@@ -268,13 +287,25 @@ pub(crate) fn layout_cases(
     time: Res<Time>,
     selection: Res<Selection>,
     cover: Res<CoverRotation>,
+    tuning: Res<Tuning>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut query: Query<(&CaseItem, &mut Transform)>,
+    mut query: Query<(&CaseItem, &mut Transform, &mut Visibility)>,
 ) {
-    for (case, mut transform) in &mut query {
-        let chosen = case.index == selection.index;
-        let offset = case.index as f32 - selection.index as f32;
-        let (position, mut rotation, scale) = case_layout(offset);
+    // A library shorter than it shipped with is laid out as if the cases past the
+    // end were not there, rather than piling up off the arc — and the selection
+    // is held inside what is left of it.
+    let selected = selection.index.min(tuning.games.saturating_sub(1));
+
+    for (case, mut transform, mut visibility) in &mut query {
+        if case.index >= tuning.games {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
+        *visibility = Visibility::Inherited;
+
+        let chosen = case.index == selected;
+        let offset = case.index as f32 - selected as f32;
+        let (position, mut rotation, scale) = case_layout_in(offset, &tuning);
 
         // The selected case carries the hand-turned rotation on top of its
         // coverflow pose; its reflection mirrors that like any other.

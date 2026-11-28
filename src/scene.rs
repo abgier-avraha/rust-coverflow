@@ -225,7 +225,7 @@ pub(crate) fn setup(
             // The selected case, which sits `SELECT_FORWARD` nearer than the arc.
             focal_distance: CAMERA_Z - SELECT_FORWARD,
             aperture_f_stops: 0.35,
-            max_circle_of_confusion_diameter: 6.0,
+            max_circle_of_confusion_diameter: BLUR_COC_PX,
             max_depth: 20.0,
             ..default()
         },

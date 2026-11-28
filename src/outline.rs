@@ -7,6 +7,7 @@ use bevy::render::alpha::AlphaMode;
 use bevy::render::render_resource::Face;
 
 use crate::gamecube::*;
+use crate::popup::*;
 use crate::row::*;
 use crate::theme::*;
 
@@ -107,11 +108,14 @@ pub(crate) fn outline_coverage(across: f32) -> f32 {
 pub(crate) fn track_case_outline(
     selection: Res<Selection>,
     cases: Query<(&CaseItem, &Transform)>,
+    tuning: Res<Tuning>,
     mut outline: Query<(&CaseOutline, &mut Transform), Without<CaseItem>>,
 ) {
+    // Held inside the library the popup is showing, like the row's own layout.
+    let selected = selection.index.min(tuning.games.saturating_sub(1));
     let Some((_, case)) = cases
         .iter()
-        .find(|(case, _)| case.index == selection.index && !case.reflection)
+        .find(|(case, _)| case.index == selected && !case.reflection)
     else {
         return;
     };
@@ -119,6 +123,6 @@ pub(crate) fn track_case_outline(
     for (layer, mut transform) in &mut outline {
         transform.translation = case.translation;
         transform.rotation = case.rotation;
-        transform.scale = case.scale * outline_scale(case.scale, OUTLINE_METRES * layer.of);
+        transform.scale = case.scale * outline_scale(case.scale, tuning.outline_metres * layer.of);
     }
 }
