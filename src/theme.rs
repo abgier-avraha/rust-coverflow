@@ -352,6 +352,16 @@ pub(crate) const DETAIL_INK: Srgba = Srgba::new(0.94, 0.96, 1.0, 1.0);
 /// The dimmer line under the title, also the card's.
 pub(crate) const DETAIL_META_INK: Srgba = Srgba::new(0.78, 0.83, 0.97, 1.0);
 
+/// The colour the hotkey prompts are drawn in: white, which draws every style exactly
+/// as it was made. They took the item's own ink before, so that a prompt lit up with
+/// the label beside it, but a prompt is a picture of a button rather than a shape the
+/// interface draws — the keyboard's is a keycap with a legend on it, the pads' are
+/// button outlines — and a tint only ever dulled half of one.
+///
+/// Named here because the detail view fades the prompts by scaling this, rather than
+/// by inventing a colour of its own, and the two have to agree.
+pub(crate) const PROMPT_INK: Srgba = Srgba::new(1.0, 1.0, 1.0, 1.0);
+
 /// Where the details panel sits: its left edge, and how far it reaches.
 ///
 /// Concept-art/3.png puts it from just past the middle to near the frame's right

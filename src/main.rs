@@ -168,6 +168,9 @@ pub(crate) fn main() {
             fade_detail,
             // After the row has been painted, and only when the device changes.
             update_prompts,
+            // Last of the row, because a device change replaces the prompts' pictures
+            // and this is what decides how much of them shows.
+            fade_prompts,
         )
             .chain(),
     )

@@ -275,8 +275,14 @@ pub(crate) fn detail_input(
         return;
     }
 
-    // Shut: Enter or Space opens whatever is selected.
-    if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {
+    // Shut: Enter or Space opens whatever is selected, and so does the pad's bottom
+    // button — which is what a PlayStation player reads as X, and what a GameCube
+    // player reads as A. It opens the game rather than flashing the row's Play: the
+    // same button starts the game once the details are up, so it means one thing.
+    let confirm = keys.just_pressed(KeyCode::Enter)
+        || keys.just_pressed(KeyCode::Space)
+        || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::South));
+    if confirm {
         if !switching.moving() {
             detail.open();
         }
@@ -312,14 +318,18 @@ pub(crate) fn detail_input(
     );
 
     match case_at_cursor(cursor, &found) {
-        // The case that is already centred: open it.
-        Some(index) if index == selection.index => {
+        // Any case the pointer lands on is brought forward. If it was not the one in
+        // the middle the row shifts it there on the way, so the click picks the game
+        // and opens it in one gesture rather than needing a second click on the case
+        // once it has arrived.
+        Some(index) => {
+            if index != selection.index {
+                selection.index = index;
+            }
             if !switching.moving() {
                 detail.open();
             }
         }
-        // Any other case: bring it to the middle.
-        Some(index) => selection.index = index,
         None => {}
     }
 }
@@ -640,6 +650,19 @@ pub(crate) fn spawn_detail_panel(mut commands: Commands, asset_server: Res<Asset
                     ));
                 });
         });
+}
+
+/// Fade the row's hotkey prompts with the rest of it.
+///
+/// The prompts are white pictures of buttons, and `update_prompts` owns which picture
+/// each one is; this owns how much of it shows. Written every frame rather than only
+/// while the view moves, because a device change can replace a prompt's image at any
+/// moment and it would otherwise come back at full strength behind the details.
+pub(crate) fn fade_prompts(detail: Res<DetailView>, mut prompts: Query<&mut ImageNode, With<ActionPrompt>>) {
+    let visible = 1.0 - ease(detail.progress());
+    for mut image in &mut prompts {
+        image.color = PROMPT_INK.with_alpha(visible).into();
+    }
 }
 
 /// Fill the panel in from the selection.

@@ -330,7 +330,9 @@ pub(crate) fn action_row_input(
     }
     let press = keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space);
 
-    // The keyboard's own four, whatever has the focus.
+    // The keyboard's own four, whatever has the focus. On a pad the bottom button is
+    // left out: it brings the selected game forward now, so it is not also a flash of
+    // the row's Play — see `detail_input`.
     let mut hotkey = KEYS
         .iter()
         .position(|key| keys.just_pressed(*key))
@@ -338,7 +340,9 @@ pub(crate) fn action_row_input(
             gamepads.iter().next().and_then(|pad| {
                 BUTTONS
                     .iter()
+                    .skip(1)
                     .position(|button| pad.just_pressed(*button))
+                    .map(|index| index + 1)
             })
         });
 

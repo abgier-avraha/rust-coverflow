@@ -358,11 +358,9 @@ pub(crate) fn track_input_device(
 
 /// Show the prompts the device in the player's hands actually has.
 ///
-/// Also sets the prompt's colour: white, which draws every style exactly as it was
-/// made. They took the item's own ink before, so that a prompt lit up with the
-/// label beside it, but a prompt is a picture of a button rather than a shape the
-/// interface draws — the keyboard's is a keycap with a legend on it, the pads' are
-/// button outlines — and a tint only ever dulled half of one.
+/// The prompt's own colour is left to `fade_prompts`, which is the only writer of it:
+/// it is white in every state, and written every frame so the row's prompts fade with
+/// the rest of it when the details are open.
 pub(crate) fn update_prompts(
     state: Res<InputDeviceState>,
     asset_server: Res<AssetServer>,
@@ -377,6 +375,5 @@ pub(crate) fn update_prompts(
             continue;
         };
         image.image = asset_server.load(path);
-        image.color = Color::WHITE;
     }
 }
