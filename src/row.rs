@@ -112,6 +112,21 @@ impl ConsoleSwitch {
         }
     }
 
+    /// How much of the row shows, from 1 while it is settled, down to 0 as it leaves
+    /// and back up as the next one arrives.
+    ///
+    /// This is the whole of the fade: one number for the row, which every material
+    /// it is drawn with is scaled by. It is also what makes the leaving phase read
+    /// as a change rather than as a row sliding off the top of the frame, which is
+    /// what it was before there was a fade to go with it.
+    pub(crate) fn row_alpha(&self) -> f32 {
+        match self.phase {
+            SwitchPhase::Settled => 1.0,
+            SwitchPhase::Leaving(done) => 1.0 - done,
+            SwitchPhase::Arriving(done) => done,
+        }
+    }
+
     /// How far above its place the row stands, in metres.
     ///
     /// The row that is leaving rises the whole way; the one arriving starts at that

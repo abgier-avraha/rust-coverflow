@@ -511,6 +511,31 @@ fn every_action_icon_is_a_file_on_disk() {
 }
 
 #[test]
+fn a_switch_fades_the_row_out_and_the_next_one_in() {
+    // The row leaves at full strength and the next one arrives from nothing: the
+    // fade is what makes the two halves of a switch read as one row being replaced
+    // rather than as a row sliding off the top of the frame.
+    let mut switching = ConsoleSwitch::default();
+    assert_eq!(switching.row_alpha(), 1.0);
+
+    switching.start();
+    switching.advance(CONSOLE_SWITCH_SECONDS * 0.5);
+    let halfway = switching.row_alpha();
+    assert!(
+        (halfway - 0.5).abs() < 0.001,
+        "halfway out the row was at {halfway}"
+    );
+
+    // The frame the leaving phase ends is the one the row is rebuilt on, and the new
+    // one starts invisible so it can fade in.
+    assert!(switching.advance(CONSOLE_SWITCH_SECONDS * 0.5));
+    assert_eq!(switching.row_alpha(), 0.0);
+
+    switching.advance(CONSOLE_SWITCH_SECONDS);
+    assert_eq!(switching.row_alpha(), 1.0);
+}
+
+#[test]
 fn a_console_switch_wraps_round_both_ends() {
     // Two consoles, so one step either way reaches the other, and one more comes
     // back: the row goes round rather than stopping at the last console.

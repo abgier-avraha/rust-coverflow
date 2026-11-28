@@ -604,7 +604,7 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | Pad face buttons | The same four, in the order the prompts draw them: bottom (A / cross) Play, left (X / square) Details, top (Y / triangle) Settings, right (B / circle) Add to Favorites |
 | Left stick | Scroll (one step per push past the deadzone, then repeating and speeding up while it is held) |
 | D-pad down / up | Take the focus into the action row / hand it back to the library |
-| `Q` / `E` | Back / forward through the consoles, wrapping at either end. The selection moves to the middle of the new library and the row rises into place |
+| `Q` / `E` | Back / forward through the consoles, wrapping at either end. The row fades out and travels up, then the next console's row fades in on its way down |
 | L1 / R1 | The same two on a pad: Bevy's `GamepadButton::LeftTrigger` and `RightTrigger` |
 | `F11` | Toggle borderless fullscreen |
 | `F3` | Toggle the debug overlay (hidden to begin with) |

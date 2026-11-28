@@ -23,6 +23,57 @@ use crate::row::*;
 use crate::theme::*;
 
 /// Spawn the case row, lighting, a floor and the camera.
+/// The materials a row is drawn with, and their own opacity before a switch scales
+/// it: what there is to fade.
+///
+/// A resource rather than a component on each case, because the fade is a property
+/// of the row — one number for the whole thing — and the row is built and thrown
+/// away as a whole. The outline's layers are in here with their own fades, so the
+/// stroke keeps its ramp while the whole row goes.
+#[derive(Resource, Default)]
+pub(crate) struct RowFade {
+    pub(crate) inks: Vec<(Handle<StandardMaterial>, f32)>,
+}
+
+/// Everything every console will need, loaded at startup rather than when a switch
+/// asks for it.
+///
+/// A switch builds its row on the frame the key is pressed, and a sleeve that has
+/// not been read yet is decoded and uploaded then — thirteen megabytes of scans,
+/// in the middle of the transition, which is what the stutter on a switch was. This
+/// starts that reading while the first row is settling. The handles are kept
+/// because an asset with no handle left is unloaded again.
+#[derive(Resource, Default)]
+pub(crate) struct Preloaded(
+    // Nothing reads these. They are the point of the resource: an asset with no
+    // handle left is unloaded again, so the handles have to outlive the load.
+    #[allow(dead_code)] pub(crate) Vec<Handle<Image>>,
+);
+
+/// Scale the row's materials by the switch's fade.
+///
+/// Nothing is written once the row is settled and at full strength: the materials
+/// are already there, and rewriting them every frame would be dirtying thirty
+/// materials to no effect.
+pub(crate) fn fade_row(
+    switching: Res<ConsoleSwitch>,
+    fade: Res<RowFade>,
+    mut applied: Local<bool>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let alpha = switching.row_alpha();
+    if alpha >= 1.0 && *applied {
+        return;
+    }
+    *applied = alpha >= 1.0;
+
+    for (handle, ink) in &fade.inks {
+        if let Some(material) = materials.get_mut(handle) {
+            material.base_color = material.base_color.with_alpha(ink * alpha);
+        }
+    }
+}
+
 /// Which console's row is on screen.
 #[derive(Resource, Default)]
 pub(crate) struct Row {
@@ -48,7 +99,7 @@ pub(crate) fn spawn_library(
     console: usize,
     selection: usize,
     lift: f32,
-) {
+) -> Vec<(Handle<StandardMaterial>, f32)> {
     let library = &CONSOLES[console % CONSOLES.len()];
     let case = CaseMeshes::build(meshes, &wrap_layout[console % wrap_layout.len()]);
     info!(
@@ -69,6 +120,14 @@ pub(crate) fn spawn_library(
             reflectance: 0.7,
             cull_mode: None,
             double_sided: true,
+            // Alpha-to-coverage rather than opaque, so that a switch can fade the row
+            // out by scaling its alpha: this keeps the depth write, so the cases still
+            // hide one another and the inside of a case cannot show through its front,
+            // and at an alpha of 1 it is indistinguishable from opaque. What it is not
+            // is smooth — the coverage mask has as many levels as the frame has MSAA
+            // samples — so a fade reads as a stipple rather than a dissolve, which is
+            // the price of keeping the depth.
+            alpha_mode: AlphaMode::AlphaToCoverage,
             ..default()
         });
         // Every case carries its own scanned sleeve, printed paper: a low
@@ -81,6 +140,7 @@ pub(crate) fn spawn_library(
             reflectance: 0.12,
             cull_mode: None,
             double_sided: true,
+            alpha_mode: AlphaMode::AlphaToCoverage,
             ..default()
         });
         // The reflection's pair differ from those two in how they take
@@ -113,6 +173,21 @@ pub(crate) fn spawn_library(
         });
     }
 
+    // Everything the fade has to touch: the four materials each case is drawn with,
+    // and then the outline's layers, with the fades they were built with so the
+    // stroke keeps its ramp while the row goes.
+    let mut inks: Vec<(Handle<StandardMaterial>, f32)> = Vec::new();
+    for case_materials in &per_case {
+        for handle in [
+            &case_materials.plastic,
+            &case_materials.art,
+            &case_materials.plastic_reflection,
+            &case_materials.art_reflection,
+        ] {
+            inks.push((handle.clone(), 1.0));
+        }
+    }
+
     // Each case, and then its mirror image in the floor.
     for reflection in [false, true] {
         for index in 0..library.count() {
@@ -140,9 +215,11 @@ pub(crate) fn spawn_library(
     for layer in OUTLINE_LAYERS {
         let mut material = outline_material(layer.fade);
         material.depth_bias = layer.of * 4.0;
+        let material = materials.add(material);
+        inks.push((material.clone(), layer.fade));
         commands.spawn((
             Mesh3d(case.shell.clone()),
-            MeshMaterial3d(materials.add(material)),
+            MeshMaterial3d(material),
             Transform::default(),
             CaseOutline { of: layer.of },
             OfConsole(console),
@@ -150,6 +227,8 @@ pub(crate) fn spawn_library(
             NotShadowReceiver,
         ));
     }
+
+    inks
 }
 
 
@@ -162,6 +241,7 @@ pub(crate) fn switch_console(
     console: Res<CurrentConsole>,
     mut row: ResMut<Row>,
     mut switching: ResMut<ConsoleSwitch>,
+    mut fade: ResMut<RowFade>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
@@ -184,7 +264,7 @@ pub(crate) fn switch_console(
         commands.entity(entity).despawn_recursive();
     }
 
-    spawn_library(
+    let inks = spawn_library(
         &mut commands,
         &mut meshes,
         &mut materials,
@@ -194,6 +274,9 @@ pub(crate) fn switch_console(
         selection.index,
         switching.lift(),
     );
+    // The new row's materials, for the fade to scale. The old row's went with it,
+    // so there is nothing left over being faded.
+    fade.inks = inks;
     spawn_badge(
         &mut commands,
         &asset_server,
@@ -282,7 +365,21 @@ pub(crate) fn setup(
     // another one. `Row` starts on that same console, so the first frame does not
     // throw this row away and build it a second time.
     let switching = ConsoleSwitch::default();
-    spawn_library(
+    // Everything the *other* console will need, so that a switch has nothing left
+    // to read. The current console's sleeves are asked for again here, which costs
+    // a handle clone: the asset server already has them by path.
+    let mut preloaded = Vec::new();
+    for library in CONSOLES.iter() {
+        for game in library.games {
+            preloaded.push(load_art(&asset_server, &sleeve_asset(library, game)));
+        }
+        if let Some(badge) = &library.badge {
+            preloaded.push(load_art(&asset_server, badge.path));
+        }
+    }
+    commands.insert_resource(Preloaded(preloaded));
+
+    let inks = spawn_library(
         &mut commands,
         &mut meshes,
         &mut materials,
@@ -292,6 +389,9 @@ pub(crate) fn setup(
         selection.index,
         switching.lift(),
     );
+    // The fade's list, before the first frame: `main` inits the resource empty for
+    // the same reason, so that `fade_row` can run before `setup` has been applied.
+    commands.insert_resource(RowFade { inks });
 
     // How much of the library this window can show. The fan is laid out in world
     // units, so the camera's field of view and the window's aspect decide, not

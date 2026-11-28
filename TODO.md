@@ -75,11 +75,21 @@ keep their order — this is the thing that makes them worth doing.
       what the case is shaped like. Q/E and L1/R1 (`GamepadButton::LeftTrigger` and
       `RightTrigger`) step through them, wrapping at both ends, and carry the
       selection to the middle of the new library.
-      The transition has two 100 ms phases: the row on screen travels
+      The transition has two 100 ms phases: the row on screen fades out and travels
       `CONSOLE_SWITCH_LIFT` straight up and out of the frame, then the row for the
-      new console is built and comes down that same distance, with the HUD's card
-      held hidden through the first phase and fading in over the second. The row is
-      *rebuilt* rather than
+      new console is built, fades in and comes down that same distance, with the
+      HUD's card held hidden through the first phase. The *fade* is what the row's
+      materials are for: they are `AlphaMode::AlphaToCoverage` rather than opaque, so
+      a switch can scale their alpha while the depth write stays — which keeps the
+      cases hiding one another and stops the inside of a case showing through its
+      front, the thing that made blending unusable. It costs smoothness: the coverage
+      mask has as many levels as the frame has MSAA samples, so the fade is a stipple
+      over 100 ms rather than a dissolve. Blending would be smooth and would bring
+      the inside-out artefact back with it.
+      **And nothing is loaded during a switch.** `setup` asks for every console's
+      sleeves and badges up front, holding the handles in `Preloaded` to keep them
+      alive; without that a switch decoded and uploaded thirteen megabytes of scans
+      mid-transition, which is what the stutter was. The row is *rebuilt* rather than
       than pre-built and toggled, which was the plan at first and turned out to be
       the expensive way round: building it once per console at startup needs a
       console id on every case and a filter in each of the six systems that pick a
