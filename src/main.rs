@@ -201,12 +201,14 @@ const FLOOR_Y: f32 = -CASE_H * 0.5 * CASE_SCALE - 0.015;
 
 /// Thickness of the outline around the selected case, in metres.
 ///
-/// Four pixels at the depth the selection stands at, which is where it is
-/// measured from: a metre is 162 px there, so 0.025 m is four of them. Held in
+/// Two and a half pixels at the depth the selection stands at, which is where it
+/// is measured from: a metre is 162 px there, so 0.016 m is 2.6 of them. It was
+/// four pixels, and four pixels of a saturated accent round a case reads as a
+/// line drawn on the picture rather than as light catching its edge. Held in
 /// world units rather than pixels so that the stroke is the same width all the
 /// way round a case that is taller than it is wide, and so that it stays put
 /// when the fan scales a case down.
-const OUTLINE_METRES: f32 = 0.025;
+const OUTLINE_METRES: f32 = 0.016;
 /// The accent: the colour the concept art gives the thing it is pointing at.
 ///
 /// One colour for all of it — the outline round the selected case, the stroke
@@ -216,10 +218,11 @@ const OUTLINE_INK: Srgba = Srgba::new(0.45, 0.66, 1.0, 1.0);
 /// How much brighter than the accent the case's outline burns on screen.
 ///
 /// Above 1.0 on purpose: the camera is HDR and carries `Bloom::NATURAL`, and an
-/// edge that never clears 1.0 stays a hard blue line instead of glowing. 2.4
-/// puts the blue channel at about 2.4 where the outline is, which is where the
-/// bloom pass starts to take an interest.
-const OUTLINE_GAIN: f32 = 2.4;
+/// edge that never clears 1.0 stays a hard blue line instead of glowing. 2.2 puts
+/// the blue channel a little past 2 where the outline is, which is where the bloom
+/// pass starts to take an interest — and with [`OUTLINE_FADE`] laid over it the
+/// screen sees about half of that, so the rim breathes rather than glows.
+const OUTLINE_GAIN: f32 = 2.2;
 /// The case outline's own colour and brightness: the accent, turned up.
 const OUTLINE_EMISSIVE: LinearRgba = LinearRgba::new(
     OUTLINE_INK.red * OUTLINE_GAIN,
@@ -227,6 +230,14 @@ const OUTLINE_EMISSIVE: LinearRgba = LinearRgba::new(
     OUTLINE_INK.blue * OUTLINE_GAIN,
     OUTLINE_INK.alpha,
 );
+/// How much of the case's outline is actually laid down: 1.0 would be an opaque
+/// stroke.
+///
+/// At 0.7 the rim blends with the space around the case — the backdrop above the
+/// row, the floor below it — so the edge fades into it instead of stopping at it.
+/// The whole stroke fades, its light included, because an alpha-blended fragment
+/// carries its own emissive term into the blend.
+const OUTLINE_FADE: f32 = 0.7;
 /// How far a text outline's copies are pushed out from the words they outline,
 /// in pixels.
 const TEXT_OUTLINE_PX: f32 = 1.5;
@@ -1164,6 +1175,34 @@ fn outline_scale(case_scale: Vec3) -> Vec3 {
     )
 }
 
+/// The material the case outline is drawn with.
+///
+/// Black, so that the only thing this surface can contribute is its own light:
+/// it carries no reflectance and a flat roughness, and the accent goes on the
+/// emissive term. Emissive rather than unlit, because the emissive term is the
+/// one that can pass 1.0 and so the one the bloom pass can catch.
+///
+/// Blended, at [`OUTLINE_FADE`], so the stroke is laid over the space around the
+/// case rather than covering it.
+///
+/// Culling the *front* faces is the trick that makes any of this an outline: the
+/// grown shell's front faces would hide the case behind a sheet of blue, and what
+/// is left showing, round the outside, is its back faces. That is also why this
+/// is not double sided. Pure, so what it decides can be checked without a
+/// renderer.
+fn outline_material() -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::srgba(0.0, 0.0, 0.0, OUTLINE_FADE),
+        reflectance: 0.0,
+        perceptual_roughness: 1.0,
+        emissive: OUTLINE_EMISSIVE,
+        alpha_mode: AlphaMode::Blend,
+        cull_mode: Some(Face::Front),
+        double_sided: false,
+        ..default()
+    }
+}
+
 /// The outline round one icon: the same shape as [`icon_texture`], grown by
 /// [`ICON_OUTLINE_PX`] on every side.
 ///
@@ -1348,27 +1387,11 @@ fn setup(
     // selected each frame (see `track_case_outline`), and it is the case's own
     // silhouette the rim follows — which is what makes it look right as the case
     // is turned and tilted, rather than being a border painted on the front of
-    // the artwork.
+    // the artwork. How wide that rim is, and how far it fades, is decided in
+    // `outline_material`.
     commands.spawn((
         Mesh3d(case.shell.clone()),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            // Black with an emissive colour rather than an unlit blue: an unlit
-            // surface never reaches the emissive term, and it is the emissive
-            // term that lifts the outline above 1.0 where the bloom pass can
-            // catch it. No reflectance and a flat roughness, so the only thing
-            // this surface can contribute is its own light.
-            base_color: Color::BLACK,
-            reflectance: 0.0,
-            perceptual_roughness: 1.0,
-            emissive: OUTLINE_EMISSIVE,
-            // Culling the front faces is the whole trick, and it is why this is
-            // not double sided: the grown shell's front faces would hide the case
-            // behind a sheet of blue, and its back faces are what is left showing
-            // round the outside.
-            cull_mode: Some(Face::Front),
-            double_sided: false,
-            ..default()
-        })),
+        MeshMaterial3d(materials.add(outline_material())),
         Transform::default(),
         CaseOutline,
         NotShadowCaster,
@@ -3338,6 +3361,49 @@ mod tests {
         assert!(text.contains("27"), "got: {text}");
         assert!(text.contains("Fifo"), "got: {text}");
         assert!(text.contains("2560x1440"), "got: {text}");
+    }
+
+    #[test]
+    fn the_outline_is_thin_and_faded_but_still_lit() {
+        let material = outline_material();
+
+        // Front faces culled, and not double sided: this is what turns a grown
+        // shell into a rim, and what keeps it from covering the case it is round.
+        assert_eq!(material.cull_mode, Some(Face::Front));
+        assert!(!material.double_sided);
+
+        // It carries its own light and nothing else, and that light is the accent
+        // turned up far enough for the bloom pass to see.
+        assert_eq!(material.reflectance, 0.0);
+        assert_eq!(material.emissive, OUTLINE_EMISSIVE);
+        // Asked of the material rather than the constant, so this is a check on
+        // what is drawn and not an assertion about a number in this file: the
+        // fade leaves this much of the light on screen.
+        let lit = material.emissive.blue * material.base_color.alpha();
+        assert!(
+            lit > 1.0,
+            "the outline puts only {lit:.2} of blue on screen"
+        );
+
+        // Laid over the space around the case rather than painted on it, which is
+        // what the fade is.
+        assert_eq!(material.alpha_mode, AlphaMode::Blend);
+        assert_eq!(
+            material.base_color,
+            Color::srgba(0.0, 0.0, 0.0, OUTLINE_FADE)
+        );
+        assert!(
+            material.base_color.alpha() < 1.0,
+            "an outline that does not fade is an opaque one"
+        );
+
+        // Thinner than the four pixels it was — a metre is 162 px at the depth the
+        // selection stands at — but not so thin it disappears between two pixels.
+        let px = OUTLINE_METRES * 162.0;
+        assert!(
+            (2.0..3.0).contains(&px),
+            "the stroke is {px:.1} px across, which is not thinner"
+        );
     }
 
     #[test]

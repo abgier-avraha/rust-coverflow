@@ -208,14 +208,18 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
       concept art's own 0.122 of the frame width. The widths come from the shipped
       font: "Add to Favorites" at 13 px Poppins measures 104.9 px
 - [x] **(M)** An outline round the selected case rather than a halo: the shell's
-      own mesh grown by 0.025 m with its front faces culled, so what shows is the
+      own mesh grown by 0.016 m with its front faces culled, so what shows is the
       rim poking past the case — a stroke that follows the case's silhouette from
       wherever the viewer is, and so follows the case as it is turned and tilted.
       Grown one axis at a time, because a single multiplier would lay centimetres
-      of outline across the front of a case and millimetres along its edges.
-      Measured across the case's left edge: 72, 113, 192, 230, 230, 87 and then
-      the artwork, against the halo it replaced, which ramped 140, 145, 149, 151,
-      135 and washed into it
+      of outline across the front of a case and millimetres along its edges. Thin
+      and faded, because four pixels of saturated accent round a case reads as a
+      line drawn on the picture: the stroke is 36% narrower than it was, and it is
+      alpha blended at 0.7 of its own strength over whatever is behind it, on an
+      emissive term turned up 2.2. Measured across the case's left edge: 102, 139,
+      159, 173, 168, 152 and then the artwork — a peak of 173 against 230 for the
+      four-pixel stroke it replaced, nothing blown out — where the halo it
+      replaced ramped 140, 145, 149, 151, 135 and washed into it
 - [x] **(M)** The same stroke on text and icons: a dark rim round the title and
       the meta line, and the accent colour round the focused action's label and
       icon. Bevy 0.15 has no text stroke, so a label is nine text nodes — the fill

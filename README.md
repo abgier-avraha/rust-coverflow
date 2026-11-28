@@ -202,7 +202,7 @@ The look follows `concept-art/1.png`:
   same measurement gives 56% of the chroma and 94% of the brightness.
 * **Outline around the selection** — the selected case wears a stroke in the
   interface's accent blue, and it is a real outline rather than a glow: the
-  shell's own mesh, grown by `OUTLINE_METRES` — 0.025 m, which is four pixels at
+  shell's own mesh, grown by `OUTLINE_METRES` — 0.016 m, two and a half pixels at
   the distance the selection stands at — and drawn with its *front* faces culled,
   so the only part of the grown shell that survives is the rim poking out past
   the case. The grow is worked out one axis at a time, because a case is
@@ -210,11 +210,24 @@ The look follows `concept-art/1.png`:
   across the front and back of it and millimetres along the edges. This is also
   why the outline follows the case's silhouette as it is turned and tilted
   rather than being painted on the front of the artwork: it is the case's own
-  shape, seen from wherever the viewer is. Measured across the case's left edge,
-  the blue reads 72, 113, 192, 230, 230, 87 and then the artwork — a stroke five
-  pixels wide with nothing behind it, where the halo it replaced ramped 140, 145,
-  149, 151, 135 and washed into the artwork. `OUTLINE_GAIN` is what sets how far
-  past 1.0 it burns, which is what the bloom pass picks up.
+  shape, seen from wherever the viewer is. It is thin, and it is faded, both on
+  purpose: four pixels of saturated accent round a case reads as a line drawn on
+  the picture rather than as light catching its edge, and a stroke that lays down
+  all of itself — `OUTLINE_FADE` at 1.0 — stops dead at the case instead of
+  mixing with the space around it. At 0.7 the material blends, so the backdrop
+  above the row and the floor below it both show through the rim. Fading it is
+  also what makes it read as thin, because at this brightness the outer half of
+  the profile is the bloom's spread as much as the stroke's own width: the stroke
+  itself is 36% narrower than it was, and its profile at half maximum is about as
+  wide as it ever was. Measured across the case's left edge, the blue reads 102,
+  139, 159, 173, 168, 152 and then the artwork: a peak of 173 where the
+  four-pixel stroke it replaced reached 230, and every pixel of it below the top
+  of the range. The
+  halo before that ramped 140, 145, 149, 151, 135 and washed into the artwork.
+  `OUTLINE_GAIN` is how far past 1.0 the accent burns, which is what the bloom
+  pass picks up, and `OUTLINE_FADE` is how much of that reaches the screen: about
+  1.5 of blue at the edge, enough for the bloom to notice and not enough for a
+  line.
 * **Background** — one lit sphere behind the row. Measured over the top of the
   frame its luminance is a median of 46 against the concept art's 52, where it
   used to be 24: the cases were floating in a room half as lit as the one they
