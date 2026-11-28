@@ -23,16 +23,31 @@ use crate::row::*;
 use crate::theme::*;
 
 /// Spawn the case row, lighting, a floor and the camera.
+/// One material the fade touches: the handle, the opacity it was built with, and the
+/// glow it was built with.
+///
+/// The glow has to be scaled with the opacity, or a material whose light comes from
+/// its emissive term does not fade at all — alpha affects what a surface *reflects*,
+/// not what it *emits*. The outline is exactly that: a black surface with the accent
+/// in its emissive, so scaling its alpha alone left a bright stroke hanging over a
+/// row that had gone.
+pub(crate) struct FadedInk {
+    pub(crate) handle: Handle<StandardMaterial>,
+    /// The opacity the material was built with, as a fraction of full.
+    pub(crate) ink: f32,
+    /// The glow it was built with, at full strength.
+    pub(crate) glow: LinearRgba,
+}
+
 /// The materials a row is drawn with, and their own opacity before a switch scales
 /// it: what there is to fade.
 ///
 /// A resource rather than a component on each case, because the fade is a property
 /// of the row — one number for the whole thing — and the row is built and thrown
-/// away as a whole. The outline's layers are in here with their own fades, so the
-/// stroke keeps its ramp while the whole row goes.
+/// away as a whole.
 #[derive(Resource, Default)]
 pub(crate) struct RowFade {
-    pub(crate) inks: Vec<(Handle<StandardMaterial>, f32)>,
+    pub(crate) inks: Vec<FadedInk>,
 }
 
 /// Everything every console will need, loaded at startup rather than when a switch
@@ -67,13 +82,18 @@ pub(crate) fn fade_row(
     }
     *applied = alpha >= 1.0;
 
-    for (handle, ink) in &fade.inks {
-        if let Some(material) = materials.get_mut(handle) {
-            material.base_color = material.base_color.with_alpha(ink * alpha);
+    for entry in &fade.inks {
+        if let Some(material) = materials.get_mut(&entry.handle) {
+            material.base_color = material.base_color.with_alpha(entry.ink * alpha);
+            // And the glow, for the materials that light themselves. This is the line
+            // that was missing: the outline's layers are black surfaces carrying the
+            // accent in their emissive, so scaling their alpha alone did nothing
+            // visible and the stroke hung there at full brightness over a row that had
+            // already gone.
+            material.emissive = entry.glow * alpha;
         }
     }
 }
-
 /// Which console's row is on screen.
 #[derive(Resource, Default)]
 pub(crate) struct Row {
@@ -182,13 +202,18 @@ pub(crate) fn spawn_library(
     // on the plastic material for the two ways that was tried. So the cases leave by
     // moving, and the half of the row that hangs below the floor dissolves beneath
     // them on the way.
-    let mut inks: Vec<(Handle<StandardMaterial>, f32)> = Vec::new();
+    let mut inks: Vec<FadedInk> = Vec::new();
     for case_materials in &per_case {
         for handle in [
             &case_materials.plastic_reflection,
             &case_materials.art_reflection,
         ] {
-            inks.push((handle.clone(), 1.0));
+            inks.push(FadedInk {
+                handle: handle.clone(),
+                ink: 1.0,
+                // The reflections do not light themselves: their glow is nothing.
+                glow: LinearRgba::BLACK,
+            });
         }
     }
 
@@ -220,7 +245,11 @@ pub(crate) fn spawn_library(
         let mut material = outline_material(layer.fade);
         material.depth_bias = layer.of * 4.0;
         let material = materials.add(material);
-        inks.push((material.clone(), layer.fade));
+        inks.push(FadedInk {
+            handle: material.clone(),
+            ink: layer.fade,
+            glow: OUTLINE_EMISSIVE,
+        });
         commands.spawn((
             Mesh3d(case.shell.clone()),
             MeshMaterial3d(material),
