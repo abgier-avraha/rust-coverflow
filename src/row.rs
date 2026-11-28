@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use std::f32::consts::PI;
 
 use crate::gamecube::*;
+use crate::detail::*;
 use crate::input::*;
 use crate::library::*;
 use crate::popup::*;
@@ -151,6 +152,12 @@ impl ConsoleSwitch {
         }
     }
 
+    /// Whether a switch is in progress at all: the row is on its way out, away, or
+    /// back. Nothing opens the detail view over a row that is moving.
+    pub(crate) fn moving(&self) -> bool {
+        self.phase != SwitchPhase::Settled
+    }
+
     /// How much of the row shows, from 1 while it is settled, down to 0 as it leaves
     /// and back up as the next one arrives.
     ///
@@ -257,6 +264,15 @@ pub(crate) struct CaseMaterials {
     pub(crate) plastic_reflection: Handle<StandardMaterial>,
     pub(crate) art_reflection: Handle<StandardMaterial>,
 }
+
+/// Every case's four materials, in the row's own order.
+///
+/// Kept whole rather than flattened into the fade's list because the detail view
+/// fades *one* case out of the row: which case a material belongs to is the one
+/// thing the fade's own list throws away. Built with the row and thrown away with
+/// it, so a console switch cannot leave the previous library's handles behind.
+#[derive(Resource, Default)]
+pub(crate) struct RowMaterials(pub(crate) Vec<CaseMaterials>);
 
 /// Spawn one case, or the mirrored copy of it that sits under the floor.
 ///
@@ -422,11 +438,18 @@ pub(crate) fn rotate_selected_case(
     buttons: Res<ButtonInput<MouseButton>>,
     mut motion: EventReader<CursorMoved>,
     selection: Res<Selection>,
+    detail: Res<DetailView>,
     mut cover: ResMut<CoverRotation>,
 ) {
     // Selecting another case puts the cover back the way it was.
     if selection.is_changed() {
         cover.reset();
+    }
+
+    // While the details are open the case's pose belongs to the animation, and a drag
+    // would fight it. The turn that was there is kept, and comes back on the way out.
+    if detail.progress() > 0.0 {
+        return;
     }
 
     // Follow the cursor every frame, dragging or not, so the first frame of a

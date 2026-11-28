@@ -21,6 +21,13 @@ pub(crate) struct Game {
     /// Genre, players and year, for the line under the title. ASCII only,
     /// because the default font has no bullet glyph.
     pub(crate) meta: &'static str,
+    /// What the detail view says about the game, under the title.
+    ///
+    /// Prototype copy: two clauses about what the game is, written to the shelf's own
+    /// shelves-worth of fact — genre, players and year — and deliberately saying
+    /// nothing about who made it or what it sold, because none of that is on the case
+    /// and none of it can be checked from here.
+    pub(crate) blurb: &'static str,
 }
 
 /// The library: twelve American releases, each with its own scanned sleeve.
@@ -33,61 +40,85 @@ pub(crate) const GAMES: [Game; 12] = [
         slug: "star-fox-adventures",
         title: "Star Fox Adventures",
         meta: "Action Adventure | 1 Player | 2002",
+        blurb: "A planet of shrines and dinosaurs, explored on foot with a staff and \
+                a hoverbike as Fox McCloud.",
     },
     Game {
         slug: "sonic-adventure-dx",
         title: "Sonic Adventure DX",
         meta: "Action Adventure | 1 Player | 2003",
+        blurb: "Sonic's Dreamcast adventure, re-cut for the GameCube: six characters \
+                and a set of missions to unlock.",
     },
     Game {
         slug: "sonic-mega-collection",
         title: "Sonic Mega Collection",
         meta: "Compilation | up to 4 Players | 2002",
+        blurb: "A shelf of the early Sonic games, with artwork, comics and manuals to \
+                read between them.",
     },
     Game {
         slug: "donkey-konga-2",
         title: "Donkey Konga 2",
         meta: "Rhythm | up to 4 Players | 2004",
+        blurb: "A rhythm game played on bongo drums: clap, roll and drum along with \
+                the track list.",
     },
     Game {
         slug: "spyro-a-heros-tail",
         title: "Spyro: A Hero's Tail",
         meta: "Platformer | 1 Player | 2004",
+        blurb: "Spyro back in a straight platformer, with four worlds to cross and \
+                gems to collect along the way.",
     },
     Game {
         slug: "second-sight",
         title: "Second Sight",
         meta: "Action Adventure | 1 Player | 2004",
+        blurb: "A stealth action game with telekinesis in it: move what you cannot \
+                reach, and see what you should not.",
     },
     Game {
         slug: "shrek-2",
         title: "Shrek 2",
         meta: "Action Adventure | up to 2 Players | 2004",
+        blurb: "The film as a brawler, with the cast playable through the story two \
+                at a time.",
     },
     Game {
         slug: "beyblade-vforce",
         title: "Beyblade VForce",
         meta: "Fighting | up to 2 Players | 2003",
+        blurb: "Spinning-top battles: build a bey out of its parts, and knock the \
+                other one out of the dish.",
     },
     Game {
         slug: "nba-2k2",
         title: "NBA 2K2",
         meta: "Sports | up to 4 Players | 2002",
+        blurb: "A basketball sim with a full season in it, trades to make and four \
+                players to a game.",
     },
     Game {
         slug: "fifa-soccer-2004",
         title: "FIFA Soccer 2004",
         meta: "Sports | up to 4 Players | 2003",
+        blurb: "A season of club football, with the leagues and cups of the year and \
+                transfers to spend.",
     },
     Game {
         slug: "tiger-woods-2003",
         title: "Tiger Woods PGA Tour 2003",
         meta: "Sports | up to 4 Players | 2002",
+        blurb: "A golf tour with the courses, the swing meter and a career to play \
+                through a season at a time.",
     },
     Game {
         slug: "nascar-thunder-2003",
         title: "NASCAR Thunder 2003",
         meta: "Racing | up to 2 Players | 2002",
+        blurb: "A NASCAR season on the ovals, with the cars, the teams and the \
+                drafting to work through.",
     },
 ];
 
@@ -103,61 +134,83 @@ pub(crate) const PS2_GAMES: [Game; 12] = [
         slug: "gran-turismo-3-a-spec",
         title: "Gran Turismo 3: A-Spec",
         meta: "Racing | 2001",
+        blurb: "A racing sim with hundreds of cars in it, a licence school to pass \
+                and long-distance races to win.",
     },
     Game {
         slug: "gran-turismo-4",
         title: "Gran Turismo 4",
         meta: "Racing | 2005",
+        blurb: "More cars, more circuits, and a photo mode for the ones worth \
+                stopping to look at.",
     },
     Game {
         slug: "tony-hawks-pro-skater-4",
         title: "Tony Hawk's Pro Skater 4",
         meta: "Sports | 2002",
+        blurb: "Skateboarding with the clock off: each skater has a two-minute run, \
+                and a career past it.",
     },
     Game {
         slug: "tony-hawks-underground",
         title: "Tony Hawk's Underground",
         meta: "Sports | 2003",
+        blurb: "Off the board and on foot as well as on it, building a skater up from \
+                nothing.",
     },
     Game {
         slug: "time-splitters",
         title: "TimeSplitters",
         meta: "Shooter | 2000",
+        blurb: "A first-person shooter that travels through the centuries, with a \
+                level editor and its own multiplayer.",
     },
     Game {
         slug: "dragon-ball-z-sagas",
         title: "Dragon Ball Z: Sagas",
         meta: "Action | 2005",
+        blurb: "The Saiyan and Android sagas as a brawler, one playable character at \
+                a time.",
     },
     Game {
         slug: "pac-man-world-2",
         title: "Pac-Man World 2",
         meta: "Platformer | 2002",
+        blurb: "Pac-Man in a 3D platformer: a quest for the Golden Fruit, with ghosts \
+                in the way.",
     },
     Game {
         slug: "summoner",
         title: "Summoner",
         meta: "RPG | 2000",
+        blurb: "A role-playing game with real-time fighting, a party to gather and \
+                summons to call on.",
     },
     Game {
         slug: "tom-clancys-ghost-recon-2",
         title: "Tom Clancy's Ghost Recon 2",
         meta: "Shooter | 2004",
+        blurb: "A squad of Ghosts moved one part at a time through hostile ground.",
     },
     Game {
         slug: "front-mission-4",
         title: "Front Mission 4",
         meta: "Strategy RPG | 2004",
+        blurb: "A strategy role-playing game of giant mechs, one squad at a time and \
+                each part fitted out.",
     },
     Game {
         slug: "athens-2004",
         title: "Athens 2004",
         meta: "Sports | 2004",
+        blurb: "The Athens Olympics as a set of events, played solo or against each \
+                other.",
     },
     Game {
         slug: "hot-wheels-stunt-track-challenge",
         title: "Hot Wheels: Stunt Track Challenge",
         meta: "Racing | 2004",
+        blurb: "Hot Wheels cars on loops, ramps and tracks built to be wrecked on.",
     },
 ];
 

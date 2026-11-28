@@ -7,6 +7,7 @@ use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
 
+use crate::detail::*;
 use crate::hud::*;
 use crate::library::*;
 use crate::row::*;
@@ -111,8 +112,15 @@ pub(crate) fn scroll_input(
     mut repeat: ResMut<ScrollRepeat>,
     mut carried: Local<f32>,
     console: Res<CurrentConsole>,
+    detail: Res<DetailView>,
     mut selection: ResMut<Selection>,
 ) {
+    // The detail view holds the row still while it is up: scrolling would change the
+    // game out from under the screen that describes it.
+    if detail.is_open() {
+        return;
+    }
+
     let mut delta: i32 = 0;
 
     // A tap moves exactly one case, on the frame it is pressed, rather than
@@ -178,11 +186,16 @@ pub(crate) fn gamepad_input(
     gamepads: Query<&Gamepad>,
     row: Res<ActionRow>,
     console: Res<CurrentConsole>,
+    detail: Res<DetailView>,
     mut selection: ResMut<Selection>,
     mut cover: ResMut<CoverRotation>,
     mut pushed: Local<i32>,
     mut repeat: Local<ScrollRepeat>,
 ) {
+    // Held still while the detail view is up, for the same reason the keys are.
+    if detail.is_open() {
+        return;
+    }
     let Some(pad) = gamepads.iter().next() else {
         return;
     };
@@ -302,9 +315,16 @@ pub(crate) fn smoothing_factor(rate: f32, dt: f32) -> f32 {
 pub(crate) fn switch_input(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
+    detail: Res<DetailView>,
     mut console: ResMut<CurrentConsole>,
     mut switching: ResMut<ConsoleSwitch>,
 ) {
+    // Nothing switches consoles behind an open detail screen: the row it describes is
+    // the one on screen, and a switch would take it away underneath.
+    if detail.is_open() {
+        return;
+    }
+
     let mut step = 0;
     if keys.just_pressed(KeyCode::KeyE) {
         step += 1;

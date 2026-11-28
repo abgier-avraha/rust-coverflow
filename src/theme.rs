@@ -317,3 +317,75 @@ pub(crate) const ITEM_INK_STRONG: Srgba = Srgba::new(0.97, 0.98, 1.0, 1.0);
 pub(crate) const ITEM_RING: Srgba = Srgba::new(0.60, 0.76, 1.0, 0.95);
 /// The hairline rule between two actions.
 pub(crate) const SEPARATOR_INK: Srgba = Srgba::new(0.72, 0.79, 0.95, 0.22);
+
+/// How long the case takes to spin forward and open the details, in seconds.
+///
+/// One animation for the whole gesture: the case makes a full turn as it comes
+/// forward and the panel fades in with it, so the move reads as one thing rather
+/// than as a turn followed by a screen of text.
+pub(crate) const DETAIL_SECONDS: f32 = 0.55;
+/// How far in front of the camera the case stands while its details are open, in
+/// metres. Nearer than the row's own 4.82 m, which is what makes it read as brought
+/// forward rather than merely scaled up.
+pub(crate) const DETAIL_DISTANCE: f32 = 3.4;
+/// How much of the frame's height the case fills there.
+///
+/// The rest is breathing room: the case stands on the floor line with its top well
+/// clear of the frame's edge, the way concept-art/3.png has it.
+pub(crate) const DETAIL_HEIGHT: f32 = 0.76;
+/// Where the case is centred across the frame, as a fraction of its width: the middle
+/// of the left half, which is the half it takes.
+pub(crate) const DETAIL_CENTRE: f32 = 0.25;
+/// The margin the case keeps from the frame's left edge, as a fraction of its width.
+/// The case is clamped by this rather than by the height alone, so a narrow frame
+/// shrinks it instead of pushing it off the side.
+pub(crate) const DETAIL_EDGE: f32 = 0.03;
+/// How far the case is turned at the end of the move, in radians.
+///
+/// Squarely facing the viewer, less a little: the spine is on the case's left, and
+/// this is the angle that shows a sliver of it the way concept-art/3.png does.
+pub(crate) const DETAIL_YAW: f32 = 0.20;
+
+/// The panel's own ink: the title and the description. The two values are the title
+/// card's, so the screen reads as the same interface rather than as a second one.
+pub(crate) const DETAIL_INK: Srgba = Srgba::new(0.94, 0.96, 1.0, 1.0);
+/// The dimmer line under the title, also the card's.
+pub(crate) const DETAIL_META_INK: Srgba = Srgba::new(0.78, 0.83, 0.97, 1.0);
+
+/// Where the details panel sits: its left edge, and how far it reaches.
+///
+/// Concept-art/3.png puts it from just past the middle to near the frame's right
+/// edge, and from above the middle down past the case's foot.
+pub(crate) const DETAIL_PANEL_LEFT: f32 = 49.0;
+pub(crate) const DETAIL_PANEL_WIDTH: f32 = 46.0;
+pub(crate) const DETAIL_PANEL_TOP: f32 = 15.0;
+pub(crate) const DETAIL_PANEL_HEIGHT: f32 = 68.0;
+/// Padding inside the panel, and the gap between its lines.
+pub(crate) const DETAIL_PANEL_PAD: f32 = 34.0;
+pub(crate) const DETAIL_PANEL_GAP: f32 = 14.0;
+/// The panel's corner radius.
+pub(crate) const DETAIL_PANEL_RADIUS: f32 = 26.0;
+/// Its fill and its edge: a pane of glass over the backdrop rather than a solid
+/// slab, which is what the concept art draws.
+pub(crate) const DETAIL_PANEL_INK: Srgba = Srgba::new(0.07, 0.15, 0.34, 0.34);
+pub(crate) const DETAIL_PANEL_EDGE: Srgba = Srgba::new(0.55, 0.74, 1.0, 0.55);
+
+/// The panel's type: the title, the meta line under it, and the description.
+pub(crate) const DETAIL_TITLE_SIZE: f32 = 44.0;
+pub(crate) const DETAIL_META_SIZE: f32 = 16.0;
+pub(crate) const DETAIL_BODY_SIZE: f32 = 18.0;
+/// How wide the description is allowed to run, as a fraction of the panel.
+pub(crate) const DETAIL_BODY_WIDTH: f32 = 100.0;
+
+/// The Play button: a pill under the description, with the prompt for the key that
+/// selected the game beside its label.
+pub(crate) const DETAIL_BUTTON_HEIGHT: f32 = 58.0;
+pub(crate) const DETAIL_BUTTON_RADIUS: f32 = 29.0;
+pub(crate) const DETAIL_BUTTON_INK: Srgba = Srgba::new(0.16, 0.34, 0.68, 0.42);
+pub(crate) const DETAIL_BUTTON_EDGE: Srgba = Srgba::new(0.62, 0.80, 1.0, 0.80);
+/// The same, while it is pressed: the interface raising its voice, the way an action
+/// in the row does.
+pub(crate) const DETAIL_BUTTON_INK_LIT: Srgba = Srgba::new(0.30, 0.52, 0.95, 0.55);
+pub(crate) const DETAIL_BUTTON_EDGE_LIT: Srgba = Srgba::new(0.92, 0.96, 1.0, 1.0);
+/// The Play label's size.
+pub(crate) const DETAIL_BUTTON_SIZE: f32 = 24.0;

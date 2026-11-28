@@ -288,6 +288,10 @@ pub(crate) fn spawn_library(
         ));
     }
 
+    // The row's materials, whole and in order, for the detail view: it fades one case
+    // out of the row, and the fade's own list above is exactly what throws that away.
+    commands.insert_resource(RowMaterials(per_case));
+
     inks
 }
 

@@ -15,6 +15,7 @@
 mod backdrop;
 mod cli;
 mod debug;
+mod detail;
 mod gamecube;
 mod hud;
 mod input;
@@ -38,6 +39,7 @@ use std::path::{Path, PathBuf};
 use crate::backdrop::*;
 use crate::cli::*;
 use crate::debug::*;
+use crate::detail::*;
 use crate::hud::*;
 use crate::input::*;
 use crate::library::*;
@@ -93,6 +95,10 @@ pub(crate) fn main() {
     .init_resource::<Selection>()
     .init_resource::<RememberedSelection>()
     .init_resource::<CoverRotation>()
+    // The detail view: the selected case brought forward to the left of the frame,
+    // with the game's own screen beside it. Starts shut.
+    .init_resource::<DetailView>()
+    .init_resource::<PlayFlash>()
     .init_resource::<ActionRow>()
     .init_resource::<PointerOn>()
     .init_resource::<ScrollRepeat>()
@@ -118,7 +124,10 @@ pub(crate) fn main() {
     // interface, and it should not be in the way of one.
     .insert_resource(DebugOverlayVisible(false))
     .insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref())))
-    .add_systems(Startup, (setup, spawn_backdrop, spawn_popups))
+    .add_systems(
+        Startup,
+        (setup, spawn_backdrop, spawn_popups, spawn_detail_panel),
+    )
     // A switch reads the keys and the pad, changes the console, and rebuilds the
     // row before anything lays it out. Registered on its own because the tuple
     // below is already at the twenty systems Bevy's tuples stop at.
@@ -128,6 +137,11 @@ pub(crate) fn main() {
         (
             // Which device is in the player's hands, so the prompts can follow it.
             track_input_device,
+            // The detail view's own clock, then everything that reads or changes it —
+            // before the row is laid out, because opening it moves the selection and
+            // the case that is brought forward is laid out afterwards.
+            advance_detail,
+            detail_input,
             scroll_input,
             // The row's focus has to be settled before the pad is read, so the
             // d-pad knows whether it is scrolling the library or moving between
@@ -139,6 +153,9 @@ pub(crate) fn main() {
             // result in the same frame or the drag lags a frame behind.
             rotate_selected_case,
             layout_cases,
+            // After the row, because it blends in from where the row just put the
+            // case: the two never argue about where it started.
+            layout_detail_case,
             // After the row has been laid out, so the outline sits on where the
             // selected case has actually reached rather than where it is going.
             track_case_outline,
@@ -146,8 +163,22 @@ pub(crate) fn main() {
             fade_hud,
             track_pointer,
             apply_action_row,
+            // After the row is painted, so the case the detail view is about keeps its
+            // own materials while every other one goes.
+            fade_detail,
             // After the row has been painted, and only when the device changes.
             update_prompts,
+        )
+            .chain(),
+    )
+    .add_systems(
+        Update,
+        (
+            // The panel: filled in from the selection, faded with the view, and lit
+            // while the pointer is on its button.
+            update_detail_panel,
+            fade_detail_panel,
+            detail_button,
             toggle_debug_overlay,
             update_debug_overlay,
             // The popups run last: the systems above read their numbers on the

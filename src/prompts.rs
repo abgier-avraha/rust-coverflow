@@ -166,6 +166,29 @@ pub(crate) fn prompt_path(device: InputDevice, action: usize) -> Option<String> 
     ))
 }
 
+/// Where the prompt for the input that *confirms* a selection lives.
+///
+/// This is the one the detail view's Play button shows: the input that picked the game
+/// out of the row is the input that starts it again. On the keyboard that is Enter; on
+/// a pad it is the bottom button, which is the one the action row's Play carries too,
+/// because it is the button a thumb reaches for either way. Pure, like `prompt_path`.
+pub(crate) fn confirm_prompt(device: InputDevice) -> Option<String> {
+    let file = match device {
+        InputDevice::Keyboard => "T_Enter_Key_White.png".to_string(),
+        pad => PAD_PROMPTS
+            .iter()
+            .find(|(family, _)| *family == pad)
+            .and_then(|(_, files)| files.first())?
+            .to_string(),
+    };
+
+    Some(format!(
+        "textures/input/{}/{}/{file}",
+        device.folder(),
+        device.style()
+    ))
+}
+
 /// Which family a pad belongs to, from what the OS says about it.
 ///
 /// The vendor IDs are the reliable part — Microsoft 0x045E, Sony 0x054C, Nintendo

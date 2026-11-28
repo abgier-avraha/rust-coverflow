@@ -5,6 +5,7 @@
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::*;
 
+use crate::detail::*;
 use crate::library::*;
 use crate::prompts::*;
 use crate::row::*;
@@ -307,8 +308,15 @@ pub(crate) fn action_row_input(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
+    detail: Res<DetailView>,
     mut row: ResMut<ActionRow>,
 ) {
+    // Faded out behind the detail view, so nothing in it answers: a hotkey pressed
+    // there belongs to the case on screen rather than to an invisible row.
+    if detail.is_open() {
+        return;
+    }
+
     // Count the flash down first, so a press from the previous frame is cleared.
     if let Some((_, left)) = &mut row.flash {
         *left -= time.delta_secs();
@@ -369,11 +377,14 @@ pub(crate) fn action_row_input(
 pub(crate) fn apply_action_row(
     row: Res<ActionRow>,
     pointer: Res<PointerOn>,
+    detail: Res<DetailView>,
     mut labels: Query<(&ActionLabel, &mut TextColor), Without<ActionLabelOutline>>,
     mut icons: Query<(&ActionIcon, &mut ImageNode), Without<ActionIconOutline>>,
     mut label_outlines: Query<(&ActionLabelOutline, &mut TextColor), Without<ActionLabel>>,
     mut icon_outlines: Query<(&ActionIconOutline, &mut ImageNode), Without<ActionIcon>>,
 ) {
+    // The row fades with everything else the detail view is not about.
+    let visible = 1.0 - ease(detail.progress());
     let look = |index: usize| -> ItemLook {
         let pressed = pointer.pressed == Some(index)
             || row
@@ -385,16 +396,18 @@ pub(crate) fn apply_action_row(
     };
 
     for (label, mut text) in &mut labels {
-        text.0 = look(label.0).ink.into();
+        let ink = look(label.0).ink;
+        text.0 = ink.with_alpha(ink.alpha * visible).into();
     }
     for (icon, mut image) in &mut icons {
-        image.color = look(icon.0).ink.into();
+        let ink = look(icon.0).ink;
+        image.color = ink.with_alpha(ink.alpha * visible).into();
     }
     // The shadow copies are one colour in every state. A shadow that changed colour
     // when the pointer arrived would be a highlight, and its job is to hold the
     // words and the icons off the artwork rather than to say what is happening —
     // that is what the ink of the words themselves is for.
-    let shadow = SCRIM_INK.with_alpha(SCRIM_INK.alpha * TEXT_SHADOW_ALPHA);
+    let shadow = SCRIM_INK.with_alpha(SCRIM_INK.alpha * TEXT_SHADOW_ALPHA * visible);
     for (_, mut text) in &mut label_outlines {
         text.0 = shadow.into();
     }
@@ -407,6 +420,7 @@ pub(crate) fn apply_action_row(
 pub(crate) fn fade_hud(
     time: Res<Time>,
     switching: Res<ConsoleSwitch>,
+    detail: Res<DetailView>,
     mut fade: ResMut<HudFade>,
     mut texts: Query<(&HudInk, &mut TextColor), With<HudPart>>,
 ) {
@@ -422,7 +436,10 @@ pub(crate) fn fade_hud(
         // Each element's own alpha is scaled by the fade rather than replaced by
         // it: a soft shadow is drawn at a fraction of its ink's alpha, and setting
         // the alpha to the fade alone would bring it back at full strength and undo
-        // the softness the moment the card finished fading in.
-        colour.0 = ink.0.with_alpha(ink.0.alpha() * fade.0);
+        // the softness the moment the card finished fading in. The detail view's own
+        // progress scales it again, because the card is not what that screen is about.
+        colour.0 = ink
+            .0
+            .with_alpha(ink.0.alpha() * fade.0 * (1.0 - ease(detail.progress())));
     }
 }

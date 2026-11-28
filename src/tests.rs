@@ -7,12 +7,13 @@ use bevy::prelude::*;
 use bevy::render::mesh::{Indices, VertexAttributeValues};
 use bevy::render::alpha::AlphaMode;
 use bevy::render::render_resource::Face;
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 use std::path::{Path, PathBuf};
 
 use crate::backdrop::*;
 use crate::cli::*;
 use crate::debug::*;
+use crate::detail::*;
 use crate::gamecube::*;
 use crate::hud::*;
 use crate::input::*;
@@ -1324,3 +1325,144 @@ fn the_wheel_moves_one_case_per_notch() {
     assert_eq!(wheel_steps(&mut carried, f32::INFINITY), 0);
     assert_eq!(carried, 0.0);
 }
+
+// -------------------------------- the detail view --------------------------------
+
+/// The view's ease: it starts and ends still, and passes through the middle.
+#[test]
+fn the_detail_animation_eases_at_both_ends() {
+    assert_eq!(ease(0.0), 0.0);
+    assert_eq!(ease(1.0), 1.0);
+    assert_eq!(ease(0.5), 0.5);
+
+    // The first and last tenth of the move cover less ground than the middle tenth,
+    // which is what stops it starting and stopping with a jolt.
+    let first = ease(0.1) - ease(0.0);
+    let middle = ease(0.55) - ease(0.45);
+    let last = ease(1.0) - ease(0.9);
+    assert!(first < middle, "the move should start slowly: {first} vs {middle}");
+    assert!(last < middle, "and end slowly: {last} vs {middle}");
+
+    // Clamped, so a long frame cannot overshoot the ends.
+    assert_eq!(ease(-1.0), 0.0);
+    assert_eq!(ease(2.0), 1.0);
+}
+
+/// The case fills the left half of the frame and no more, at any window shape.
+#[test]
+fn the_brought_forward_case_keeps_to_the_left_half() {
+    for aspect in [16.0 / 9.0, 16.0 / 10.0, 4.0 / 3.0, 1.0, 0.8] {
+        let (translation, rotation, scale) = detail_pose(aspect, GAMECUBE_CASE);
+
+        // Straight on, less the little turn that shows the spine.
+        assert_eq!(rotation, Quat::from_rotation_y(DETAIL_YAW));
+
+        // Brought forward of the row, and standing on the same floor line: only X and
+        // Z have moved, so the case's reflection still meets its own foot.
+        let depth = CAMERA_Z - translation.z;
+        let foot = translation.y - 0.5 * scale.y * CASE_H;
+        assert!(
+            (foot - (FLOOR_Y + 0.015)).abs() < 1e-4,
+            "the case's foot is at {foot} at aspect {aspect}"
+        );
+        assert!(depth > 0.0, "the case must stand in front of the camera");
+
+        // Its width against the frame's: centred on the middle of the left half, and
+        // neither crossing the middle nor reaching the left edge.
+        let visible_height = 2.0 * depth * (CAMERA_FOV * 0.5).tan();
+        let visible_width = visible_height * aspect;
+        let half = 0.5 * scale.x * CASE_W / visible_width;
+        let centre = translation.x / visible_width + 0.5;
+        assert!(
+            centre - half > DETAIL_EDGE - 1e-3,
+            "at aspect {aspect} the case reaches the frame's edge: {}",
+            centre - half
+        );
+        assert!(
+            centre + half < 0.5,
+            "at aspect {aspect} the case crosses the middle: {}",
+            centre + half
+        );
+        assert!(
+            (centre - DETAIL_CENTRE).abs() < 1e-4,
+            "the case should sit on the middle of the left half, at {centre}"
+        );
+    }
+}
+
+/// A click lands on the case in front, whatever else covers the same point.
+#[test]
+fn a_click_picks_the_frontmost_case_under_it() {
+    let behind = CaseOnScreen {
+        index: 3,
+        centre: Vec2::new(100.0, 200.0),
+        half: Vec2::new(60.0, 90.0),
+        depth: 8.0,
+    };
+    let front = CaseOnScreen {
+        index: 4,
+        centre: Vec2::new(150.0, 210.0),
+        half: Vec2::new(60.0, 90.0),
+        depth: 5.0,
+    };
+
+    // Where they overlap, the nearer one is what a ray would hit.
+    assert_eq!(
+        case_at_cursor(Vec2::new(120.0, 205.0), &[behind, front]),
+        Some(4)
+    );
+    // Only the far one covers this point.
+    assert_eq!(
+        case_at_cursor(Vec2::new(60.0, 150.0), &[behind, front]),
+        Some(3)
+    );
+    // And off both, the background: a click there belongs to nothing.
+    assert_eq!(case_at_cursor(Vec2::new(600.0, 500.0), &[behind, front]), None);
+    assert_eq!(case_at_cursor(Vec2::new(0.0, 0.0), &[]), None);
+}
+
+/// The view opens, turns the case a whole way round, and shuts again.
+#[test]
+fn the_detail_view_opens_turns_and_shuts() {
+    let mut detail = DetailView::default();
+    assert_eq!(detail.progress(), 0.0);
+    assert!(!detail.is_open() && !detail.moving());
+
+    detail.open();
+    assert!(detail.moving() && detail.is_open());
+    assert_eq!(detail.progress(), 0.0, "it starts where it was");
+
+    for _ in 0..600 {
+        detail.advance(1.0 / 600.0);
+    }
+    assert_eq!(detail.phase, DetailPhase::Open);
+    assert_eq!(detail.progress(), 1.0);
+    assert!(!detail.moving());
+    // A whole turn by the end, so the case arrives the way up it started: anything
+    // else would leave it showing its back.
+    assert!(
+        (detail.spin() - TAU).abs() < 1e-4,
+        "the case should have turned once, by {}",
+        detail.spin()
+    );
+
+    // Shutting runs the same animation backwards, so the case unwinds rather than
+    // jumping back to where it stood.
+    detail.close();
+    assert!(detail.moving());
+    detail.advance(DETAIL_SECONDS * 0.5);
+    let half = detail.progress();
+    assert!(half > 0.0 && half < 1.0, "halfway out gave {half}");
+
+    // A click while it is on its way out turns it round again, from where it got to,
+    // rather than starting the whole move over.
+    detail.open();
+    assert!(detail.is_open());
+    assert!((detail.progress() - half).abs() < 1e-5);
+
+    for _ in 0..600 {
+        detail.advance(1.0 / 600.0);
+    }
+    assert_eq!(detail.phase, DetailPhase::Open);
+}
+
