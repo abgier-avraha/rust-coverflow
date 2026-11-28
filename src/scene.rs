@@ -78,23 +78,7 @@ pub(crate) fn setup(
             double_sided: true,
             ..default()
         });
-        // The reflection wears the same two materials with blending on: the fade
-        // itself is baked into the reflection's own meshes (see
-        // `gamecube::reflection_alpha`), so nothing else about them differs.
-        let mut plastic_reflection = materials.get(&plastic).cloned().unwrap_or_default();
-        plastic_reflection.alpha_mode = AlphaMode::Blend;
-        let plastic_reflection = materials.add(plastic_reflection);
-
-        let mut art_reflection = materials.get(&art_material).cloned().unwrap_or_default();
-        art_reflection.alpha_mode = AlphaMode::Blend;
-        let art_reflection = materials.add(art_reflection);
-
-        per_case.push(CaseMaterials {
-            plastic,
-            art: art_material,
-            plastic_reflection,
-            art_reflection,
-        });
+        per_case.push((plastic, art_material));
     }
 
     // Each case, and then its mirror image in the floor.
@@ -103,7 +87,7 @@ pub(crate) fn setup(
             spawn_case(
                 &mut commands,
                 &case,
-                &per_case[index],
+                per_case[index].clone(),
                 index,
                 game.title,
                 reflection,

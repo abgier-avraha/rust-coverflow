@@ -22,7 +22,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
-use bevy::render::mesh::{Indices, Mesh, PrimitiveTopology, VertexAttributeValues};
+use bevy::render::mesh::{Indices, Mesh, PrimitiveTopology};
 
 /// Case body size. GameCube inserts are 135 x 190 mm and the shell is 14 mm
 /// thick.
@@ -388,74 +388,19 @@ pub struct CaseMeshes {
     /// One printed sleeve per game, in the same order as the library, because
     /// [`WrapUv`] is baked into the mesh's UVs.
     pub art: Vec<Handle<Mesh>>,
-    /// The same two meshes with the reflection's fade in their vertex colours,
-    /// for the mirrored copy. Separate handles because the fade lives in the
-    /// mesh: sharing one with the case would fade the case too.
-    pub reflection_shell: Handle<Mesh>,
-    pub reflection_art: Vec<Handle<Mesh>>,
 }
 
 impl CaseMeshes {
     /// `wrap_uvs` holds the panel boundaries for each game's sleeve.
     pub fn build(meshes: &mut Assets<Mesh>, wrap_uvs: &[WrapUv]) -> Self {
-        let shell = build_shell();
-        let art: Vec<Mesh> = wrap_uvs.iter().map(|uv| build_art(*uv)).collect();
-
         Self {
-            reflection_shell: meshes.add(faded(&shell)),
-            reflection_art: art.iter().map(|mesh| meshes.add(faded(mesh))).collect(),
-            shell: meshes.add(shell),
-            art: art.into_iter().map(|mesh| meshes.add(mesh)).collect(),
+            shell: meshes.add(build_shell()),
+            art: wrap_uvs
+                .iter()
+                .map(|uv| meshes.add(build_art(*uv)))
+                .collect(),
         }
     }
-}
-
-/// How much of a case's floor reflection shows where it meets the case, at the
-/// floor line.
-///
-/// The reflection is the whole case again, mirrored, and a copy of the artwork
-/// running unbroken under the row competes with the artwork itself: it reads as a
-/// second row of cases standing upside down rather than as a floor. Nearly opaque
-/// where it starts, so the sleeve is recognisably in it, and gone by its far end,
-/// so the row is not doubled.
-pub(crate) const REFLECTION_NEAR: f32 = 0.80;
-/// How much shows at the far end of a reflection: nothing at all.
-pub(crate) const REFLECTION_FAR: f32 = 0.0;
-
-/// How much of a reflection shows at `local_y`, a height in the case's own frame.
-///
-/// The mirror is what puts a case's *bottom* against the floor and its top at the
-/// far end of the reflection, so the ramp runs the other way up the geometry:
-/// full at the bottom edge, nothing at the top. Clamped, because the chamfer on
-/// the shell reaches a hair past the case's own height. Pure, so the ramp can be
-/// checked without a floor to look at.
-pub(crate) fn reflection_alpha(local_y: f32) -> f32 {
-    let up = (local_y / CASE_H + 0.5).clamp(0.0, 1.0);
-    REFLECTION_NEAR + (REFLECTION_FAR - REFLECTION_NEAR) * up
-}
-
-/// A copy of a mesh with [`reflection_alpha`] baked into its vertex colours.
-///
-/// A vertex colour is the one place this fade can live without a second shader:
-/// `StandardMaterial` takes a mesh's colour as its base colour, alpha included,
-/// so a mesh whose vertices carry alpha fades under blending on its own. The
-/// alternatives are a gradient texture, which the sleeve's UVs have no room for
-/// because they are full of artwork, and a custom material, which would have to
-/// reimplement the lighting the cases are already getting.
-fn faded(mesh: &Mesh) -> Mesh {
-    let mut faded = mesh.clone();
-
-    if let Some(VertexAttributeValues::Float32x3(positions)) =
-        faded.attribute(Mesh::ATTRIBUTE_POSITION)
-    {
-        let colours: Vec<[f32; 4]> = positions
-            .iter()
-            .map(|position| [1.0, 1.0, 1.0, reflection_alpha(position[1])])
-            .collect();
-        faded.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
-    }
-
-    faded
 }
 
 #[cfg(test)]

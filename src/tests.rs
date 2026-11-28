@@ -394,44 +394,6 @@ fn the_wave_is_measured_in_the_viewport_not_in_a_fixed_resolution() {
 }
 
 #[test]
-fn the_reflection_fades_from_the_floor_line_to_nothing() {
-    // The mirror is what puts a case's *bottom* against the floor, so the ramp
-    // runs the other way up the geometry: full at the bottom edge, nothing at the
-    // top, and the top of the case is the far end of its reflection.
-    let bottom = reflection_alpha(-CASE_H * 0.5);
-    let middle = reflection_alpha(0.0);
-    let top = reflection_alpha(CASE_H * 0.5);
-
-    assert!((bottom - REFLECTION_NEAR).abs() < 1e-5, "got {bottom}");
-    assert!((top - REFLECTION_FAR).abs() < 1e-5, "got {top}");
-    assert!(bottom > middle && middle > top, "the ramp runs backwards");
-
-    // Clamped where the chamfer reaches past the case's own height, rather than
-    // going negative or over the top.
-    assert!((reflection_alpha(-CASE_H) - REFLECTION_NEAR).abs() < 1e-5);
-    assert!(reflection_alpha(CASE_H * 2.0).abs() < 1e-5);
-}
-
-#[test]
-fn only_the_reflection_meshes_carry_the_fade() {
-    // The fade lives in the mesh's vertex colours, so a case and its reflection
-    // need meshes of their own. Sharing one would fade the case too, which is the
-    // failure this is here to catch.
-    let mut meshes = Assets::<Mesh>::default();
-    let cases = CaseMeshes::build(&mut meshes, &[]);
-    let faded = |handle: &Handle<Mesh>| {
-        meshes
-            .get(handle)
-            .expect("the mesh")
-            .attribute(Mesh::ATTRIBUTE_COLOR)
-            .is_some()
-    };
-
-    assert!(!faded(&cases.shell), "the case's own shell is faded");
-    assert!(faded(&cases.reflection_shell), "the reflection is not");
-}
-
-#[test]
 fn a_pad_is_recognised_from_what_the_os_hands_over() {
     // Vendor IDs first: they are the part that does not depend on how a driver
     // spells its own name.

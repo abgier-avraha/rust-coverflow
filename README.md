@@ -186,16 +186,14 @@ The look follows `concept-art/1.png`:
   while the tilt and roll are negated, so a case leaning back in the floor leans
   forward, and one turned sideways stays turned that way. This is far cheaper and
   more predictable than screen-space reflections, and it needs no environment
-  map. Each reflection fades as it goes: 0.80 of the case where it meets the
-  floor, nothing at all by its far end. The fade is baked into the reflection's
-  own meshes as a vertex colour (`reflection_alpha`) — `StandardMaterial` takes a
-  mesh's colour as its base colour, alpha included, so a vertex colour is the one
-  place a gradient can live without a second shader — and that is why a case and
-  its reflection have meshes of their own: sharing one would fade the case too.
-  Measured down the middle of the frame, the reflection reads at 38% of the
-  case's brightness where it starts, 26% at 90 px along and 16% at 290 px, where
-  it has gone. The sheet over it is why the numbers are not 80%: the reflection
-  is at 0.80, and the floor's own film sits over that.
+  map.
+  The copies are opaque, and share the case's own materials. A faded reflection
+  was tried and taken back out: a fade needs alpha blending, and a blended mirror
+  draws *both* faces of the mirrored box, so the front sleeve, the back sleeve and
+  the inside of the case all land on screen together, which reads as a case turned
+  inside out rather than as a reflection. Opaque, the nearest surface wins and it
+  reads as a floor. Because the floor is a copy of geometry, it reflects the cases
+  and nothing else: the wave behind them does not appear in it.
 * **Backdrop** — the wave, in `assets/shaders/wave_backdrop.wgsl`: seven ribbons,
   each a sine line lit on one side of itself and fading away on the other, in the
   spirit of the PS5's. It is painted in *screen* space, from the viewport Bevy
@@ -571,12 +569,11 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 50 tests: geometry, coverflow layout and how much of it fits,
+cargo test-host   # 48 tests: geometry, coverflow layout and how much of it fits,
                   #            how much of it the camera can see, the action row's
                   #            four states and its focus order, the scrim, the
                   #            icons, drag and stick maths, frame-rate
-                  #            independence, asset lookup, the wave's shader, the
-                  #            reflection's fade and which meshes carry it, which
+                  #            independence, asset lookup, the wave's shader, which
                   #            family a pad is and that all twenty prompts exist
 cargo lint        # clippy against the Windows target, and it is expected to be clean
 cargo fmt
