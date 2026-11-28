@@ -139,11 +139,17 @@ pub(crate) fn spawn_library(
             base_color: Color::srgb(0.22, 0.23, 0.26),
             perceptual_roughness: 0.18,
             reflectance: 0.7,
-            // BRANCH EXPERIMENT: blended, so the cases can fade. See the note on the art
-            // material below for what this costs.
+            // Blended so a console switch can fade the row — and nothing else changed.
+            //
+            // Every earlier attempt also changed the *culling*, and that is what killed
+            // the textures: the sleeve came out as its own base colour, white, because
+            // the culling took the face the artwork is on. Culling is not needed for a
+            // blend here: the floor reflections are a mirrored copy of these same
+            // materials, drawing their artwork correctly with `double_sided` and no
+            // culling at all.
             alpha_mode: AlphaMode::Blend,
-            cull_mode: Some(Face::Back),
-            double_sided: false,
+            cull_mode: None,
+            double_sided: true,
             ..default()
         });
         // Every case carries its own scanned sleeve, printed paper: a low
