@@ -90,6 +90,9 @@ pub(crate) enum SwitchPhase {
     Settled,
     /// The row on screen is on its way up and out, this far through.
     Leaving(f32),
+    /// Nothing is on screen: the row has gone, and the next one has not started to
+    /// arrive. This far through the pause.
+    Holding(f32),
     /// The row that replaced it is on its way down, this far through.
     Arriving(f32),
 }
@@ -100,11 +103,14 @@ impl ConsoleSwitch {
         self.phase = SwitchPhase::Leaving(0.0);
     }
 
-    /// Whether the row on screen is the one on its way out. The HUD holds its card
-    /// back while this is true, so the words do not change over a row that is
-    /// still leaving.
+    /// Whether nothing should be on screen: the row on its way out, and the pause
+    /// afterwards. The HUD holds its card back while this is true, so the words do
+    /// not arrive over a row that has gone.
     pub(crate) fn leaving(&self) -> bool {
-        matches!(self.phase, SwitchPhase::Leaving(_))
+        matches!(
+            self.phase,
+            SwitchPhase::Leaving(_) | SwitchPhase::Holding(_)
+        )
     }
 
     /// Advance by one frame's time. Returns true on the frame the leaving phase
@@ -116,12 +122,23 @@ impl ConsoleSwitch {
             SwitchPhase::Settled => false,
             SwitchPhase::Leaving(done) => {
                 if done + step >= 1.0 {
-                    self.phase = SwitchPhase::Arriving(0.0);
+                    // Out of frame: the moment to swap the library over, and nothing
+                    // to see it happen through.
+                    self.phase = SwitchPhase::Holding(0.0);
                     true
                 } else {
                     self.phase = SwitchPhase::Leaving(done + step);
                     false
                 }
+            }
+            SwitchPhase::Holding(done) => {
+                let step = dt / CONSOLE_SWITCH_HOLD;
+                if done + step >= 1.0 {
+                    self.phase = SwitchPhase::Arriving(0.0);
+                } else {
+                    self.phase = SwitchPhase::Holding(done + step);
+                }
+                false
             }
             SwitchPhase::Arriving(done) => {
                 self.phase = if done + step >= 1.0 {
@@ -145,6 +162,9 @@ impl ConsoleSwitch {
         match self.phase {
             SwitchPhase::Settled => 1.0,
             SwitchPhase::Leaving(done) => 1.0 - done,
+            // Nothing is on screen through the pause, and the row that arrives comes
+            // up from nothing.
+            SwitchPhase::Holding(_) => 0.0,
             SwitchPhase::Arriving(done) => done,
         }
     }
@@ -159,6 +179,9 @@ impl ConsoleSwitch {
         match self.phase {
             SwitchPhase::Settled => 0.0,
             SwitchPhase::Leaving(done) => done * CONSOLE_SWITCH_LIFT,
+            // Held clear of the frame through the pause, which is the whole point of
+            // the pause: the library is swapped while nothing can be seen.
+            SwitchPhase::Holding(_) => CONSOLE_SWITCH_LIFT,
             SwitchPhase::Arriving(done) => (1.0 - done) * CONSOLE_SWITCH_LIFT,
         }
     }

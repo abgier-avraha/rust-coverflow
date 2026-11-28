@@ -87,11 +87,25 @@ pub(crate) const PS2_CASE: CaseSpec = CaseSpec {
     spine: CASE_D,
 };
 
-/// How far the row moves, in metres, on the way in or out during a console
-/// switch: the incoming row starts this far above its place and the outgoing one
-/// ends this far below its own. About a case and a half, so the row is clear of
-/// the frame's own edge by the time the switch is over.
-pub(crate) const CONSOLE_SWITCH_LIFT: f32 = 2.6;
+/// How far the row moves, in metres, on the way in or out during a console switch.
+///
+/// It has to *clear the frame*, because the library is swapped between the two
+/// moves: if any of the row is still on screen when that happens, the swap shows as
+/// the row jumping sideways, since the two consoles' selections are at different
+/// places in their arcs.
+///
+/// Measured off a 1280x720 frame: a 1.9 m case covers 0.383 of the frame's height,
+/// so the frame is about 4.96 m tall where the row stands, and the foot of a case
+/// sits 0.587 of the way down it — 2.91 m above the frame's top edge. This is that
+/// with a margin, and it is why the number is not smaller.
+pub(crate) const CONSOLE_SWITCH_LIFT: f32 = 3.4;
+
+/// How long a switch holds between its two moves, in seconds.
+///
+/// The row is out of frame for all of it, so this is the moment the library is
+/// swapped with nothing to see: it makes a switch read as one row leaving and
+/// another arriving rather than as one movement with a jump hidden inside it.
+pub(crate) const CONSOLE_SWITCH_HOLD: f32 = 0.1;
 
 /// How long each half of a console switch takes, in seconds: a tenth of a second
 /// for the row on screen to travel up and out, and a tenth for the row that

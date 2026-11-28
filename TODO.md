@@ -78,11 +78,17 @@ keep their order — this is the thing that makes them worth doing.
       and reads it back on the way in, so a console returns to the game you were on,
       clamped to the library it actually has. A console being shown for the first
       time starts on the first game in its list.
-      The transition has two 100 ms phases: the row on screen travels
+      The transition has three parts of 100 ms each: the row on screen travels
       `CONSOLE_SWITCH_LIFT` straight up and out of the frame while its *reflections*
-      fade out, then the row for the new console is built, comes down that same
-      distance and its reflections fade in, with the HUD's card held hidden through
-      the first phase.
+      fade out, then it holds — nothing on screen, which is where the library is
+      swapped — and then the new row comes down that same distance and its
+      reflections fade in, with the HUD's card held hidden through the first two.
+      `CONSOLE_SWITCH_LIFT` is not a round number on purpose: the row has to *clear*
+      the frame, or the swap shows as the cases jumping sideways, since the two
+      consoles' selections sit at different places in their arcs. Measured, a case
+      covers 0.383 of the frame height at 1.9 m, so the frame is 4.96 m tall at the
+      row's depth and its foot is 2.91 m below the top edge — the lift is that plus a
+      margin.
       **The cases themselves do not fade, deliberately, for now.** A fade needs
       alpha, and the case materials are opaque for a reason: blending a closed box
       draws its far faces through its near ones. Alpha-to-coverage was tried — the

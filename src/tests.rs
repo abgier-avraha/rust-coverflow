@@ -540,12 +540,26 @@ fn a_switch_fades_the_row_out_and_the_next_one_in() {
     );
 
     // The frame the leaving phase ends is the one the row is rebuilt on, and the new
-    // one starts invisible so it can fade in.
+    // one starts invisible.
     assert!(switching.advance(CONSOLE_SWITCH_SECONDS * 0.5));
     assert_eq!(switching.row_alpha(), 0.0);
 
+    // Then it holds: the library swapped, nothing on screen either side of it.
+    switching.advance(CONSOLE_SWITCH_HOLD * 0.5);
+    assert_eq!(switching.row_alpha(), 0.0);
+    assert_eq!(
+        switching.lift(),
+        CONSOLE_SWITCH_LIFT,
+        "the pause has to be spent clear of the frame, or the swap shows"
+    );
+
+    // And then the new row comes down.
+    switching.advance(CONSOLE_SWITCH_HOLD);
+    assert!(switching.row_alpha() < 0.5, "{}", switching.row_alpha());
+
     switching.advance(CONSOLE_SWITCH_SECONDS);
     assert_eq!(switching.row_alpha(), 1.0);
+    assert_eq!(switching.lift(), 0.0);
 }
 
 #[test]
