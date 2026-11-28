@@ -89,29 +89,24 @@ pub(crate) const PS2_CASE: CaseSpec = CaseSpec {
 
 /// How far the row moves, in metres, on the way in or out during a console switch.
 ///
-/// This has to clear the frame, and cannot be halved until the row can fade: the
-/// library is swapped at the deepest point of the move, and anything still on screen
-/// then shows the swap as the cases jumping sideways. Measured off a 1280x720 frame: a
-/// 1.9 m case covers 0.383 of the frame's height, so the frame is 4.96 m tall where the
-/// row stands and the foot of a case is 2.91 m below its top edge — this is that plus a
-/// margin. Halving it is the first thing to do once the fade works.
-pub(crate) const CONSOLE_SWITCH_LIFT: f32 = 3.4;
+/// Half of what the distance used to have to be: the whole row fades to nothing, so
+/// the lift only has to take it clear of the middle of the frame rather than off it.
+/// This was 3.4 while the cases could not be blended and the distance had to carry
+/// them all the way out of shot before the swap.
+pub(crate) const CONSOLE_SWITCH_LIFT: f32 = 1.7;
 
-/// How long each of a switch's three parts takes, in seconds: the row travelling up
-/// and out, a pause with nothing on screen, and the next row coming down.
+/// How long each of a switch's three parts takes, in seconds: the row fading out and
+/// rising, a pause with nothing on screen, and the next row falling and fading in.
 ///
-/// As slow as this can be while the row still clears the frame in time. Slower was
-/// wanted, and this is nearly three times slower than it started: what is left of the
-/// speed is the distance the lift has to cover, and that comes down as soon as a
-/// working fade does.
-pub(crate) const CONSOLE_SWITCH_SECONDS: f32 = 0.28;
+/// Halved, on the branch: 0.14 s a part, with the pause below it.
+pub(crate) const CONSOLE_SWITCH_SECONDS: f32 = 0.14;
 
 /// How long a switch holds between its two moves, in seconds.
 ///
 /// Nothing is on screen for all of it: the row has faded, and the pause is where the
 /// library — the cases, the selection, the badge and the card's words — changes
 /// hands, with nothing to see it happen through.
-pub(crate) const CONSOLE_SWITCH_HOLD: f32 = 0.1;
+pub(crate) const CONSOLE_SWITCH_HOLD: f32 = 0.05;
 
 // How long each part of a console switch takes is with the switch's other numbers,
 // below `CONSOLE_SWITCH_LIFT`.
@@ -318,25 +313,30 @@ fn build_shell() -> Mesh {
     // are the edges of the chamfer, so each face is the case size less the
     // bevel — exactly what the sleeve covers.
     let spec = [(-hd, b), (-hd + b, 0.0), (hd - b, 0.0), (hd, b)];
+    let ring_at = |(z, inset): (f32, f32)| -> Vec<Vec3> {
+        outline(CASE_W, CASE_H, CORNER_R, inset)
+            .into_iter()
+            .map(|p| Vec3::new(p.x, p.y, z))
+            .collect()
+    };
 
     let mut builder = Builder::default();
-    let rings: Vec<Vec<u32>> = spec
-        .iter()
-        .map(|&(z, inset)| {
-            let points: Vec<Vec3> = outline(CASE_W, CASE_H, CORNER_R, inset)
-                .into_iter()
-                .map(|p| Vec3::new(p.x, p.y, z))
-                .collect();
-            builder.ring(&points)
-        })
-        .collect();
+    let rings: Vec<Vec<u32>> = spec.iter().map(|&s| builder.ring(&ring_at(s))).collect();
 
     for pair in rings.windows(2) {
         builder.loft(&pair[0], &pair[1]);
     }
-    let last = rings.len() - 1;
-    builder.cap(&rings[0], Vec3::new(0.0, 0.0, -hd), false);
-    builder.cap(&rings[last], Vec3::new(0.0, 0.0, hd), true);
+
+    // Each face is closed with a ring of its own, not the loft's outer one. Sharing it
+    // averages the face's normal with the chamfer's, and that average tilts diagonally
+    // at the corners of the cap's fan — so a highlight crossing the front of a case
+    // shades as four wedges meeting in the middle, which is the triangulation showing
+    // through. With a copy, every vertex of the face points squarely along Z and the
+    // face is flat, while the chamfer and the walls keep the smooth shading they had.
+    let back = builder.ring(&ring_at(spec[0]));
+    builder.cap(&back, Vec3::new(0.0, 0.0, -hd), false);
+    let front = builder.ring(&ring_at(spec[3]));
+    builder.cap(&front, Vec3::new(0.0, 0.0, hd), true);
 
     builder.build()
 }
@@ -480,10 +480,16 @@ impl CaseMeshes {
         let art: Vec<Mesh> = wrap_uvs.iter().map(|uv| build_art(*uv)).collect();
 
         Self {
-            reflection_shell: meshes.add(faded(&shell)),
-            reflection_art: art.iter().map(|mesh| meshes.add(faded(mesh))).collect(),
+            reflection_shell: meshes.add(vertex_coloured(&shell, reflection_alpha)),
+            reflection_art: art
+                .iter()
+                .map(|mesh| meshes.add(vertex_coloured(mesh, reflection_alpha)))
+                .collect(),
             shell: meshes.add(shell),
-            art: art.into_iter().map(|mesh| meshes.add(mesh)).collect(),
+            art: art
+                .into_iter()
+                .map(|mesh| meshes.add(vertex_coloured(&mesh, |_| 1.0)))
+                .collect(),
         }
     }
 }
@@ -510,28 +516,35 @@ pub(crate) fn reflection_alpha(local_y: f32) -> f32 {
     REFLECTION_NEAR + (REFLECTION_FAR - REFLECTION_NEAR) * up
 }
 
-/// A copy of a mesh with [`reflection_alpha`] baked into its vertex colours.
+/// A copy of a mesh with vertex colours built from its position: `alpha` takes a
+/// vertex's local height and returns the opacity to paint it with.
 ///
-/// A vertex colour is the one place this fade can live without a second shader:
-/// `StandardMaterial` takes a mesh's colour as its base colour, alpha included, so
-/// a mesh whose vertices carry alpha fades on its own. The alternatives are a
-/// gradient texture, which the sleeve's UVs have no room for because they are full
-/// of artwork, and a custom material, which would have to reimplement the lighting
-/// the cases are already getting.
-fn faded(mesh: &Mesh) -> Mesh {
-    let mut faded = mesh.clone();
+/// A vertex colour is the one place the reflection's fade can live without a second
+/// shader: `StandardMaterial` takes a mesh's colour as its base colour, alpha
+/// included, so a mesh whose vertices carry alpha fades on its own. The alternatives
+/// are a gradient texture, which the sleeve's UVs have no room for because they are
+/// full of artwork, and a custom material, which would have to reimplement the
+/// lighting the cases are already getting.
+///
+/// The case's own sleeve mesh is run through this too, with a constant 1.0 — white and
+/// fully opaque, which is what it would look like with no vertex colours at all. That
+/// is deliberate: the reflection's sleeve draws its artwork while blended and the
+/// case's does not, and this attribute was the only structural difference left
+/// between the two meshes. Same geometry, same UVs, same texture, same alpha mode.
+fn vertex_coloured(mesh: &Mesh, alpha: impl Fn(f32) -> f32) -> Mesh {
+    let mut coloured = mesh.clone();
 
     if let Some(VertexAttributeValues::Float32x3(positions)) =
-        faded.attribute(Mesh::ATTRIBUTE_POSITION)
+        coloured.attribute(Mesh::ATTRIBUTE_POSITION)
     {
         let colours: Vec<[f32; 4]> = positions
             .iter()
-            .map(|position| [1.0, 1.0, 1.0, reflection_alpha(position[1])])
+            .map(|position| [1.0, 1.0, 1.0, alpha(position[1])])
             .collect();
-        faded.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+        coloured.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
     }
 
-    faded
+    coloured
 }
 
 #[cfg(test)]
@@ -702,6 +715,52 @@ mod tests {
         );
     }
 
+    /// The plastic's flat faces are flat-*shaded*: their ring is a copy of the loft's
+    /// rather than shared with it. Shared, the face's normal is averaged with the
+    /// chamfer's, and that average tilts diagonally at the corners of the cap's fan — so
+    /// a highlight crossing the front of a case shades as four wedges meeting in the
+    /// middle, which is the triangulation showing through.
+    #[test]
+    fn the_plastic_faces_are_shaded_flat() {
+        let mesh = build_shell();
+        let points = positions(&mesh);
+        let directions = normals(&mesh);
+        let front = CASE_D * 0.5;
+
+        // The loft's four rings, then a ring and a centre for each face.
+        assert_eq!(
+            points.len(),
+            4 * OUTLINE_POINTS + 2 * (OUTLINE_POINTS + 1),
+            "each face should close on a ring of its own"
+        );
+
+        // The front face's own ring, which is the last one added.
+        let first = points.len() - OUTLINE_POINTS - 1;
+        for (i, normal) in directions[first..points.len() - 1].iter().enumerate() {
+            assert!(
+                (points[first + i][2] - front).abs() < 1e-6,
+                "the face's ring should lie on the face"
+            );
+            assert!(
+                normal[2] > 0.999,
+                "vertex {i} of the face faces {normal:?} instead of straight out"
+            );
+        }
+        assert!(
+            directions[points.len() - 1][2] > 0.999,
+            "the face's centre should point straight out too"
+        );
+
+        // The loft's own outer ring lies on the same plane and is *not* flat: it keeps
+        // the chamfer's tilt, which is what stops the chamfer reading as a crease.
+        assert!(
+            directions[3 * OUTLINE_POINTS..4 * OUTLINE_POINTS]
+                .iter()
+                .any(|normal| normal[2] < 0.99),
+            "the chamfer's ring should keep a normal of its own"
+        );
+    }
+
     #[test]
     fn meshes_are_well_formed() {
         for mesh in [build_shell(), build_art(WrapUv::FALLBACK)] {
@@ -718,6 +777,46 @@ mod tests {
             let indices = mesh.indices().expect("indexed mesh");
             assert_eq!(indices.len() % 3, 0, "triangles only");
             assert!(indices.iter().all(|i| i < vertex_count));
+        }
+    }
+
+    /// The sleeve's mesh is copied to gain its vertex colours, so everything the
+    /// artwork is made of — its geometry and the UVs that find the texture — has to
+    /// survive the copy untouched. The reflection's copy of the same mesh carries the
+    /// fade; the case's carries a flat white, so a case looks exactly as it did before
+    /// it had vertex colours at all.
+    #[test]
+    fn a_vertex_coloured_mesh_keeps_its_geometry_and_gains_an_alpha() {
+        let plain = build_art(WrapUv::FALLBACK);
+        let coloured = vertex_coloured(&plain, |_| 1.0);
+
+        assert_eq!(coloured.count_vertices(), plain.count_vertices());
+        assert_eq!(positions(&coloured), positions(&plain));
+        assert_eq!(normals(&coloured), normals(&plain));
+
+        let uvs = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(VertexAttributeValues::Float32x2(uvs)) => uvs.clone(),
+            other => panic!("unexpected uv data: {other:?}"),
+        };
+        assert_eq!(uvs(&coloured), uvs(&plain), "the artwork's UVs must survive");
+
+        match coloured.attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(VertexAttributeValues::Float32x4(colours)) => {
+                assert!(colours.iter().all(|colour| *colour == [1.0, 1.0, 1.0, 1.0]));
+            }
+            other => panic!("unexpected colour data: {other:?}"),
+        }
+
+        // And the reflection's copy is still the ramp it was: nearly full where it
+        // meets the floor line, nothing at the far end.
+        match vertex_coloured(&plain, reflection_alpha).attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(VertexAttributeValues::Float32x4(colours)) => {
+                let lowest = colours.iter().map(|c| c[3]).fold(f32::MAX, f32::min);
+                let highest = colours.iter().map(|c| c[3]).fold(f32::MIN, f32::max);
+                assert!(lowest < 0.05, "the far end must fade out, got {lowest}");
+                assert!(highest > 0.75, "the near end must nearly show, got {highest}");
+            }
+            other => panic!("unexpected colour data: {other:?}"),
         }
     }
 }

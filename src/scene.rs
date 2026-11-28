@@ -35,8 +35,13 @@ pub(crate) struct FadedInk {
     pub(crate) handle: Handle<StandardMaterial>,
     /// The opacity the material was built with, as a fraction of full.
     pub(crate) ink: f32,
-    /// The glow it was built with, at full strength.
-    pub(crate) glow: LinearRgba,
+    /// The glow it was built with, at full strength — or `None` for a material whose
+    /// emissive is not the fade's to write.
+    ///
+    /// The cases need the `None`. Their sleeve's emissive carries the selection's lift,
+    /// written by `layout_cases`; scaling it to nothing here would erase that lift every
+    /// time a switch touched the row.
+    pub(crate) glow: Option<LinearRgba>,
 }
 
 /// The materials a row is drawn with, and their own opacity before a switch scales
@@ -90,7 +95,9 @@ pub(crate) fn fade_row(
             // accent in their emissive, so scaling their alpha alone did nothing
             // visible and the stroke hung there at full brightness over a row that had
             // already gone.
-            material.emissive = entry.glow * alpha;
+            if let Some(glow) = entry.glow {
+                material.emissive = glow * alpha;
+            }
         }
     }
 }
@@ -138,19 +145,16 @@ pub(crate) fn spawn_library(
             base_color: Color::srgb(0.22, 0.23, 0.26),
             perceptual_roughness: 0.18,
             reflectance: 0.7,
-            // Double sided, and opaque.
+            // Blended so a switch can fade the whole row, and culled to its outside.
             //
-            // `Blend` with the back faces culled was tried twice more, with the sorting
-            // given a great deal of thought the second time: the casing is verified to
-            // be wound outward (see `every_face_of_a_case_is_wound_outward`) and the
-            // `depth_bias` values were reduced from a metre to two centimetres, since
-            // that number is added to the *sort key* and the key is a distance in
-            // metres. The settled frame still came out 43% different from the same frame
-            // opaque, with a case-sized patch of it showing the backdrop — a hole, not a
-            // sorting shimmer — so the cause is something else about blending a case,
-            // and it needs someone who can watch the two frames side by side.
-            cull_mode: None,
-            double_sided: true,
+            // Culling is what makes the blend legal: a blend writes no depth, so without
+            // it the inside of the shell is drawn over the sleeve it wraps. The floor
+            // reflections have always been culled for this reason, and at `Face::Front`
+            // because mirroring reverses their winding. A case is not mirrored, so this
+            // is `Back`.
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: Some(Face::Back),
+            double_sided: false,
             ..default()
         });
         // Every case carries its own scanned sleeve, printed paper: a low
@@ -161,8 +165,27 @@ pub(crate) fn spawn_library(
             base_color_texture: Some(load_art(asset_server, &sleeve_asset(library, game))),
             perceptual_roughness: 0.68,
             reflectance: 0.12,
-            cull_mode: None,
+            // Blended, so the sleeve fades with the row, and not culled: it is a set of
+            // panels lying on the case's faces rather than a closed box, and
+            // `double_sided` is what gives the panels facing away the right lighting.
+            //
+            // This is the material that used to lose its artwork when blended — it
+            // rendered as its own base colour, white, under every culling setting. The
+            // reflection's copy of the same mesh, blended from the same texture, had
+            // always drawn its artwork, and the one structural difference between the two
+            // meshes was that the reflection's carried vertex colours. Both carry them
+            // now (`vertex_coloured`), same geometry and same UVs.
+            alpha_mode: AlphaMode::Blend,
             double_sided: true,
+            // The tie-breaker with the shell it shares a translation with, and its sign
+            // matters: the transparent phase sorts on view-space Z, which is *negative*
+            // in front of the camera, and the smallest value is drawn first. A positive
+            // bias therefore brings the sleeve nearer and draws it *after* the shell,
+            // which is what puts the artwork on top. A negative one — this was -0.02, and
+            // -1.0 before that — pushed the sleeve behind the shell, and the shell's
+            // blend painted over the artwork. While the cases were opaque, depth writes
+            // hid the mistake.
+            depth_bias: 0.02,
             ..default()
         });
         // The reflection's pair differ from those two in how they take
@@ -180,11 +203,10 @@ pub(crate) fn spawn_library(
         let mut art_reflection = materials.get(&art_material).cloned().unwrap_or_default();
         art_reflection.alpha_mode = AlphaMode::Blend;
         art_reflection.cull_mode = Some(Face::Front);
-        // Bevy sorts the transparent phase by the entity's translation, and a
-        // case's sleeve and shell are children of the same parent, so they tie and
-        // the blend order flickers. One unit of bias pins it, which is the smallest
-        // difference the depth buffer can hold.
-        art_reflection.depth_bias = -1.0;
+        // Bevy sorts the transparent phase by view-space Z, and a case's sleeve and
+        // shell are children of the same parent, so they tie. A positive bias is what
+        // draws the sleeve after its shell — see the note on the case's own sleeve.
+        art_reflection.depth_bias = 0.02;
         let art_reflection = materials.add(art_reflection);
 
         per_case.push(CaseMaterials {
@@ -195,21 +217,23 @@ pub(crate) fn spawn_library(
         });
     }
 
-    // What the fade covers: the floor reflections, which are drawn with `Blend`
-    // already, and the outline's layers, with the fades they were built with so the
-    // stroke keeps its ramp as the row goes. The cases are not in here: they are
-    // opaque, and every attempt to make them otherwise has ended in a hole in the row.
+    // Every material the row is drawn with, so the whole row can fade — the cases, and
+    // the reflections, which carry the fade in their vertex colours as well so a fading
+    // case has a fading image of itself in the floor.
     let mut inks: Vec<FadedInk> = Vec::new();
     for case_materials in &per_case {
         for handle in [
+            &case_materials.plastic,
+            &case_materials.art,
             &case_materials.plastic_reflection,
             &case_materials.art_reflection,
         ] {
             inks.push(FadedInk {
                 handle: handle.clone(),
                 ink: 1.0,
-                // The reflections do not light themselves: their glow is nothing.
-                glow: LinearRgba::BLACK,
+                // Nothing here lights itself. The reflections are dark, and the case's
+                // sleeve carries the selection's lift, which is not the fade's to write.
+                glow: None,
             });
         }
     }
@@ -235,17 +259,23 @@ pub(crate) fn spawn_library(
     // grown by its share of the outline's width with its front faces culled, so
     // only the rim poking past the case survives. `track_case_outline` moves them
     // onto whichever case is selected, so the rims follow its silhouette as it is
-    // turned. The four layers share a translation, so Bevy's sort ties them: a
-    // bias that grows with how far out a layer reaches puts the widest first,
-    // which is the order `outline_coverage` assumes.
+    // turned. The four layers share a translation, so Bevy's sort ties them: the
+    // bias below grows more negative with how far out a layer reaches, which puts
+    // the widest first — the order `outline_coverage` assumes.
     for layer in OUTLINE_LAYERS {
         let mut material = outline_material(layer.fade);
-        material.depth_bias = layer.of * 4.0;
+        // Negative, so the widest layer is the *farthest* in the sort and is drawn
+        // first, with each narrower layer painting over it. The sign matters for the same
+        // reason it does on the sleeve: view-space Z is negative in front of the camera
+        // and the smallest value is drawn first, so a positive bias puts a layer in front
+        // of the case. That was invisible while the cases were opaque — depth hid it —
+        // and it is what painted the selected case white the moment they were blended.
+        material.depth_bias = -layer.of * 0.02;
         let material = materials.add(material);
         inks.push(FadedInk {
             handle: material.clone(),
             ink: layer.fade,
-            glow: OUTLINE_EMISSIVE,
+            glow: Some(OUTLINE_EMISSIVE),
         });
         commands.spawn((
             Mesh3d(case.shell.clone()),
@@ -572,6 +602,10 @@ pub(crate) fn setup(
             ..default()
         },
         Bloom::NATURAL,
+        // The sample count, which in Bevy 0.15 is a *component on the camera* rather
+        // than a resource: 4x, which is the default made explicit. The blended cases and
+        // reflections need it — a blend without MSAA keeps a hard, aliased edge.
+        Msaa::Sample4,
         // Level, looking straight down -Z. Level is what puts the floor line at
         // the height `CAMERA_Y` was solved for; tilting the camera would move it.
         Transform::from_xyz(0.0, CAMERA_Y, CAMERA_Z),
