@@ -84,6 +84,13 @@ keep their order — this is the thing that makes them worth doing.
       case out by index, and rebuilding needs neither — only `setup` and
       `switch_console` know which console is on screen. It costs a few milliseconds
       and a handful of orphaned assets per switch.
+      **One thing to fix**: on the test machine a console switch fires about six
+      seconds after startup with nobody near the keyboard, and the log that records
+      it shows why — `gilrs` logs "No mapping found for UUID
+      00000000-0000-0000-0000-000000000000" and falls back to a default mapping,
+      under which that pad's triggers read as pressed. A switch per pad
+      initialising is harmless but wrong, and the guard wants to be either a short
+      settle after a pad is seen or a check that the pad is one we recognise.
       This is the first thing that needs a *console* above the game list: a
       `Console` resource with a name, an accent, a logo and a library of its own,
       with `GAMES`, `CASE_COUNT` and `SLEEVE_DIR` read through it rather than
