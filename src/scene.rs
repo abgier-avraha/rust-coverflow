@@ -138,18 +138,11 @@ pub(crate) fn spawn_library(
             base_color: Color::srgb(0.22, 0.23, 0.26),
             perceptual_roughness: 0.18,
             reflectance: 0.7,
-            // Blended so a console switch can fade the row, and culled to its outside.
-            //
-            // A blend does not write depth, so without culling the *interior* of the
-            // shell is drawn over what is inside it — and the sleeve lives inside the
-            // shell, so it was being covered by the case's own back wall. That is why
-            // the sleeves came out white (drawn, untextured) or grey (not drawn). An
-            // opaque shell hides this, because it writes depth and the far wall fails
-            // the test; blending it took that away. The floor reflections have always
-            // been culled for this exact reason, and they still draw their artwork.
-            alpha_mode: AlphaMode::Blend,
-            cull_mode: Some(Face::Back),
-            double_sided: false,
+            // Opaque, and it has to be. Every attempt to blend the case body lost the
+            // sleeve's artwork — see the note on the art material below. An opaque shell
+            // writes depth, which is what keeps its own far wall behind the sleeve it
+            // wraps.
+            double_sided: true,
             ..default()
         });
         // Every case carries its own scanned sleeve, printed paper: a low
@@ -209,13 +202,13 @@ pub(crate) fn spawn_library(
         });
     }
 
-    // BRANCH EXPERIMENT: every material the row is drawn with, so the whole row can
-    // fade — cases included.
+    // What a switch fades: the reflections, which carry the fade in their vertex
+    // colours, and the outline, which carries its glow in its emissive. The cases are
+    // opaque and deliberately absent — a blended case loses its sleeve's artwork, so
+    // the row leaves the frame instead, which needs the full lift.
     let mut inks: Vec<FadedInk> = Vec::new();
     for case_materials in &per_case {
         for handle in [
-            &case_materials.plastic,
-            &case_materials.art,
             &case_materials.plastic_reflection,
             &case_materials.art_reflection,
         ] {
