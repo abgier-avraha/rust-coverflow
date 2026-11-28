@@ -357,6 +357,7 @@ pub(crate) fn layout_detail_case(
     detail: Res<DetailView>,
     console: Res<CurrentConsole>,
     selection: Res<Selection>,
+    cover: Res<CoverRotation>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut cases: Query<(&CaseItem, &RowPose, &mut Transform)>,
 ) {
@@ -368,7 +369,11 @@ pub(crate) fn layout_detail_case(
         return;
     };
     let aspect = window.width() / window.height().max(1.0);
-    let (translation, rotation, scale) = detail_pose(aspect, console.console().case);
+    let (translation, pose_rotation, scale) = detail_pose(aspect, console.console().case);
+    // Whatever the hand has done to it comes along: the case can be turned to read its
+    // back while it is forward, exactly as it can in the row, and the drag and the stick
+    // are not held back while the details are open.
+    let rotation = cover.rotation() * pose_rotation;
     let eased = ease(progress);
     // The turn, applied after the blend. Slerping towards a rotation a whole turn away
     // would travel the short way round and lose it, so it is a rotation of its own.
@@ -645,7 +650,9 @@ pub(crate) fn spawn_detail_panel(mut commands: Commands, asset_server: Res<Asset
                         PlayLabel,
                     ));
                     // The prompt for the input that picked the game out of the row:
-                    // the same one starts it again from here.
+                    // the same one starts it again from here. Its size follows the
+                    // device — the keyboard's Space cap is the tall one — and
+                    // `update_prompts` keeps both up to date if a pad is picked up.
                     button.spawn((
                         ImageNode {
                             image: asset_server.load(
@@ -654,8 +661,8 @@ pub(crate) fn spawn_detail_panel(mut commands: Commands, asset_server: Res<Asset
                             ..default()
                         },
                         Node {
-                            width: Val::Px(PROMPT_SIZE),
-                            height: Val::Px(PROMPT_SIZE),
+                            width: Val::Px(prompt_size(InputDevice::default(), 0).x),
+                            height: Val::Px(prompt_size(InputDevice::default(), 0).y),
                             ..default()
                         },
                         PlayPrompt,

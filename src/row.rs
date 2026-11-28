@@ -7,7 +7,6 @@ use bevy::prelude::*;
 use std::f32::consts::PI;
 
 use crate::gamecube::*;
-use crate::detail::*;
 use crate::input::*;
 use crate::library::*;
 use crate::popup::*;
@@ -459,7 +458,6 @@ pub(crate) fn rotate_selected_case(
     buttons: Res<ButtonInput<MouseButton>>,
     mut motion: EventReader<CursorMoved>,
     selection: Res<Selection>,
-    detail: Res<DetailView>,
     mut cover: ResMut<CoverRotation>,
 ) {
     // Selecting another case puts the cover back the way it was.
@@ -467,11 +465,9 @@ pub(crate) fn rotate_selected_case(
         cover.reset();
     }
 
-    // While the details are open the case's pose belongs to the animation, and a drag
-    // would fight it. The turn that was there is kept, and comes back on the way out.
-    if detail.progress() > 0.0 {
-        return;
-    }
+    // The drag keeps working while the details are open: the case is yours to handle
+    // there too, and the detail view's pose is built on top of whatever this leaves —
+    // see `layout_detail_case`.
 
     // Follow the cursor every frame, dragging or not, so the first frame of a
     // drag measures movement from where the cursor actually is.

@@ -193,9 +193,6 @@ pub(crate) fn gamepad_input(
     mut repeat: Local<ScrollRepeat>,
 ) {
     // Held still while the detail view is up, for the same reason the keys are.
-    if detail.is_open() {
-        return;
-    }
     let Some(pad) = gamepads.iter().next() else {
         return;
     };
@@ -239,11 +236,12 @@ pub(crate) fn gamepad_input(
     let held = if held == 0 { stick } else { held };
     step += held_scroll_steps(&mut repeat, held, time.delta_secs());
 
-    if step != 0 {
+    // The library is the row's to scroll while the details are shut. With them open the
+    // stick and the d-pad still turn the case — a case that is forward is yours to
+    // handle — but stepping is held: the row is not on screen to show it.
+    if step != 0 && !detail.is_open() {
         selection.index = stepped_index(selection.index, step, console.console().count());
     }
-
-    // The right stick turns the case continuously, in radians per second.
     let (yaw, pitch) = stick_turn(
         pad.get(GamepadAxis::RightStickX).unwrap_or(0.0),
         pad.get(GamepadAxis::RightStickY).unwrap_or(0.0),

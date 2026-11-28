@@ -18,6 +18,7 @@ use bevy::input::gamepad::{
 use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseWheel};
 use bevy::prelude::*;
 
+use crate::detail::*;
 use crate::hud::*;
 use crate::theme::*;
 
@@ -191,6 +192,27 @@ pub(crate) fn confirm_prompt(device: InputDevice) -> Option<String> {
         device.folder(),
         device.style()
     ))
+}
+
+/// How much taller than a letter key's prompt the Space cap is drawn.
+///
+/// A Space cap is a wide, short key, and it is drawn inside the same square as the
+/// letter keys — so most of its square is empty and its cap comes out smaller than the
+/// letters beside it. Half again as tall brings its cap up to their height.
+pub(crate) const PROMPT_TALL_SCALE: f32 = 1.5;
+
+/// How big an action's prompt is drawn, in pixels.
+///
+/// The keyboard's Space is the tall one; every other prompt — the keyboard's letters and
+/// every pad button — is the square the set is drawn at. Pure, so the sizes can be
+/// checked without a window or a device.
+pub(crate) fn prompt_size(device: InputDevice, action: usize) -> Vec2 {
+    let tall = device == InputDevice::Keyboard && KEYS.get(action) == Some(&KeyCode::Space);
+    Vec2::splat(if tall {
+        PROMPT_SIZE * PROMPT_TALL_SCALE
+    } else {
+        PROMPT_SIZE
+    })
 }
 
 /// Which family a pad belongs to, from what the OS says about it.
@@ -368,16 +390,31 @@ pub(crate) fn track_input_device(
 pub(crate) fn update_prompts(
     state: Res<InputDeviceState>,
     asset_server: Res<AssetServer>,
-    mut prompts: Query<(&ActionPrompt, &mut ImageNode)>,
+    mut prompts: Query<(&ActionPrompt, &mut ImageNode, &mut Node), Without<PlayPrompt>>,
+    mut play: Query<(&mut ImageNode, &mut Node), (With<PlayPrompt>, Without<ActionPrompt>)>,
 ) {
     if !state.is_changed() {
         return;
     }
 
-    for (prompt, mut image) in &mut prompts {
+    for (prompt, mut image, mut node) in &mut prompts {
         let Some(path) = prompt_path(state.device, prompt.0) else {
             continue;
         };
         image.image = asset_server.load(path);
+        // The size comes with the picture: the keyboard's Space cap is drawn half again
+        // as tall as its letters, and a pad's buttons are all the same square.
+        let size = prompt_size(state.device, prompt.0);
+        node.width = Val::Px(size.x);
+        node.height = Val::Px(size.y);
+    }
+
+    // The detail view's Play button wears the prompt for whatever confirms a selection,
+    // which is a different key per device, so it follows this too.
+    for (mut image, mut node) in &mut play {
+        image.image = asset_server.load(confirm_prompt(state.device).unwrap_or_default());
+        let size = prompt_size(state.device, 0);
+        node.width = Val::Px(size.x);
+        node.height = Val::Px(size.y);
     }
 }

@@ -720,9 +720,10 @@ pub(crate) fn setup(
             // 208 + 7.5 + 1 + 7.5 = 224 px, or 0.175 of the frame at 1280 — the row
             // is 880 px of the 1280 wide.
             const ITEM_WIDTH: f32 = 208.0;
-            // Tall enough for the icon box rather than for the words: the row's
-            // height is the icons' to set, and they are 36 px with the outline.
-            const ITEM_HEIGHT: f32 = 38.0;
+            // Tall enough for the tallest prompt rather than for the words: the row's
+            // height is the icons' to set, and the keyboard's Space cap — which is what
+            // Play wears — is drawn half again as tall as the letters.
+            const ITEM_HEIGHT: f32 = 48.0;
             const ITEM_GAP: f32 = 7.5;
             const LABEL_SIZE: f32 = 14.0;
             const SEPARATOR_WIDTH: f32 = 1.0;
@@ -787,8 +788,12 @@ pub(crate) fn setup(
                                     ..default()
                                 },
                                 Node {
-                                    width: Val::Px(PROMPT_SIZE),
-                                    height: Val::Px(PROMPT_SIZE),
+                                    width: Val::Px(
+                                        prompt_size(InputDevice::default(), index).x,
+                                    ),
+                                    height: Val::Px(
+                                        prompt_size(InputDevice::default(), index).y,
+                                    ),
                                     ..default()
                                 },
                                 ActionPrompt(index),

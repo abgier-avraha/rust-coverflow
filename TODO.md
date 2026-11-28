@@ -205,6 +205,16 @@ keep their order — this is the thing that makes them worth doing.
       The flip is its own animation rather than more `CoverRotation`, as the note above
       intended, and the hand-turned yaw is kept and comes back on the way out.
 
+- [ ] **(M)** The brought-forward case turns by hand, like the one in the row.
+      A drag, or the right stick, turns it where it stands — the same `CoverRotation`
+      and the same limits as the row's — and its floor reflection turns with it. The
+      turn is kept when the view shuts.
+- [ ] **(M)** Step through the library from the detail view.
+      Left/right and A/D, the wheel, the d-pad and the stick move to the next game
+      without shutting the view, and the change is a swipe rather than a cut: the game
+      coming in slides in from the side it is coming from and fades up while the one
+      going out slides the other way and fades out, both moving at once. The panel's
+      words change with them.
 - [x] **(M)** Hotkeys on the action row, and the right prompt for the device.
       Done as `src/prompts.rs`: P, I, S and F on the keyboard, the four face
       buttons on a pad, each drawn as a prompt to the left of its icon out of

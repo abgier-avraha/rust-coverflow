@@ -1421,6 +1421,36 @@ fn a_click_picks_the_frontmost_case_under_it() {
     assert_eq!(case_at_cursor(Vec2::new(0.0, 0.0), &[]), None);
 }
 
+/// The Space cap is drawn half again as tall as the letters, and only on the keyboard.
+#[test]
+fn the_space_cap_is_drawn_taller_than_the_letters() {
+    // Play wears Space on the keyboard, so it is the tall one; the letters beside it are
+    // the square the set is cut at.
+    assert_eq!(
+        prompt_size(InputDevice::Keyboard, 0),
+        Vec2::splat(PROMPT_SIZE * PROMPT_TALL_SCALE)
+    );
+    for action in 1..KEYS.len() {
+        assert_eq!(
+            prompt_size(InputDevice::Keyboard, action),
+            Vec2::splat(PROMPT_SIZE)
+        );
+    }
+
+    // No pad has a space bar on it: every button is the same square, including the
+    // bottom one the detail view uses.
+    for device in [
+        InputDevice::Xbox,
+        InputDevice::PlayStation4,
+        InputDevice::PlayStation5,
+        InputDevice::Switch,
+    ] {
+        for action in 0..KEYS.len() {
+            assert_eq!(prompt_size(device, action), Vec2::splat(PROMPT_SIZE));
+        }
+    }
+}
+
 /// The case's turn is a whole number of turns, so it arrives the way up it started.
 #[test]
 fn the_detail_turn_ends_where_it_started() {
