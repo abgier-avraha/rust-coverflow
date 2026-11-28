@@ -1,14 +1,15 @@
-The platform logo in this folder is the console's own mark — the Nintendo GameCube
-lockup, its cube symbol with the NINTENDO and GAMECUBE wordmark set beside it — and
-is a trademark of the console's manufacturer rather than an asset covered by this
-project's licence.
+The platform logos in this folder are the consoles' own marks — the Nintendo
+GameCube lockup, its cube symbol with the NINTENDO and GAMECUBE wordmark set beside
+it, and the PlayStation 2 wordmark — and are trademarks of the consoles'
+manufacturers rather than assets covered by this project's licence.
 
-It is committed so that a clone draws the badge it is meant to draw, and it is used
-only to say which console's games are on the shelf. Replace it with your own
-artwork, or drop the file and point `PLATFORM_LOGO` elsewhere, before distributing a
-build.
+They are committed so that a clone draws the badges it is meant to draw, and they
+are used only to say which console's games are on the shelf. Replace them with your
+own artwork, or drop the files and give a console no badge, before distributing a
+build: a console with no badge draws its name instead.
 
-The file is 478 x 105 px with the mark on transparency, and `theme.rs` gives the
-badge a box of that ratio: a test reads the width and height out of this file's PNG
-header and fails if the two no longer match, which is what a stretched logo would
-look like from the code's side.
+Both files are the mark on transparency, and `library.rs` gives each badge a box of
+its own file's proportions — the GameCube's 478 x 105, the PlayStation 2's
+1781 x 164, which is far too wide to draw at the same height. A test reads the width
+and height out of each file's PNG header and fails if the two no longer match, which
+is what a stretched logo would look like from the code's side.

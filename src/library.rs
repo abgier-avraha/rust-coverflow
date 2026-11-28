@@ -174,6 +174,44 @@ pub(crate) fn sleeve_uv_path(root: &Path, console: &Console, game: &Game) -> Pat
         .join(SLEEVE_UV_FILE)
 }
 
+/// A console's badge: the artwork, and the box it is drawn in.
+///
+/// The box is the file's own aspect ratio, because a picture drawn into a box of
+/// the wrong shape comes out stretched — not an error anywhere, just a logo that
+/// looks wrong. A test reads each file's dimensions out of its PNG header and holds
+/// the pair together.
+pub(crate) struct Badge {
+    pub(crate) path: &'static str,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+/// The GameCube's badge: the cube mark with NINTENDO and GAMECUBE set beside it,
+/// 478 x 105.
+///
+/// The height is the badge's own. The ink of the two-line text badge this replaced
+/// measured 37 px of a 1280x720 frame, and the mark fills the height of the lockup,
+/// so 37 puts the badge at x 0.035-0.166 and y 0.063-0.113 of the frame against the
+/// concept art's badge at 0.04-0.16, 0.05-0.10.
+pub(crate) const GAMECUBE_BADGE: Badge = Badge {
+    path: "textures/platforms/gc.png",
+    width: 168.0,
+    height: 37.0,
+};
+
+/// The PlayStation 2's badge: the PS2 wordmark, 1781 x 164.
+///
+/// Deliberately not as tall as the GameCube's badge. That one is a mark and a
+/// wordmark set together into a near-square block; this is one long word, and sized
+/// to the same height it would reach a third of the way across the frame. At 24 px
+/// the letters themselves come out within a pixel or two of the GameCube's own
+/// wordmark, and the badge keeps something like a corner's proportions.
+pub(crate) const PS2_BADGE: Badge = Badge {
+    path: "textures/platforms/ps2.png",
+    width: 261.0,
+    height: 24.0,
+};
+
 /// One console the launcher can show: its library, where its artwork lives, and
 /// how its case is printed.
 ///
@@ -187,8 +225,8 @@ pub(crate) struct Console {
     pub(crate) name: &'static str,
     /// Folder under `assets/textures/` holding one `wrap.jpg` per game.
     pub(crate) sleeve_dir: &'static str,
-    /// The badge's artwork, or `None` to draw the console's name as text.
-    pub(crate) logo: Option<&'static str>,
+    /// The badge to draw, or `None` to draw the console's name as text.
+    pub(crate) badge: Option<Badge>,
     /// What the console's case is printed as.
     pub(crate) case: CaseSpec,
     pub(crate) games: &'static [Game],
@@ -218,7 +256,7 @@ pub(crate) const CONSOLES: [Console; 2] = [
         slug: "gamecube",
         name: "GameCube",
         sleeve_dir: SLEEVE_DIR,
-        logo: Some(PLATFORM_LOGO),
+        badge: Some(GAMECUBE_BADGE),
         case: GAMECUBE_CASE,
         games: &GAMES,
     },
@@ -226,8 +264,7 @@ pub(crate) const CONSOLES: [Console; 2] = [
         slug: "ps2",
         name: "PlayStation 2",
         sleeve_dir: "textures/ps2",
-        // No badge artwork for it yet: the badge falls back to the name.
-        logo: None,
+        badge: Some(PS2_BADGE),
         case: PS2_CASE,
         games: &PS2_GAMES,
     },

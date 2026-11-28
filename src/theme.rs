@@ -290,30 +290,13 @@ pub(crate) const BADGE_PADDING: f32 = 14.0;
 /// Where the first line of interface text starts, measured from the frame edge.
 pub(crate) const HUD_TEXT_INSET: f32 = HUD_MARGIN + BADGE_PADDING;
 
-/// The console's logo, drawn in the top-left badge in place of its name.
-///
-/// One file per console under `assets/textures/platforms/`, named for the
-/// console: `gc` for the GameCube. The badge draws the whole lockup rather than
-/// putting a logo beside a name, because the file already has the mark and the
-/// wordmark set together the way the console's own branding does.
-pub(crate) const PLATFORM_LOGO: &str = "textures/platforms/gc.png";
+/// The badge's box for each console lives with the console, in `library`, where the
+/// file it names does: the two have to agree, and a test holds them to it.
 
-/// The badge's logo box, in pixels. The file is 478 x 105, or 4.55 : 1.
-///
-/// The height is the one that matters, and it is the badge's own: the ink of the
-/// two-line text badge this replaces measured 37 px of a 1280x720 frame, and the
-/// mark fills the full height of the lockup, so 37 puts the badge at x 0.035-0.166
-/// and y 0.063-0.113 of the frame against the concept art's badge at 0.04-0.16,
-/// 0.05-0.10. The width is that aspect ratio worked out once, and a test holds
-/// the pair to the file's own numbers: a picture drawn into a box of the wrong
-/// shape is stretched, and a stretched logo is not an error anywhere.
-pub(crate) const BADGE_LOGO_HEIGHT: f32 = 37.0;
-pub(crate) const BADGE_LOGO_WIDTH: f32 = 168.0;
-
-/// What the fallback badge — the console's name, where there is no logo — is set
-/// in. The logo art fills a box `BADGE_LOGO_HEIGHT` tall; the name is set to suit
-/// a single line in the same footprint, so the badge is the same size whichever
-/// console is showing.
+/// What the fallback badge — the console's name, where a console has no artwork of
+/// its own — is set in. It is about the size a one-line badge wants, so a console
+/// without a logo still reads as a badge rather than as a line of text that happens
+/// to be in the corner.
 pub(crate) const BADGE_NAME_SIZE: f32 = 24.0;
 /// Colour of the scrim behind the title card, and so the darkest ground any of
 /// the interface's ink sits on. Named, because the contrast checks are made

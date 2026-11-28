@@ -204,15 +204,15 @@ pub(crate) fn switch_console(
 }
 
 
-/// The platform badge, top-left: the console's own logo, or its name where there
-/// is no artwork for one — the PlayStation 2 has no logo file in the repository,
-/// and a badge that says "PlayStation 2" in the menu typeface is worth more than
-/// one pointing at a missing image.
+/// The platform badge, top-left: the console's own artwork, or its name where a
+/// console has none. No panel behind it: the interface in concept-art/1.png sits
+/// almost directly on the backdrop, and the badge's own pixels measure about
+/// (204, 213, 245) with no fill behind them to speak of.
 ///
-/// No panel behind it: the interface in concept-art/1.png sits almost directly on
-/// the backdrop, and the badge's own pixels measure about (204, 213, 245) with no
-/// fill behind them to speak of. It sits at `HUD_TEXT_INSET` rather than at the
-/// margin, which is what puts it on the same line as the counter opposite.
+/// One node, rebuilt when the console changes — which is also why the badge's box
+/// comes from the console rather than from a constant here: the two artwork files
+/// are different shapes, one a near-square mark-and-wordmark and the other a long
+/// wordmark, and each has to keep its own.
 pub(crate) fn spawn_badge(
     commands: &mut Commands,
     asset_server: &AssetServer,
@@ -230,20 +230,24 @@ pub(crate) fn spawn_badge(
             },
             OfConsole(console),
         ))
-        .with_children(|badge| match library.logo {
-            Some(path) => {
+        .with_children(|badge| match library.badge {
+            Some(Badge {
+                path,
+                width,
+                height,
+            }) => {
                 badge.spawn((
                     ImageNode {
                         // Linear filtering and mipmaps, through the same loader the
-                        // sleeves use: the logo is a 478 px picture drawn at 168,
-                        // and the default nearest filter would make its edges crawl
-                        // as the row moves under it.
+                        // sleeves use: these are 478 and 1781 px pictures drawn at
+                        // 168 and 261, and the default nearest filter would make
+                        // their edges crawl as the row moves under them.
                         image: load_art(asset_server, path),
                         ..default()
                     },
                     Node {
-                        width: Val::Px(BADGE_LOGO_WIDTH),
-                        height: Val::Px(BADGE_LOGO_HEIGHT),
+                        width: Val::Px(width),
+                        height: Val::Px(height),
                         ..default()
                     },
                 ));

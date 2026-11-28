@@ -523,34 +523,43 @@ fn a_console_switch_wraps_round_both_ends() {
 }
 
 #[test]
-fn the_platform_logo_is_drawn_in_a_box_of_its_own_shape() {
-    // The badge gives the logo a width and a height, and a picture drawn into a box
-    // of the wrong shape comes out stretched — which is not an error anywhere, just
-    // a logo that looks wrong, and the sort of thing that survives a review. The
-    // file's own size is read out of its PNG header, where a width and a height sit
-    // as two big-endian u32s at byte 16, so the two can be held to each other
-    // without pulling in a decoder.
+fn every_platform_logo_is_drawn_in_a_box_of_its_own_shape() {
+    // A badge gives its logo a width and a height, and a picture drawn into a box
+    // of the wrong shape comes out stretched — not an error anywhere, just a logo
+    // that looks wrong, and the sort of thing that survives a review. Each file's
+    // own size is read out of its PNG header, where a width and a height sit as two
+    // big-endian u32s at byte 16, so the two can be held together without pulling in
+    // a decoder.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let path = root.join(PLATFORM_LOGO);
-    assert!(path.is_file(), "the platform logo is missing: {PLATFORM_LOGO}");
 
-    let bytes = std::fs::read(&path).expect("the platform logo should be readable");
-    assert_eq!(
-        &bytes[..8],
-        b"\x89PNG\r\n\x1a\n",
-        "{PLATFORM_LOGO} is not a PNG"
-    );
-    let file_width = u32::from_be_bytes(bytes[16..20].try_into().unwrap()) as f32;
-    let file_height = u32::from_be_bytes(bytes[20..24].try_into().unwrap()) as f32;
+    for console in &CONSOLES {
+        let Some(Badge {
+            path,
+            width,
+            height,
+        }) = console.badge
+        else {
+            // A console with no artwork draws its name instead, and there is no file
+            // for that to have to match.
+            continue;
+        };
+        let file = root.join(path);
+        assert!(file.is_file(), "{}'s badge is missing: {path}", console.name);
 
-    let box_aspect = BADGE_LOGO_WIDTH / BADGE_LOGO_HEIGHT;
-    let file_aspect = file_width / file_height;
-    assert!(
-        (box_aspect / file_aspect - 1.0).abs() < 0.01,
-        "the badge draws {PLATFORM_LOGO} in {BADGE_LOGO_WIDTH}x{BADGE_LOGO_HEIGHT} px, \
-         which is {box_aspect:.2}:1, but the file is {file_width}x{file_height}, which \
-         is {file_aspect:.2}:1 — it would come out stretched"
-    );
+        let bytes = std::fs::read(&file).expect("the badge should be readable");
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "{path} is not a PNG");
+        let file_width = u32::from_be_bytes(bytes[16..20].try_into().unwrap()) as f32;
+        let file_height = u32::from_be_bytes(bytes[20..24].try_into().unwrap()) as f32;
+
+        let box_aspect = width / height;
+        let file_aspect = file_width / file_height;
+        assert!(
+            (box_aspect / file_aspect - 1.0).abs() < 0.01,
+            "the badge draws {path} in {width}x{height} px, which is {box_aspect:.2}:1, \
+             but the file is {file_width}x{file_height}, which is {file_aspect:.2}:1 — \
+             it would come out stretched"
+        );
+    }
 }
 
 #[test]

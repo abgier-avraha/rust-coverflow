@@ -274,10 +274,11 @@ The look follows `concept-art/1.png`:
   panels barely visible so it reads as light on the backdrop rather than as a row
   of boxes. F3 drops a debug readout in underneath, in monospace.
 * **HUD** — the platform's own logo top-left, one file per console under
-  `assets/textures/platforms/`, or its name in the menu typeface where there is no
-  artwork for it; the PlayStation 2 has none in the repository, and a badge that
-  says "PlayStation 2" is worth more than one pointing at a missing image. Then
-  `n / 12` top-right and a centred title
+  `assets/textures/platforms/`, each drawn in a box of its own file's proportions:
+  the GameCube's badge is a mark and a wordmark set together in a near-square
+  block, the PlayStation 2's is one long wordmark, and they are not the same shape.
+  A console with no artwork of its own gets its name in the menu typeface instead.
+  Then `n / 12` top-right and a centred title
   card with the game title, its genre/players/year (the `meta` field of each
   `Game`) and the four actions in a row beneath it. Every dynamic piece goes
   through the `HudPart` enum, so one system updates all of it.
@@ -513,11 +514,11 @@ They **are committed**, deliberately: a clone has nothing to render without them
 and the web demo has nothing to serve. Replace them with your own scans, or a
 properly licensed source, before distributing anything.
 
-The console's logo in `assets/textures/platforms/` is the same kind of thing: it is
-Nintendo's mark, committed so that the badge has something to draw, and used only to
-identify whose games are on the shelf. It is not covered by the project's own
-licence — see the note in that folder — and a build that would rather not carry it
-can drop the file and point `PLATFORM_LOGO` at its own artwork.
+The platform logos in `assets/textures/platforms/` are the same kind of thing: they
+are the consoles' own marks, committed so that the badge has something to draw, and
+used only to say whose games are on the shelf. They are not covered by the project's
+own licence — see the note in that folder — and a build that would rather not carry
+them can drop the files and give the console no badge, which draws its name instead.
 
 ```bash
 ./scripts/fetch_test_art.sh        # downloads and composes all twelve sleeves
