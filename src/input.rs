@@ -1,0 +1,294 @@
+//! Keyboard, mouse, wheel and gamepad, and what they do to the row.
+//!
+//! Split out of `main.rs`, which is app wiring and nothing else.
+
+use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
+use bevy::input::mouse::MouseWheel;
+use bevy::prelude::*;
+use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
+
+use crate::hud::*;
+use crate::row::*;
+use crate::theme::*;
+
+/// A direction being held, and how long it has been held for.
+///
+/// Arrow keys, A/D, the d-pad and the left stick all scroll, and all of them
+/// should speed up while they are held rather than moving one case per press.
+/// One of these per input, so a keyboard and a pad cannot interfere with each
+/// other's timers.
+#[derive(Resource, Default)]
+pub(crate) struct ScrollRepeat {
+    /// Which way it is being held: -1, 0 or 1.
+    pub(crate) direction: i32,
+    /// How long it has been held, in seconds.
+    pub(crate) held: f32,
+    /// Steps earned but not yet taken, so the ramp is smooth rather than
+    /// rounding down to nothing on a long frame and jumping on the next.
+    pub(crate) carried: f32,
+}
+
+/// How many steps a second a held direction moves, `held` seconds in.
+///
+/// Nothing at all for the first [`SCROLL_DELAY`], then a rate that climbs from
+/// [`SCROLL_START_RATE`] to [`SCROLL_MAX_RATE`] over [`SCROLL_RAMP`] seconds.
+/// Pure, so the shape of the ramp can be tested without a keyboard.
+pub(crate) fn held_scroll_rate(held: f32) -> f32 {
+    if held < SCROLL_DELAY {
+        return 0.0;
+    }
+    let climb = ((held - SCROLL_DELAY) / SCROLL_RAMP).clamp(0.0, 1.0);
+    SCROLL_START_RATE + (SCROLL_MAX_RATE - SCROLL_START_RATE) * climb
+}
+
+/// One frame of a held direction: the steps to move, and which way round.
+///
+/// The delay and the ramp are the whole point: a tap moves one case because the
+/// rate is zero for the first [`SCROLL_DELAY`] seconds, and a hold crosses the
+/// library because the rate climbs. Pure but for its own state, so a held key
+/// can be simulated a frame at a time in a test.
+pub(crate) fn held_scroll_steps(state: &mut ScrollRepeat, wanted: i32, dt: f32) -> i32 {
+    if wanted == 0 {
+        *state = ScrollRepeat::default();
+        return 0;
+    }
+    if wanted != state.direction {
+        // Turning round starts the delay again, and drops the part of a step
+        // owed the other way rather than spending it in the new direction.
+        state.direction = wanted;
+        state.held = 0.0;
+        state.carried = 0.0;
+    }
+    state.held += dt;
+
+    state.carried += held_scroll_rate(state.held) * dt;
+    let steps = state.carried.floor();
+    state.carried -= steps;
+    steps as i32 * wanted
+}
+
+/// One frame of wheel movement: how many cases the selection should move.
+///
+/// A positive delta is the wheel turning up, which goes back through the
+/// library, so the steps come out negative — the same way the left arrow key
+/// works. The fraction of a notch is kept, so a touchpad's smaller deltas add up
+/// rather than being discarded one at a time.
+pub(crate) fn wheel_steps(carried: &mut f32, delta: f32) -> i32 {
+    if !delta.is_finite() {
+        return 0;
+    }
+    *carried += delta;
+
+    let steps = ((*carried / WHEEL_STEP).trunc() as i32).clamp(-WHEEL_MAX_STEPS, WHEEL_MAX_STEPS);
+    *carried -= steps as f32 * WHEEL_STEP;
+    // A flick that hit the cap must not leave the rest of itself banked up, or
+    // the row would carry on moving after the wheel had stopped.
+    if steps.abs() == WHEEL_MAX_STEPS {
+        *carried = 0.0;
+    }
+    -steps
+}
+
+/// Which way the scroll keys are being held: -1, 0 or 1. Both at once is
+/// nothing, rather than whichever happens to be tested first.
+pub(crate) fn held_key_direction(keys: &ButtonInput<KeyCode>) -> i32 {
+    let left = keys.pressed(KeyCode::ArrowLeft) || keys.pressed(KeyCode::KeyA);
+    let right = keys.pressed(KeyCode::ArrowRight) || keys.pressed(KeyCode::KeyD);
+    match (left, right) {
+        (true, false) => -1,
+        (false, true) => 1,
+        _ => 0,
+    }
+}
+
+/// Horizontal scrolling: the arrow keys or A/D, the mouse wheel, and a direction
+/// held down long enough to speed up.
+pub(crate) fn scroll_input(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut wheel: EventReader<MouseWheel>,
+    mut repeat: ResMut<ScrollRepeat>,
+    mut carried: Local<f32>,
+    mut selection: ResMut<Selection>,
+) {
+    let mut delta: i32 = 0;
+
+    // A tap moves exactly one case, on the frame it is pressed, rather than
+    // waiting out the repeat's delay.
+    if keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::KeyD) {
+        delta += 1;
+    }
+    if keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA) {
+        delta -= 1;
+    }
+    delta += held_scroll_steps(&mut repeat, held_key_direction(&keys), time.delta_secs());
+
+    // The wheel scrolls the library too: up goes back through it, which is what
+    // a wheel up does in every list anyone has ever used.
+    for event in wheel.read() {
+        delta += wheel_steps(&mut carried, event.y);
+    }
+
+    if delta != 0 {
+        selection.index = stepped_index(selection.index, delta, CASE_COUNT);
+    }
+}
+
+/// F11 toggles borderless fullscreen.
+///
+/// Borderless rather than exclusive: it is instant, it does not change display
+/// mode, and the window can be sized back exactly. The windowed size is
+/// remembered on the way out, because leaving fullscreen otherwise leaves the
+/// window the size of the monitor.
+pub(crate) fn toggle_fullscreen(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut windowed_size: Local<Option<Vec2>>,
+) {
+    if !keys.just_pressed(KeyCode::F11) {
+        return;
+    }
+    let Ok(mut window) = windows.get_single_mut() else {
+        return;
+    };
+
+    match window.mode {
+        WindowMode::Windowed => {
+            *windowed_size = Some(window.resolution.size());
+            window.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
+        }
+        _ => {
+            window.mode = WindowMode::Windowed;
+            if let Some(size) = *windowed_size {
+                window.resolution.set(size.x, size.y);
+            }
+        }
+    }
+}
+
+/// Gamepad input: the d-pad and left stick scroll the library, the right stick
+/// turns the selected case.
+///
+/// The first connected pad wins — merging two players into one coverflow has no
+/// sensible meaning.
+pub(crate) fn gamepad_input(
+    time: Res<Time>,
+    gamepads: Query<&Gamepad>,
+    row: Res<ActionRow>,
+    mut selection: ResMut<Selection>,
+    mut cover: ResMut<CoverRotation>,
+    mut pushed: Local<i32>,
+    mut repeat: Local<ScrollRepeat>,
+) {
+    let Some(pad) = gamepads.iter().next() else {
+        return;
+    };
+
+    // One step per push, like the arrow keys, so a flick of the stick moves one
+    // case rather than slipping past the one that was wanted. Holding it is a
+    // different matter, and is handled with the d-pad below.
+    let stick = stick_direction(
+        pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0),
+        STICK_DEADZONE,
+    );
+    let mut step = 0;
+    if stick != 0 && stick != *pushed {
+        step += stick;
+    }
+    *pushed = stick;
+
+    // The d-pad scrolls the library, unless the action row has the focus — then
+    // left and right move between the items instead, so one control does not do
+    // two things at once. The left stick always scrolls.
+    let mut held = 0;
+    if !row.engaged {
+        if pad.just_pressed(GamepadButton::DPadRight) {
+            step += 1;
+        }
+        if pad.just_pressed(GamepadButton::DPadLeft) {
+            step -= 1;
+        }
+        held = match (
+            pad.pressed(GamepadButton::DPadLeft),
+            pad.pressed(GamepadButton::DPadRight),
+        ) {
+            (true, false) => -1,
+            (false, true) => 1,
+            _ => 0,
+        };
+    }
+    // Either control, held, speeds up exactly as a held arrow key does — the
+    // same delay and the same ramp, through the same function. A stick that has
+    // not been pushed past the deadzone counts for nothing.
+    let held = if held == 0 { stick } else { held };
+    step += held_scroll_steps(&mut repeat, held, time.delta_secs());
+
+    if step != 0 {
+        selection.index = stepped_index(selection.index, step, CASE_COUNT);
+    }
+
+    // The right stick turns the case continuously, in radians per second.
+    let (yaw, pitch) = stick_turn(
+        pad.get(GamepadAxis::RightStickX).unwrap_or(0.0),
+        pad.get(GamepadAxis::RightStickY).unwrap_or(0.0),
+        time.delta_secs(),
+    );
+    cover.turn_by(yaw, pitch);
+}
+
+/// A stick axis with its centre slop removed.
+///
+/// The leftover travel is rescaled, so the response still starts from zero:
+/// without that the case would jump into motion the moment the stick left the
+/// deadzone.
+pub(crate) fn stick_axis(value: f32, deadzone: f32) -> f32 {
+    let magnitude = value.abs();
+    if magnitude <= deadzone || deadzone >= 1.0 {
+        0.0
+    } else {
+        (magnitude - deadzone) / (1.0 - deadzone) * value.signum()
+    }
+}
+
+/// How far the right stick asks the selected case to turn this frame, in
+/// radians.
+///
+/// Y is negated so that pushing the stick up leans the case back, which is what
+/// dragging up does too. Pure, so both the direction and the deadzone can be
+/// tested without a gamepad to hand.
+pub(crate) fn stick_turn(x: f32, y: f32, dt: f32) -> (f32, f32) {
+    (
+        stick_axis(x, STICK_DEADZONE) * STICK_RATE * dt,
+        -stick_axis(y, STICK_DEADZONE) * STICK_RATE * dt,
+    )
+}
+
+/// Which way a stick is being pushed once it is past the deadzone: -1, 0 or 1.
+/// Pure, so the deadzone can be tested without a gamepad to hand.
+pub(crate) fn stick_direction(value: f32, deadzone: f32) -> i32 {
+    let pushed = stick_axis(value, deadzone);
+    if pushed > 0.0 {
+        1
+    } else if pushed < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+/// Frame-rate independent factor for easing towards a target.
+///
+/// Exponential decay composes: easing by `f(rate, dt / 2)` twice lands exactly
+/// where easing by `f(rate, dt)` once does, so an animation looks the same at
+/// 30, 60 or 240 fps. Pure, so the property can be tested.
+pub(crate) fn smoothing_factor(rate: f32, dt: f32) -> f32 {
+    1.0 - (-rate * dt).exp()
+}
+
+/// Pure step function for horizontal navigation: move `current` by `delta`,
+/// clamped to `0..CASE_COUNT`. Kept separate from the ECS system so it can be
+/// unit-tested without spinning up an App (or a GPU).
+pub(crate) fn stepped_index(current: usize, delta: i32, count: usize) -> usize {
+    let last = count.saturating_sub(1) as i32;
+    (current as i32 + delta).clamp(0, last) as usize
+}

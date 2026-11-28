@@ -1,0 +1,305 @@
+//! The games on the shelf, their sleeves, and the action icons.
+//!
+//! Split out of `main.rs`, which is app wiring and nothing else.
+
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use std::f32::consts::PI;
+use std::path::{Path, PathBuf};
+
+use crate::theme::*;
+
+/// One entry in the GameCube library.
+pub(crate) struct Game {
+    /// Folder under `assets/textures/gamecube/` holding this game's sleeve.
+    /// `scripts/fetch_test_art.sh` downloads the scan under the same name.
+    pub(crate) slug: &'static str,
+    pub(crate) title: &'static str,
+    /// Genre, players and year, for the line under the title. ASCII only,
+    /// because the default font has no bullet glyph.
+    pub(crate) meta: &'static str,
+}
+
+/// The library: twelve American releases, each with its own scanned sleeve.
+///
+/// The titles follow the artwork rather than the other way round: these are the
+/// ones whose flattened case scans are actually available, so the sleeve on the
+/// case matches the title on screen.
+pub(crate) const GAMES: [Game; 12] = [
+    Game {
+        slug: "star-fox-adventures",
+        title: "Star Fox Adventures",
+        meta: "Action Adventure | 1 Player | 2002",
+    },
+    Game {
+        slug: "sonic-adventure-dx",
+        title: "Sonic Adventure DX",
+        meta: "Action Adventure | 1 Player | 2003",
+    },
+    Game {
+        slug: "sonic-mega-collection",
+        title: "Sonic Mega Collection",
+        meta: "Compilation | up to 4 Players | 2002",
+    },
+    Game {
+        slug: "donkey-konga-2",
+        title: "Donkey Konga 2",
+        meta: "Rhythm | up to 4 Players | 2004",
+    },
+    Game {
+        slug: "spyro-a-heros-tail",
+        title: "Spyro: A Hero's Tail",
+        meta: "Platformer | 1 Player | 2004",
+    },
+    Game {
+        slug: "second-sight",
+        title: "Second Sight",
+        meta: "Action Adventure | 1 Player | 2004",
+    },
+    Game {
+        slug: "shrek-2",
+        title: "Shrek 2",
+        meta: "Action Adventure | up to 2 Players | 2004",
+    },
+    Game {
+        slug: "beyblade-vforce",
+        title: "Beyblade VForce",
+        meta: "Fighting | up to 2 Players | 2003",
+    },
+    Game {
+        slug: "nba-2k2",
+        title: "NBA 2K2",
+        meta: "Sports | up to 4 Players | 2002",
+    },
+    Game {
+        slug: "fifa-soccer-2004",
+        title: "FIFA Soccer 2004",
+        meta: "Sports | up to 4 Players | 2003",
+    },
+    Game {
+        slug: "tiger-woods-2003",
+        title: "Tiger Woods PGA Tour 2003",
+        meta: "Sports | up to 4 Players | 2002",
+    },
+    Game {
+        slug: "nascar-thunder-2003",
+        title: "NASCAR Thunder 2003",
+        meta: "Racing | up to 2 Players | 2002",
+    },
+];
+
+/// Asset-server path of one game's sleeve.
+pub(crate) fn sleeve_asset(game: &Game) -> String {
+    format!("{SLEEVE_DIR}/{}/{SLEEVE_FILE}", game.slug)
+}
+
+/// Filesystem path of one game's panel-boundary sidecar.
+pub(crate) fn sleeve_uv_path(root: &Path, game: &Game) -> PathBuf {
+    root.join("assets")
+        .join(SLEEVE_DIR)
+        .join(game.slug)
+        .join(SLEEVE_UV_FILE)
+}
+
+/// Load artwork with anisotropic filtering and mipmaps, which is what keeps a
+/// high-resolution cover crisp once a case is tilted away from the camera.
+pub(crate) fn load_art(asset_server: &AssetServer, path: &str) -> Handle<Image> {
+    asset_server.load_with_settings(path, |settings: &mut ImageLoaderSettings| {
+        // Bevy's sampler descriptor defaults to nearest filtering, which is
+        // invalid alongside anisotropy, so ask for linear filters explicitly.
+        settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            mag_filter: ImageFilterMode::Linear,
+            min_filter: ImageFilterMode::Linear,
+            mipmap_filter: ImageFilterMode::Linear,
+            anisotropy_clamp: 16,
+            ..default()
+        });
+    })
+}
+
+/// The icons on the action row.
+///
+/// Drawn from maths rather than loaded, so the actions need no image assets and
+/// all four are guaranteed to share one frame and one visual weight. Each is
+/// described inside a -1..1 square.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Icon {
+    Play,
+    Details,
+    Settings,
+    Favourite,
+}
+
+impl Icon {
+    /// Whether the icon covers a point of its -1..1 square.
+    pub(crate) fn contains(self, u: f32, v: f32) -> bool {
+        match self {
+            // A right-pointing triangle, centred on its own area.
+            Icon::Play => in_polygon(u, v, &[(-0.52, -0.74), (0.72, 0.0), (-0.52, 0.74)]),
+            Icon::Details => {
+                // An info mark: a ring with a dot and a stem inside it. The dot
+                // and the stem are deliberately fat: at 20 px on screen a 2.4 px
+                // dot is a smudge, and these shapes have to survive that.
+                let radius = (u * u + v * v).sqrt();
+                let dot = u * u + (v + 0.36) * (v + 0.36) <= 0.028;
+                let stem = u.abs() <= 0.14 && (-0.06..=0.46).contains(&v);
+                (0.64..=0.88).contains(&radius) || dot || stem
+            }
+            Icon::Settings => {
+                // A gear, four teeth rather than eight. Eight teeth around a
+                // 20 px icon is four pixels per tooth and gap together, which
+                // reads as a knobbly ring rather than a gear; four of them land
+                // at about eight pixels each and survive the downscale.
+                let radius = (u * u + v * v).sqrt();
+                let tooth = (v.atan2(u) * 4.0).sin().abs() > 0.42;
+                radius <= 0.40 || (tooth && (0.54..=0.88).contains(&radius))
+            }
+            // A five-pointed star.
+            Icon::Favourite => in_polygon(u, v, &star_points(0.95, 0.42)),
+        }
+    }
+}
+
+/// The even-odd rule: a point is inside a polygon if a ray from it crosses the
+/// outline an odd number of times. Used for the triangle and the star, whose
+/// shapes are a list of corners rather than a distance from the middle.
+pub(crate) fn in_polygon(u: f32, v: f32, corners: &[(f32, f32)]) -> bool {
+    let mut inside = false;
+    let mut previous = corners[corners.len() - 1];
+    for &corner in corners {
+        let (x0, y0) = previous;
+        let (x1, y1) = corner;
+        if (y0 > v) != (y1 > v) && u < (x1 - x0) * (v - y0) / (y1 - y0) + x0 {
+            inside = !inside;
+        }
+        previous = corner;
+    }
+    inside
+}
+
+/// The ten corners of a five-pointed star, point upwards.
+pub(crate) fn star_points(outer: f32, inner: f32) -> [(f32, f32); 10] {
+    let mut corners = [(0.0, 0.0); 10];
+    for (corner_number, corner) in corners.iter_mut().enumerate() {
+        let radius = if corner_number % 2 == 0 { outer } else { inner };
+        let angle = -PI / 2.0 + corner_number as f32 * PI / 5.0;
+        *corner = (radius * angle.cos(), radius * angle.sin());
+    }
+    corners
+}
+
+/// A sampler that filters smoothly, for every texture drawn at one size and
+/// shown at another.
+///
+/// Bevy's default sampler is *nearest*, which throws away the anti-aliasing
+/// `icon_texture` pays for (four samples per pixel) and bands a gradient. The
+/// sleeves already ask for linear filtering for the same reason.
+pub(crate) fn smooth_sampler() -> ImageSampler {
+    ImageSampler::Descriptor(ImageSamplerDescriptor {
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        ..default()
+    })
+}
+
+/// One icon as a square white mask with an alpha channel.
+///
+/// Drawn at 32 px because that is what it is shown at, near enough: 64 px down
+/// to 20 threw away most of the anti-aliasing, and a smooth sampler now carries
+/// the rest.
+pub(crate) fn icon_texture(icon: Icon) -> Image {
+    pub(crate) const SIZE: u32 = 32;
+    let mut data = vec![0u8; (SIZE * SIZE * 4) as usize];
+
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            // Four samples per pixel: the shapes are drawn from maths, so this
+            // is what keeps their edges from looking like staircases.
+            let mut covered = 0.0f32;
+            for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                let u = (x as f32 + ox) / SIZE as f32 * 2.0 - 1.0;
+                let v = (y as f32 + oy) / SIZE as f32 * 2.0 - 1.0;
+                if icon.contains(u, v) {
+                    covered += 0.25;
+                }
+            }
+            let pixel = ((y * SIZE + x) * 4) as usize;
+            data[pixel..pixel + 3].fill(255);
+            data[pixel + 3] = (covered * 255.0).round() as u8;
+        }
+    }
+
+    let mut image = Image::new(
+        Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = smooth_sampler();
+    image
+}
+
+/// The outline round one icon: the same shape as [`icon_texture`], grown by
+/// [`ICON_OUTLINE_PX`] on every side.
+///
+/// Drawn into a texture the size of the box the icon will be shown in, with the
+/// shape shrunk to the icon's own size inside it, so the outline reaches the edge
+/// of its texture and no further. The icons are masks drawn from maths, which is
+/// what makes this cheap: no second render pass and no shader, just the same
+/// `contains` asked about nine points — the pixel and eight around it — instead
+/// of one.
+pub(crate) fn icon_outline_texture(icon: Icon) -> Image {
+    pub(crate) const SIZE: u32 = 32;
+    // The box the outline is shown in, and so how much smaller the shape has to
+    // be drawn inside it to leave room for the growth.
+    let shown = ICON_SIZE + 2.0 * ICON_OUTLINE_PX;
+    let shrunk = shown / ICON_SIZE;
+    // The radius of the disc of samples, in this texture's -1..1 units.
+    let radius = ICON_OUTLINE_PX * 2.0 / shown;
+    let mut data = vec![0u8; (SIZE * SIZE * 4) as usize];
+
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let u = (x as f32 + 0.5) / SIZE as f32 * 2.0 - 1.0;
+            let v = (y as f32 + 0.5) / SIZE as f32 * 2.0 - 1.0;
+
+            // This pixel, and eight more on a ring round it: the outline is the
+            // union of the shape and those eight copies of it, which is what
+            // grows it. A union rather than an average — averaging the samples
+            // gave a rim that faded out instead of a stroke, and it is the shape's
+            // own anti-aliased edge, drawn on top of this, that keeps the inner
+            // boundary smooth.
+            let mut covered = icon.contains(u * shrunk, v * shrunk);
+            for (ox, oy) in TEXT_OUTLINE_OFFSETS {
+                covered |= icon.contains((u + ox * radius) * shrunk, (v + oy * radius) * shrunk);
+            }
+
+            let index = ((y * SIZE + x) * 4) as usize;
+            // White, like the icon: the colour comes from the node's tint.
+            data[index..index + 3].fill(255);
+            data[index + 3] = if covered { 255 } else { 0 };
+        }
+    }
+
+    let mut image = Image::new(
+        Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = smooth_sampler();
+    image
+}

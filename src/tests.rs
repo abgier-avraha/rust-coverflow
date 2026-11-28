@@ -1,0 +1,963 @@
+//! Tests for everything above.
+//!
+//! One module's worth of tests for the whole crate, so that every test can
+//! see everything: splitting the code up is about reading it, not hiding it.
+
+use bevy::prelude::*;
+use bevy::render::alpha::AlphaMode;
+use bevy::render::render_resource::Face;
+use std::f32::consts::PI;
+use std::path::{Path, PathBuf};
+
+use crate::cli::*;
+use crate::debug::*;
+use crate::gamecube::*;
+use crate::hud::*;
+use crate::input::*;
+use crate::library::*;
+use crate::outline::*;
+use crate::row::*;
+use crate::scene::*;
+use crate::theme::*;
+
+// Only the layout tests need the case's dimensions: everything else in the
+// binary works through `CaseMeshes`.
+use crate::gamecube::{CASE_D, CASE_W};
+
+/// Throwaway tree containing the marker file that proves a directory is the
+/// assets root: `<root>/assets/textures/gamecube/<first game>/wrap.jpg`.
+///
+/// Built through `artwork_marker` itself, so the fixture cannot drift out of
+/// step with what the lookup actually probes for.
+fn scratch_art_tree(tag: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("rust-coverflow-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let sleeve = artwork_marker(&root);
+    std::fs::create_dir_all(sleeve.parent().expect("sleeve folder")).expect("create scratch tree");
+    std::fs::write(&sleeve, b"stand-in for the scan").expect("write marker");
+    root
+}
+
+fn scratch_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rust-coverflow-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    dir
+}
+
+#[test]
+fn asset_root_is_found_beside_the_executable() {
+    let root = scratch_art_tree("beside");
+    assert_eq!(
+        locate_asset_root(None, Some(&root), None, None).as_deref(),
+        Some(root.as_path())
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn asset_root_is_found_by_walking_up_from_the_executable() {
+    let root = scratch_art_tree("walk");
+    // Mimics target/x86_64-pc-windows-gnu/release/rust-coverflow.exe, which
+    // is how the exe is reached during development.
+    let exe_dir = root
+        .join("target")
+        .join("x86_64-pc-windows-gnu")
+        .join("release");
+    std::fs::create_dir_all(&exe_dir).expect("create exe dir");
+
+    assert_eq!(
+        locate_asset_root(None, Some(&exe_dir), None, None).as_deref(),
+        Some(root.as_path())
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_explicit_assets_path_wins() {
+    let root = scratch_art_tree("override");
+    let elsewhere = scratch_dir("override-elsewhere");
+
+    // Passing either the root or the `assets` directory itself is accepted.
+    for given in [root.clone(), root.join("assets")] {
+        let normalised = as_asset_root(given);
+        assert_eq!(
+            locate_asset_root(Some(&normalised), Some(&elsewhere), None, None).as_deref(),
+            Some(root.as_path())
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&elsewhere);
+}
+
+#[test]
+fn a_directory_without_art_is_not_mistaken_for_the_root() {
+    let bare = scratch_dir("bare");
+    assert_eq!(locate_asset_root(None, Some(&bare), None, None), None);
+    let _ = std::fs::remove_dir_all(&bare);
+}
+
+#[test]
+fn parses_the_command_line() {
+    assert_eq!(Args::parse(Vec::<String>::new()), Args::default());
+    assert_eq!(
+        Args::parse(["--capture".to_string()]),
+        Args {
+            assets: None,
+            capture: Some(4.0),
+        }
+    );
+    assert_eq!(
+        Args::parse(["--capture".to_string(), "2.5".to_string()]),
+        Args {
+            assets: None,
+            capture: Some(2.5),
+        }
+    );
+    // Unknown flags are ignored rather than fatal.
+    assert_eq!(Args::parse(["--nonsense".to_string()]), Args::default());
+}
+
+#[test]
+fn parses_the_wrap_panel_boundaries() {
+    let text = "# where the panels start\n0.474383 0.525617\n";
+    assert_eq!(
+        parse_wrap_uv(text),
+        Some(WrapUv {
+            spine_start: 0.474383,
+            front_start: 0.525617,
+        })
+    );
+
+    // Malformed or out-of-order data is rejected rather than trusted.
+    assert_eq!(parse_wrap_uv(""), None);
+    assert_eq!(parse_wrap_uv("0.6 0.4"), None);
+    assert_eq!(parse_wrap_uv("not a number"), None);
+}
+
+#[test]
+fn every_game_has_a_title_metadata_and_its_own_sleeve() {
+    let mut slugs = std::collections::HashSet::new();
+    for game in &GAMES {
+        assert!(!game.title.is_empty(), "a case with no title");
+        assert!(
+            game.meta.is_ascii(),
+            "the default font needs ASCII: {}",
+            game.meta
+        );
+        assert!(!game.slug.is_empty(), "{} has no sleeve folder", game.title);
+        assert!(
+            slugs.insert(game.slug),
+            "two games would share the sleeve folder {}",
+            game.slug
+        );
+    }
+    assert_eq!(slugs.len(), CASE_COUNT, "every case needs its own sleeve");
+}
+
+#[test]
+fn a_sleeve_is_loaded_from_the_games_own_folder() {
+    assert_eq!(
+        sleeve_asset(&GAMES[0]),
+        "textures/gamecube/star-fox-adventures/wrap.jpg"
+    );
+    assert!(sleeve_uv_path(Path::new("/tmp/root"), &GAMES[3])
+        .ends_with("assets/textures/gamecube/donkey-konga-2/wrap.uv"));
+}
+
+#[test]
+fn dragging_turns_the_case_and_stops_at_a_half_turn() {
+    let mut cover = CoverRotation::default();
+
+    // Half a turn is 210 pixels of travel, and dragging up leans the case
+    // forward — a positive tilt, now that the vertical drag is the other way
+    // round from the stick's.
+    cover.drag_by(Vec2::new(210.0, 0.0));
+    assert!((cover.yaw - PI / 2.0).abs() < 1e-5, "got {}", cover.yaw);
+    cover.drag_by(Vec2::new(0.0, -300.0));
+    assert_eq!(cover.pitch, DRAG_PITCH_LIMIT);
+
+    // Both axes are clamped, so a wild drag cannot spin the case endlessly
+    // past its own back.
+    cover.drag_by(Vec2::new(10_000.0, 10_000.0));
+    assert_eq!(cover.yaw, PI);
+    assert_eq!(cover.pitch, -DRAG_PITCH_LIMIT);
+
+    cover.reset();
+    assert_eq!((cover.yaw, cover.pitch), (0.0, 0.0));
+}
+
+#[test]
+fn a_stick_ignores_its_centre_slop_and_scales_what_is_left() {
+    // Inside the deadzone is nothing at all, on either side.
+    for value in [0.0, 0.2, -0.49, STICK_DEADZONE, -STICK_DEADZONE] {
+        assert_eq!(stick_axis(value, STICK_DEADZONE), 0.0, "at {value}");
+    }
+
+    // Past it the response starts from zero and only reaches full at the
+    // stop, so nothing jumps the moment the stick leaves the deadzone.
+    assert!(stick_axis(0.51, STICK_DEADZONE) < 0.05);
+    assert!(stick_axis(1.0, STICK_DEADZONE) > 0.99);
+    assert!(stick_axis(-1.0, STICK_DEADZONE) < -0.99);
+
+    // A degenerate deadzone cannot divide by zero, or pass anything on.
+    assert_eq!(stick_axis(1.0, 1.0), 0.0);
+}
+
+#[test]
+fn a_stick_only_counts_as_a_push_past_the_deadzone() {
+    assert_eq!(stick_direction(0.0, STICK_DEADZONE), 0);
+    assert_eq!(stick_direction(0.4, STICK_DEADZONE), 0);
+    assert_eq!(stick_direction(-0.4, STICK_DEADZONE), 0);
+    assert_eq!(stick_direction(0.9, STICK_DEADZONE), 1);
+    assert_eq!(stick_direction(-0.9, STICK_DEADZONE), -1);
+}
+
+#[test]
+fn dragging_up_leans_the_case_forward() {
+    // Screen Y grows downwards, so an upward drag arrives as a negative Y
+    // delta. "Forward" means the top of the cover coming towards the viewer,
+    // who sits at +Z, so this asks the rotation where the case's own up axis
+    // ends up rather than trusting a sign.
+    let mut cover = CoverRotation::default();
+    cover.drag_by(Vec2::new(0.0, -40.0));
+    let top = cover.rotation() * Vec3::Y;
+    assert!(top.z > 0.0, "dragging up sent the top to {top:?}");
+
+    // Dragging down leans it the other way, and the top goes away.
+    let mut cover = CoverRotation::default();
+    cover.drag_by(Vec2::new(0.0, 40.0));
+    let top = cover.rotation() * Vec3::Y;
+    assert!(top.z < 0.0, "dragging down sent the top to {top:?}");
+
+    // The right stick is deliberately the other way up: pushing it up leans
+    // the case back, which is what it did before the two were made to match
+    // and is what was asked for. A drag and a stick push are two gestures.
+    let (_, stick_pitch) = stick_turn(0.0, 1.0, 0.1);
+    assert!(stick_pitch < 0.0, "pushing the stick up gave {stick_pitch}");
+    let mut cover = CoverRotation::default();
+    cover.turn_by(0.0, stick_pitch);
+    let top = cover.rotation() * Vec3::Y;
+    assert!(top.z < 0.0, "pushing the stick up sent the top to {top:?}");
+
+    // Sideways is unaffected: dragging right still turns the case's right
+    // edge away from the viewer.
+    let mut cover = CoverRotation::default();
+    cover.drag_by(Vec2::new(40.0, 0.0));
+    let right = cover.rotation() * Vec3::X;
+    assert!(
+        right.z < 0.0,
+        "dragging right sent the right edge to {right:?}"
+    );
+}
+
+#[test]
+fn the_right_stick_turns_the_case_and_leans_it_back() {
+    // A full push held for a second turns it by the whole rate.
+    let (yaw, pitch) = stick_turn(1.0, 1.0, 1.0);
+    assert!((yaw - STICK_RATE).abs() < 1e-5, "got {yaw}");
+    // Up on the stick leans the case back, so the tilt comes out negative —
+    // the same way dragging up does.
+    assert!((pitch + STICK_RATE).abs() < 1e-5, "got {pitch}");
+    // And the two axes run at the same speed, so a diagonal push feels
+    // even rather than turning faster than it tips.
+    assert!((yaw.abs() - pitch.abs()).abs() < 1e-6, "axes should match");
+
+    // A light touch is ignored entirely.
+    assert_eq!(stick_turn(0.2, -0.2, 1.0), (0.0, 0.0));
+
+    // And what it asks for stops at the same limits the mouse uses.
+    let mut cover = CoverRotation::default();
+    let (yaw, pitch) = stick_turn(1.0, 1.0, 100.0);
+    cover.turn_by(yaw, pitch);
+    assert_eq!(cover.yaw, PI);
+    assert_eq!(cover.pitch, -DRAG_PITCH_LIMIT);
+}
+
+#[test]
+fn the_fan_fills_a_wide_window_and_shows_less_in_a_narrow_one() {
+    // A case's size in pixels and the spacing between cases both come from
+    // the field of view rather than from the window, so widening the window
+    // reveals more of the same fan, at the same sizes.
+    let narrow = visible_cases(4.0 / 3.0);
+    let wide = visible_cases(16.0 / 9.0);
+    assert!(narrow < wide, "4:3 showed {narrow}, 16:9 showed {wide}");
+
+    // Seven in a 16:9 window — the selection and three either side — which is
+    // what concept-art/1.png shows: its cases sit 0.18 of the frame width
+    // apart, so a fourth neighbour would be off the edge of the drawing too.
+    assert_eq!(wide, 7, "16:9 showed {wide} of {CASE_COUNT}");
+    assert_eq!(narrow, 5, "4:3 showed {narrow} of {CASE_COUNT}");
+
+    // And the count is decided by the window rather than by the fan's own
+    // limit: if the limit fell inside the row it would cap the count, and
+    // cases past it only recede and hide behind their neighbours.
+    let spread_until = (ARC_MAX_ANGLE / ARC_STEP).floor() as usize;
+    assert!(
+        visible_cases(16.0 / 9.0) < 1 + 2 * spread_until,
+        "the fan stops spreading inside the window, at {spread_until} steps"
+    );
+}
+
+#[test]
+fn the_same_time_settles_the_same_amount_at_any_frame_rate() {
+    let dt = 0.02;
+    let once = smoothing_factor(SETTLE_RATE, dt);
+    // Two half-length frames land exactly where one whole frame does: that
+    // is what makes the motion frame-rate independent.
+    let twice = 1.0 - (1.0 - smoothing_factor(SETTLE_RATE, dt / 2.0)).powi(2);
+    assert!((once - twice).abs() < 1e-6, "{once} vs {twice}");
+
+    // A zero-length frame moves nothing; a long one nearly catches up.
+    assert_eq!(smoothing_factor(SETTLE_RATE, 0.0), 0.0);
+    assert!(smoothing_factor(SETTLE_RATE, 1.0) > 0.99);
+    // A case turned by hand settles faster than the fan does, so it keeps up
+    // with the cursor without snapping to it.
+    assert!(smoothing_factor(DRAG_SETTLE_RATE, dt) > once);
+}
+
+#[test]
+fn a_turn_becomes_a_rotation_about_the_cases_own_axes() {
+    let cover = CoverRotation {
+        yaw: 0.4,
+        pitch: -0.25,
+        ..default()
+    };
+    let (yaw, pitch, roll) = cover.rotation().to_euler(EulerRot::YXZ);
+    assert!((yaw - 0.4).abs() < 1e-5, "got yaw {yaw}");
+    assert!((pitch + 0.25).abs() < 1e-5, "got pitch {pitch}");
+    assert!(roll.abs() < 1e-5, "the cover must not roll: {roll}");
+}
+
+#[test]
+fn a_tilted_case_is_mirrored_the_other_way_up() {
+    let turned = Quat::from_euler(EulerRot::YXZ, 0.4, 0.5, 0.0);
+    let (_, rot, _) = reflect_in_floor((Vec3::ZERO, turned, Vec3::ONE), FLOOR_Y);
+    let (yaw, pitch, roll) = rot.to_euler(EulerRot::YXZ);
+
+    // The turn survives and the tilt flips: a case leaning back shows up in
+    // the floor leaning forward, the way a real reflection would.
+    assert!((yaw - 0.4).abs() < 1e-5, "got yaw {yaw}");
+    assert!((pitch + 0.5).abs() < 1e-5, "got pitch {pitch}");
+    assert!(roll.abs() < 1e-5, "got roll {roll}");
+}
+
+#[test]
+fn the_backdrop_is_the_requested_size() {
+    let image = backdrop_texture(16, 8);
+    assert_eq!(image.texture_descriptor.size.width, 16);
+    assert_eq!(image.texture_descriptor.size.height, 8);
+    // Four bytes per pixel, and nothing left transparent.
+    assert_eq!(image.data.len(), 16 * 8 * 4);
+    assert!(image
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|pixel| pixel[3] == 255));
+}
+
+#[test]
+fn every_icon_fills_about_the_same_area_and_keeps_its_corners_clear() {
+    // Four icons drawn from four different bits of maths, so nothing but a
+    // test will notice if one of them comes out as a blob or disappears.
+    const SIZE: u32 = 32;
+    let areas: Vec<usize> = [Icon::Play, Icon::Details, Icon::Settings, Icon::Favourite]
+        .into_iter()
+        .map(|icon| {
+            let image = icon_texture(icon);
+            assert_eq!(image.texture_descriptor.size.width, SIZE);
+            assert_eq!(image.texture_descriptor.size.height, SIZE);
+            assert_eq!(image.data.len() as u32, SIZE * SIZE * 4);
+            let pixels = image.data.as_chunks::<4>().0;
+            // White mask, alpha carrying the shape.
+            assert!(pixels.iter().all(|pixel| pixel[..3] == [255, 255, 255]));
+
+            // Square corners stay clear, so all four icons occupy the same
+            // frame instead of one of them being wider than the others.
+            let last = (SIZE - 1) as usize;
+            for corner in [0, last, last * SIZE as usize, last * SIZE as usize + last] {
+                assert_eq!(pixels[corner][3], 0, "{icon:?} reaches a corner");
+            }
+            pixels.iter().filter(|pixel| pixel[3] > 0).count()
+        })
+        .collect();
+
+    let total = (SIZE * SIZE) as usize;
+    for area in &areas {
+        // At least a tenth of the square and no more than half of it: the
+        // icons are 20 px on screen, so anything thinner vanishes and
+        // anything fatter closes up.
+        assert!(
+            *area > total / 10,
+            "an icon covers only {area} of {total} pixels: {areas:?}"
+        );
+        assert!(
+            *area < total / 2,
+            "an icon covers {area} of {total} pixels: {areas:?}"
+        );
+    }
+    // And they read as a set: no icon is more than twice another's weight.
+    let lightest = *areas.iter().min().unwrap() as f32;
+    let heaviest = *areas.iter().max().unwrap() as f32;
+    assert!(
+        heaviest < lightest * 2.0,
+        "icon weights are too uneven: {areas:?}"
+    );
+}
+
+/// WCAG 2.x relative luminance of a colour, for the contrast checks below.
+fn relative_luminance(colour: Srgba) -> f32 {
+    let channel = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(colour.red) + 0.7152 * channel(colour.green) + 0.0722 * channel(colour.blue)
+}
+
+fn contrast_ratio(a: Srgba, b: Srgba) -> f32 {
+    let (x, y) = (relative_luminance(a), relative_luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+#[test]
+fn every_action_state_is_distinguishable_and_legible() {
+    let rest = item_look(false, false, false, false);
+    let hovered = item_look(false, true, false, false);
+    let focused = item_look(false, false, true, false);
+    let pressed = item_look(false, false, false, true);
+    let primary = item_look(true, false, false, false);
+    let looks = [rest, hovered, focused, pressed, primary];
+
+    // With no fill to change, the ink and the outline round it together have
+    // to say what the pointer and the pad are doing, and no two states may
+    // look alike.
+    for (first, a) in looks.iter().enumerate() {
+        for (second, b) in looks.iter().enumerate() {
+            assert!(
+                first == second || a.ink != b.ink || a.outline != b.outline,
+                "states {first} and {second} look the same: {a:?} and {b:?}"
+            );
+        }
+    }
+
+    // Pressing wins over everything, so clicking the item that already has
+    // the focus still reads as a press.
+    assert_eq!(pressed.ink, ITEM_INK_STRONG);
+    assert_eq!(pressed.outline, OUTLINE_INK);
+    assert_eq!(item_look(true, true, true, true).outline, OUTLINE_INK);
+
+    // Nothing at all is drawn round an item at rest, which is what "no
+    // bubbles" comes to; the primary action wears the accent, faintly; and
+    // the three states a player needs feedback for are all more definite
+    // than that, in the order a player would expect them.
+    assert_eq!(rest.outline.alpha, 0.0);
+    assert!(primary.outline.alpha > 0.0, "the primary has no outline");
+    assert!(hovered.outline.alpha > 0.0 && hovered.outline.alpha < focused.outline.alpha);
+    assert!(focused.outline.alpha > primary.outline.alpha);
+    assert!(pressed.outline.alpha > primary.outline.alpha);
+
+    // Legibility: every ink clears AA (4.5:1) against the scrim, which is
+    // what a label sits on now that the fills are gone. That is the scrim's
+    // own colour — the darkest ground the interface has, and where the
+    // reflection behind it is dark. Over the brighter parts of a reflection
+    // the scrim is a curtain of about half opacity or more, and the frame
+    // measurements in the README are taken over a real one.
+    for look in looks {
+        let ratio = contrast_ratio(look.ink, SCRIM_INK);
+        assert!(
+            ratio >= 4.5,
+            "{look:?} only reaches {ratio:.2}:1 against the scrim"
+        );
+    }
+}
+
+#[test]
+fn focus_walks_the_row_and_wraps_at_both_ends() {
+    assert_eq!(next_focus(0, 4, false), 1);
+    assert_eq!(next_focus(3, 4, false), 0);
+    assert_eq!(next_focus(0, 4, true), 3);
+    assert_eq!(next_focus(2, 4, true), 1);
+    // Degenerate: an empty row must not divide by zero or panic.
+    assert_eq!(next_focus(0, 0, false), 0);
+}
+
+#[test]
+fn the_scrim_is_clear_at_the_top_and_dark_at_the_bottom() {
+    let image = scrim_texture(64);
+    assert_eq!(image.texture_descriptor.size.height, 64);
+    let pixels = image.data.as_chunks::<4>().0;
+    let alpha = |row: usize| pixels[row * 4][3];
+
+    // Nothing at the top, where it meets the cases; dense at the bottom,
+    // where the text is.
+    assert_eq!(alpha(0), 0, "the scrim starts opaque");
+    assert!(alpha(63) > 140, "the scrim ends too clear: {}", alpha(63));
+    // And it only ever gets darker on the way down, or the ramp would show
+    // as a seam across the title.
+    for row in 1..64 {
+        assert!(
+            alpha(row) >= alpha(row - 1),
+            "alpha fell at row {row}: {} then {}",
+            alpha(row - 1),
+            alpha(row)
+        );
+    }
+}
+
+#[test]
+fn stepped_index_advances_and_clamps() {
+    assert_eq!(stepped_index(0, 1, 20), 1);
+    assert_eq!(stepped_index(5, -1, 20), 4);
+    // Clamped at the ends rather than wrapping or panicking.
+    assert_eq!(stepped_index(0, -1, 20), 0);
+    assert_eq!(stepped_index(19, 1, 20), 19);
+    assert_eq!(stepped_index(0, 100, 20), 19);
+    // Degenerate input must not underflow.
+    assert_eq!(stepped_index(0, 1, 0), 0);
+}
+
+#[test]
+fn selected_case_faces_the_camera_from_in_front_of_the_row() {
+    let (pos, rot, scale) = case_layout(0.0);
+    // Forward of the arc, facing the viewer, at full size.
+    assert_eq!(pos, Vec3::new(0.0, 0.0, SELECT_FORWARD));
+    assert_eq!(rot, Quat::IDENTITY);
+    assert_eq!(scale, Vec3::splat(CASE_SCALE));
+
+    // Every other case stays on the arc: the row must not shift when the
+    // selection moves, only the one case that stands out of it.
+    for offset in [-1.0, 1.0, 2.0, -3.0] {
+        let (pos, _, _) = case_layout(offset);
+        assert!(pos.z < 0.0, "offset {offset} came forward too: {pos:?}");
+    }
+}
+
+/// Two boxes on the XZ plane, each given as `(centre, half extents, turn
+/// about Y)`. The separating axis test: they overlap unless some axis
+/// separates them.
+fn boxes_overlap(a: (Vec2, Vec2, f32), b: (Vec2, Vec2, f32)) -> bool {
+    let radius = |(_, half, turn): (Vec2, Vec2, f32), axis: Vec2| {
+        // Local +X maps to (cos, -sin) and local +Z to (sin, cos) under a
+        // rotation about Y, which is how the scene turns a case.
+        let x_axis = Vec2::new(turn.cos(), -turn.sin());
+        let z_axis = Vec2::new(turn.sin(), turn.cos());
+        half.x * x_axis.dot(axis).abs() + half.y * z_axis.dot(axis).abs()
+    };
+    let mut candidates = Vec::new();
+    for (_, _, turn) in [a, b] {
+        candidates.push(Vec2::new(turn.cos(), -turn.sin()));
+        candidates.push(Vec2::new(turn.sin(), turn.cos()));
+    }
+    candidates
+        .iter()
+        .all(|axis| (b.0 - a.0).dot(*axis).abs() <= radius(a, *axis) + radius(b, *axis))
+}
+
+#[test]
+fn a_turned_case_never_cuts_into_its_neighbours() {
+    // A case turned by hand sweeps a circle around its centre, and tilting it
+    // makes that circle much bigger — a case laid over by the full
+    // `DRAG_PITCH_LIMIT` reaches 1.04 m, against the 0.68 m of a case merely
+    // turned — so the turn alone is not enough to test. This sweeps both, a
+    // degree at a time.
+    let (hero, _, hero_scale) = case_layout(0.0);
+    let (neighbour, neighbour_rot, neighbour_scale) = case_layout(1.0);
+    let neighbour_turn = neighbour_rot.to_euler(EulerRot::YXZ).0;
+    let neighbour_half = Vec2::new(CASE_W, CASE_D) * 0.5 * neighbour_scale.x;
+    let neighbour_box = (
+        Vec2::new(neighbour.x, neighbour.z),
+        neighbour_half,
+        neighbour_turn,
+    );
+
+    for yaw_step in -180..=180 {
+        let yaw = yaw_step as f32 * PI / 180.0;
+        for pitch_step in -18..=18 {
+            let pitch = pitch_step as f32 / 18.0 * DRAG_PITCH_LIMIT;
+            // A tilt about a horizontal axis swings the case's height into
+            // its depth, so the footprint spreads front-to-back and not
+            // sideways.
+            let (sin, cos) = pitch.sin_cos();
+            let half = Vec2::new(
+                CASE_W * 0.5,
+                CASE_H * 0.5 * sin.abs() + CASE_D * 0.5 * cos.abs(),
+            ) * hero_scale.x;
+            let hero_box = (Vec2::new(hero.x, hero.z), half, yaw);
+
+            assert!(
+                !boxes_overlap(hero_box, neighbour_box),
+                "turned {:+.0} degrees and tilted {:+.0}, the case cuts into its neighbour",
+                yaw.to_degrees(),
+                pitch.to_degrees()
+            );
+        }
+    }
+
+    // Why that holds at every angle: the two cases are further apart than
+    // their half widths add up to, so the X axis separates them whatever the
+    // other axes are doing. It is the ten-metre arc that buys this — at nine
+    // metres the two only separated front-to-back, and the tilt ate that.
+    let neighbour_half_x = neighbour_half.x * neighbour_turn.cos().abs()
+        + neighbour_half.y * neighbour_turn.sin().abs();
+    let gap = (neighbour.x - hero.x).abs() - (CASE_W * 0.5 * hero_scale.x + neighbour_half_x);
+    assert!(
+        gap > 0.25,
+        "only {gap:.2} m of clearance between the selection and its neighbour"
+    );
+}
+
+#[test]
+fn the_row_curves_away_symmetrically() {
+    let (left_pos, left_rot, left_scale) = case_layout(-1.0);
+    let (right_pos, right_rot, right_scale) = case_layout(1.0);
+
+    // Mirrored in X, and both sit behind the selection.
+    assert!((right_pos.x + left_pos.x).abs() < 1e-6);
+    assert!((right_pos.z - left_pos.z).abs() < 1e-6);
+    assert!(right_pos.x > 0.0, "the right neighbour sits to the right");
+    assert!(right_pos.z < 0.0, "neighbours curve away from the viewer");
+
+    // Turned to face the viewer along the arc.
+    assert_eq!(right_rot, Quat::from_rotation_y(-ARC_STEP));
+    assert_eq!(left_rot, Quat::from_rotation_y(ARC_STEP));
+
+    assert_eq!(right_scale, left_scale);
+    assert!((right_scale.x - (1.0 - SCALE_FALLOFF) * CASE_SCALE).abs() < 1e-6);
+}
+
+#[test]
+fn the_fan_flattens_out_and_then_recedes() {
+    // The limit falls at ARC_MAX_ANGLE / ARC_STEP steps out; take offsets
+    // past it in those terms so re-tuning the fan cannot quietly turn this
+    // test into a no-op.
+    let limit = (ARC_MAX_ANGLE / ARC_STEP).ceil();
+    let at_limit = case_layout(limit + 1.0);
+    let beyond = case_layout(limit + 6.0);
+
+    // The turn stops at the limit...
+    assert_eq!(at_limit.1, Quat::from_rotation_y(-ARC_MAX_ANGLE));
+    assert_eq!(beyond.1, Quat::from_rotation_y(-ARC_MAX_ANGLE));
+
+    // ...the sideways offset saturates...
+    assert!((at_limit.0.x - beyond.0.x).abs() < 1e-5);
+
+    // ...and everything past that just goes further back.
+    assert!(
+        beyond.0.z < at_limit.0.z - ARC_RECEDE * 0.5,
+        "expected to recede: {} then {}",
+        at_limit.0.z,
+        beyond.0.z
+    );
+
+    // Wherever we are in a long list, we stay behind the selection (which stands
+    // `SELECT_FORWARD` in front of the row) and in front of the camera.
+    for offset in -6..=6 {
+        let (pos, _, scale) = case_layout(offset as f32);
+        assert!(
+            pos.z <= SELECT_FORWARD,
+            "offset {offset} wrapped forward: {pos:?}"
+        );
+        assert!(pos.x.abs() < ARC_RADIUS);
+        assert!(scale.x >= 0.55 * CASE_SCALE);
+    }
+}
+
+#[test]
+fn a_reflection_lands_below_the_floor_and_is_mirrored() {
+    let layout = case_layout(2.0);
+    let (pos, rot, scale) = reflect_in_floor(layout, FLOOR_Y);
+
+    // Same footprint, dropped to the far side of the floor.
+    assert_eq!(pos.x, layout.0.x);
+    assert_eq!(pos.z, layout.0.z);
+    assert!((pos.y - (2.0 * FLOOR_Y - layout.0.y)).abs() < 1e-6);
+    assert!(pos.y < FLOOR_Y, "the reflection must be under the floor");
+
+    // Orientation matches (a pure turn is unaffected by the mirror); the
+    // geometry itself is flipped in Y.
+    assert!(
+        rot.dot(layout.1).abs() > 1.0 - 1e-6,
+        "expected {layout:?}, got {rot:?}"
+    );
+    assert_eq!(scale.x, layout.2.x);
+    assert_eq!(scale.y, -layout.2.y);
+    assert_eq!(scale.z, layout.2.z);
+}
+
+#[test]
+fn debug_text_shows_placeholders_before_measurements_exist() {
+    let text = format_debug_text(None, None, None, "Fifo", "1280x720");
+    assert_eq!(text.lines().count(), 6, "got: {text}");
+    assert!(text.contains("---"), "got: {text}");
+    assert!(text.contains("Fifo"), "got: {text}");
+    assert!(text.contains("1280x720"), "got: {text}");
+    // No FPS/frame-time/entity numbers should be rendered yet.
+    assert!(!text.contains("0.0"), "got: {text}");
+}
+
+#[test]
+fn debug_text_formats_measurements() {
+    let text = format_debug_text(Some(59.94), Some(16.68), Some(27.0), "Fifo", "2560x1440");
+    assert_eq!(text.lines().count(), 6, "got: {text}");
+    assert!(text.contains("59.9"), "got: {text}");
+    assert!(text.contains("16.68 ms"), "got: {text}");
+    assert!(text.contains("27"), "got: {text}");
+    assert!(text.contains("Fifo"), "got: {text}");
+    assert!(text.contains("2560x1440"), "got: {text}");
+}
+
+#[test]
+fn every_layer_of_the_outline_is_lit_and_faded() {
+    for layer in OUTLINE_LAYERS {
+        let material = outline_material(layer.fade);
+
+        // Front faces culled, and not double sided: this is what turns a grown
+        // shell into a rim, and what keeps it from covering the case it is round.
+        assert_eq!(material.cull_mode, Some(Face::Front));
+        assert!(!material.double_sided);
+
+        // It carries its own light and nothing else, and that light is the accent
+        // turned up far enough for the bloom pass to see once the layers have
+        // stacked — which the test below asks about.
+        assert_eq!(material.reflectance, 0.0);
+        assert_eq!(material.emissive, OUTLINE_EMISSIVE);
+
+        // Laid over the space around the case rather than painted on it, which is
+        // what lets the layers stack into a fade rather than a flat band.
+        assert_eq!(material.alpha_mode, AlphaMode::Blend);
+        assert_eq!(material.base_color, Color::srgba(0.0, 0.0, 0.0, layer.fade));
+        assert!(
+            material.base_color.alpha() < 1.0,
+            "a layer that does not fade is an opaque one"
+        );
+        assert!(
+            layer.of > 0.0 && layer.of <= 1.0,
+            "a layer reaches {:.2} of the outline's width",
+            layer.of
+        );
+    }
+    // Thinner than the four pixels it was — a metre is 162 px at the depth the
+    // selection stands at — but not so thin it disappears between two pixels.
+    let px = OUTLINE_METRES * 162.0;
+    assert!(
+        (2.0..3.0).contains(&px),
+        "the stroke is {px:.1} px across, which is not thinner"
+    );
+}
+
+#[test]
+fn the_outline_is_heaviest_at_the_case_and_faintest_at_its_edge() {
+    // None of this makes the outline thicker than it was: the widest layer
+    // reaches exactly OUTLINE_METRES out and nothing reaches further.
+    let farthest = OUTLINE_LAYERS.iter().fold(0.0f32, |far, l| far.max(l.of));
+    assert!(
+        (farthest - 1.0).abs() < 1e-6,
+        "the outline reaches {farthest} of the width it is allowed"
+    );
+
+    // And it fades the way round it is meant to: never lighter on the way out.
+    // Steps of an eighth, because the layers land on quarters. The first step
+    // is measured against 1.0, which the stroke can only ever be lighter than.
+    let mut previous = 1.0;
+    for step in 0..=8 {
+        let across = step as f32 / 8.0;
+        let coverage = outline_coverage(across);
+        assert!(
+            coverage <= previous + 1e-6,
+            "the outline lightens at {across:.3} of the way out"
+        );
+        previous = coverage;
+    }
+
+    // Heavy where it meets the case and faint where it lets go of it: an
+    // outline that ended as strongly as it started is the flat band this was.
+    let at_the_case = outline_coverage(0.0);
+    let at_the_edge = outline_coverage(0.99);
+    assert!(
+        at_the_case > 0.7,
+        "the stroke starts at {at_the_case:.2} of the accent, which is thin"
+    );
+    assert!(
+        at_the_edge < 0.3,
+        "the stroke ends at {at_the_edge:.2} of the accent, which is not faint"
+    );
+    assert!(
+        at_the_case > at_the_edge * 2.0,
+        "the fade is only {:.1} times over the stroke",
+        at_the_case / at_the_edge
+    );
+
+    // The heavy end still has to clear 1.0 of blue, or the bloom pass never
+    // sees the outline at all — which is the brightness the flat stroke had,
+    // at the place along it that matters.
+    let lit = OUTLINE_EMISSIVE.blue * at_the_case;
+    assert!(
+        lit > 1.0,
+        "the stroke puts only {lit:.2} of blue against the case"
+    );
+}
+
+#[test]
+fn the_outline_is_the_same_width_all_the_way_round() {
+    // What the grown shell adds to the case, in metres: it has to come out at
+    // twice OUTLINE_METRES — that much on each half extent — on every axis,
+    // which is the whole reason the scale is worked out one axis at a time. A
+    // single number for all three would lay centimetres of outline across the
+    // front and back of a case and millimetres along its edges.
+    for scale in [Vec3::splat(CASE_SCALE), Vec3::splat(CASE_SCALE * 0.6)] {
+        let grown = scale * outline_scale(scale, OUTLINE_METRES);
+        // Each axis in turn: the case's own extent, the scale the fan gave it,
+        // and the scale its outline wears.
+        for (extent, plain, outlined) in [
+            (CASE_W, scale.x, grown.x),
+            (CASE_H, scale.y, grown.y),
+            (CASE_D, scale.z, grown.z),
+        ] {
+            let added = extent * outlined - extent * plain;
+            assert!(
+                (added - 2.0 * OUTLINE_METRES).abs() < 1e-5,
+                "the outline is {added:.5} m across, not {}",
+                2.0 * OUTLINE_METRES
+            );
+        }
+    }
+
+    // And the three axes are the right way round: the thin one needs the most
+    // growth to gain the same millimetres, and the wide one the least.
+    let scale = Vec3::splat(CASE_SCALE);
+    let grown = scale * outline_scale(scale, OUTLINE_METRES);
+    assert!(grown.z > grown.x, "the thin axis should grow the most");
+    assert!(grown.x > grown.y, "and the wide one more than the tall one");
+}
+
+#[test]
+fn an_icon_outline_grows_the_icon_by_its_own_thickness() {
+    const SIDE: usize = 32;
+    const BOX: f32 = ICON_SIZE + 2.0 * ICON_OUTLINE_PX;
+    let fill = icon_texture(Icon::Details);
+    let outline = icon_outline_texture(Icon::Details);
+    let fill = fill.data.as_chunks::<4>().0;
+    let outline = outline.data.as_chunks::<4>().0;
+
+    // How far the shape reaches from the middle of its texture, in texture
+    // pixels. Both textures are 32 px across, but they are shown over boxes of
+    // different sizes, so the two have to be brought onto the screen before
+    // they can be compared: a texture pixel is 18/32 of a screen pixel on the
+    // icon and 22/32 on its outline.
+    let middle = SIDE as f32 / 2.0;
+    let reach = |pixels: &[[u8; 4]]| {
+        let mut farthest = 0.0f32;
+        for (i, pixel) in pixels.iter().enumerate() {
+            if pixel[3] > 8 {
+                let (x, y) = (i % SIDE, i / SIDE);
+                farthest = farthest
+                    .max((x as f32 + 0.5 - middle).abs())
+                    .max((y as f32 + 0.5 - middle).abs());
+            }
+        }
+        farthest
+    };
+    let grown = reach(outline) / SIDE as f32 * BOX - reach(fill) / SIDE as f32 * ICON_SIZE;
+    assert!(
+        (grown - ICON_OUTLINE_PX).abs() < 0.5,
+        "the outline grew the icon by {grown:.2} px, not {ICON_OUTLINE_PX}"
+    );
+
+    // Growing a shape can only cover more of it, and the corners stay clear:
+    // the grown shape just reaches the edge of its own texture, which is what
+    // stops the outline being cropped.
+    let covered = |pixels: &[[u8; 4]]| pixels.iter().filter(|pixel| pixel[3] > 128).count();
+    assert!(covered(outline) > covered(fill));
+    for corner in [0, SIDE - 1, (SIDE - 1) * SIDE, SIDE * SIDE - 1] {
+        assert_eq!(outline[corner][3], 0, "the outline reaches a corner");
+    }
+}
+
+#[test]
+fn a_held_direction_waits_then_speeds_up() {
+    // Nothing at all for the first moment, so a tap is one case and no more.
+    assert_eq!(held_scroll_rate(0.0), 0.0);
+    assert_eq!(held_scroll_rate(SCROLL_DELAY - 0.01), 0.0);
+    assert_eq!(held_scroll_rate(SCROLL_DELAY), SCROLL_START_RATE);
+
+    // Then it climbs, never dipping, up to the full rate and no further.
+    let mut previous = SCROLL_START_RATE;
+    for step in 0..=200 {
+        let rate = held_scroll_rate(SCROLL_DELAY + SCROLL_RAMP * step as f32 / 100.0);
+        assert!(rate >= previous - 1e-6, "the ramp dips at step {step}");
+        previous = rate;
+    }
+    assert_eq!(
+        held_scroll_rate(SCROLL_DELAY + SCROLL_RAMP),
+        SCROLL_MAX_RATE
+    );
+    assert_eq!(held_scroll_rate(60.0), SCROLL_MAX_RATE);
+
+    // A direction held for one frame moves nothing through the repeat: the
+    // arrow key's own press is what moves that one case.
+    let mut state = ScrollRepeat::default();
+    assert_eq!(held_scroll_steps(&mut state, 1, 1.0 / 60.0), 0);
+
+    // Held, it moves — and the longer it is held the further it gets, which
+    // is the whole point of the ramp.
+    let frames = |seconds: f32| {
+        let mut state = ScrollRepeat::default();
+        let mut moved = 0;
+        for _ in 0..(seconds * 60.0) as i32 {
+            moved += held_scroll_steps(&mut state, 1, 1.0 / 60.0);
+        }
+        moved
+    };
+    let short = frames(0.6);
+    let long = frames(2.0);
+    assert!(short >= 1, "holding for 0.6 s moved nothing");
+    assert!(long > short * 4, "2 s moved {long}, 0.6 s moved {short}");
+    // Two seconds crosses a twelve-case library at least twice over: 0.35 s
+    // of nothing, then 1.1 s of ramp averaging 16.5/s, then 0.55 s at 26/s.
+    assert!(long >= 25, "two seconds only moved {long} cases");
+
+    // The other way moves the other way, and letting go forgets the timer
+    // rather than banking the ramp up for the next press.
+    let mut state = ScrollRepeat::default();
+    assert!(held_scroll_steps(&mut state, -1, 0.5) < 0);
+    assert_eq!(held_scroll_steps(&mut state, 0, 0.5), 0);
+    assert_eq!(state.held, 0.0);
+    assert_eq!(state.direction, 0);
+}
+
+#[test]
+fn the_wheel_moves_one_case_per_notch() {
+    // A wheel reports lines: one notch up is 1.0, and it goes back through
+    // the library, the way a wheel up does everywhere else.
+    let mut carried = 0.0;
+    assert_eq!(wheel_steps(&mut carried, 1.0), -1);
+    assert_eq!(wheel_steps(&mut carried, -1.0), 1);
+    assert_eq!(carried, 0.0);
+
+    // A touchpad's fractions of a notch add up instead of being discarded.
+    let mut carried = 0.0;
+    assert_eq!(wheel_steps(&mut carried, 0.4), 0);
+    assert_eq!(wheel_steps(&mut carried, 0.4), 0);
+    assert_eq!(wheel_steps(&mut carried, 0.4), -1);
+    assert!(
+        carried > 0.0 && carried < WHEEL_STEP,
+        "the leftover should be kept: {carried}"
+    );
+
+    // However hard the wheel is spun, one frame cannot cross more than a few
+    // cases, and nothing is left banked up to keep the row moving after it.
+    let mut carried = 0.0;
+    assert_eq!(wheel_steps(&mut carried, 500.0), -WHEEL_MAX_STEPS);
+    assert_eq!(carried, 0.0);
+
+    // Nonsense from a driver is ignored rather than panicking on the cast.
+    let mut carried = 0.0;
+    assert_eq!(wheel_steps(&mut carried, f32::NAN), 0);
+    assert_eq!(wheel_steps(&mut carried, f32::INFINITY), 0);
+    assert_eq!(carried, 0.0);
+}

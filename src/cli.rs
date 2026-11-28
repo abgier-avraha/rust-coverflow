@@ -1,0 +1,204 @@
+//! Command line arguments, and finding the assets beside the binary.
+//!
+//! Split out of `main.rs`, which is app wiring and nothing else.
+
+use bevy::prelude::*;
+use std::path::{Path, PathBuf};
+
+use crate::gamecube::*;
+use crate::library::*;
+
+pub(crate) const USAGE: &str = "\
+rust-coverflow - GameCube case coverflow prototype
+
+USAGE:
+    rust-coverflow [--assets <dir>] [--capture [seconds]] [--help]
+
+OPTIONS:
+    --assets <dir>       Assets root: the directory holding `assets/`, or the
+                         `assets` directory itself. Without this, the app looks
+                         next to the executable, then up the directory tree,
+                         then CARGO_MANIFEST_DIR.
+    --capture [seconds]  Save a frame to shot.png after N seconds (default 4)
+                         and print the frame rate once a second.
+    -h, --help           Show this message.
+
+CONTROLS:
+    Left / A, Right / D  Scroll through the library.
+    D-pad / left stick   Scroll through the library, on a gamepad.
+    Left mouse + drag    Turn the selected case: sideways to swing its spine and
+                         back into view, up and down to tilt it. The turn is kept
+                         until another case is selected.
+    Right stick          Turn the selected case, the same way and to the same
+                         limits as the drag.
+    F3                   Toggle the debug overlay.
+";
+
+/// Command-line options.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Args {
+    /// Overrides where `assets/` is looked for.
+    pub(crate) assets: Option<PathBuf>,
+    /// Seconds to wait before writing `shot.png`.
+    pub(crate) capture: Option<f32>,
+}
+
+impl Args {
+    pub(crate) fn parse(argv: impl IntoIterator<Item = String>) -> Self {
+        let mut args = Args::default();
+        let mut argv = argv.into_iter();
+
+        while let Some(arg) = argv.next() {
+            match arg.as_str() {
+                "--assets" => args.assets = argv.next().map(PathBuf::from).map(as_asset_root),
+                "--capture" => {
+                    args.capture = Some(
+                        argv.next()
+                            .and_then(|value| value.parse().ok())
+                            .unwrap_or(4.0),
+                    );
+                }
+                "-h" | "--help" => {
+                    println!("{USAGE}");
+                    std::process::exit(0);
+                }
+                other => warn!("ignoring unknown argument: {other}"),
+            }
+        }
+
+        args
+    }
+}
+
+/// Accept either the directory that holds `assets/` or the `assets` directory
+/// itself, since both are natural things to type.
+pub(crate) fn as_asset_root(path: PathBuf) -> PathBuf {
+    if path.join("assets").is_dir() {
+        return path;
+    }
+    if path.file_name().is_some_and(|name| name == "assets") {
+        if let Some(parent) = path.parent() {
+            return parent.to_path_buf();
+        }
+    }
+    path
+}
+
+/// The file whose presence proves a directory really is the assets root: the
+/// first game's sleeve.
+pub(crate) fn artwork_marker(root: &Path) -> PathBuf {
+    root.join("assets").join(sleeve_asset(&GAMES[0]))
+}
+
+/// Parse the two normalised U boundaries written beside the wrap texture:
+/// where the spine starts and where the front starts.
+pub(crate) fn parse_wrap_uv(text: &str) -> Option<WrapUv> {
+    let values: Vec<f32> = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .flat_map(|line| line.split_whitespace())
+        .filter_map(|field| field.parse().ok())
+        .collect();
+
+    match values.as_slice() {
+        [spine_start, front_start] if spine_start < front_start => Some(WrapUv {
+            spine_start: *spine_start,
+            front_start: *front_start,
+        }),
+        _ => None,
+    }
+}
+
+/// Read one sleeve's panel boundaries, falling back to an even split so a
+/// missing or malformed sidecar still renders something sensible.
+pub(crate) fn load_wrap_uv(path: &Path) -> WrapUv {
+    let parsed = std::fs::read_to_string(path)
+        .inspect_err(|error| {
+            warn!("could not read {}: {error}", path.display());
+        })
+        .ok()
+        .and_then(|text| parse_wrap_uv(&text));
+
+    parsed.unwrap_or_else(|| {
+        warn!(
+            "no usable panel boundaries in {}; falling back to an even split",
+            path.display()
+        );
+        WrapUv::FALLBACK
+    })
+}
+
+/// Panel boundaries for every game, in library order, so the sleeve meshes can
+/// be built before the app starts.
+pub(crate) fn load_wrap_layout(root: Option<&Path>) -> Vec<WrapUv> {
+    GAMES
+        .iter()
+        .map(|game| match root {
+            Some(root) => load_wrap_uv(&sleeve_uv_path(root, game)),
+            None => WrapUv::FALLBACK,
+        })
+        .collect()
+}
+
+/// Find the directory that contains `assets/`.
+///
+/// Bevy resolves `assets/` against the executable's own directory, so an exe
+/// run straight out of `target/<triple>/release/` finds nothing. Probe the
+/// plausible locations instead, preferring one that actually holds the cover
+/// scan, and hand the winner to Bevy through `BEVY_ASSET_ROOT` — the one
+/// variable Bevy checks before anything else.
+pub(crate) fn locate_asset_root(
+    override_root: Option<&Path>,
+    exe_dir: Option<&Path>,
+    manifest_dir: Option<&Path>,
+    cwd: Option<&Path>,
+) -> Option<PathBuf> {
+    let mut candidates: Vec<&Path> = Vec::new();
+    candidates.extend(override_root);
+    candidates.extend(exe_dir);
+    // The dev layout, where the exe sits in target/<triple>/release.
+    if let Some(dir) = exe_dir {
+        candidates.extend(dir.ancestors().skip(1).take(5));
+    }
+    candidates.extend(manifest_dir);
+    candidates.extend(cwd);
+
+    let has_art = |root: &Path| artwork_marker(root).is_file();
+    let has_assets = |root: &Path| root.join("assets").is_dir();
+
+    candidates
+        .iter()
+        .copied()
+        .find(|root| has_art(root))
+        .or_else(|| candidates.iter().copied().find(|root| has_assets(root)))
+        .map(Path::to_path_buf)
+}
+
+/// Say where the artwork came from, and flag the common failure modes.
+pub(crate) fn report_asset_root(root: Option<&Path>) {
+    match root {
+        Some(root) if artwork_marker(root).is_file() => {
+            info!("assets: {}", root.display());
+            if root.to_string_lossy().starts_with(r"\\") {
+                warn!(
+                    "assets live on a WSL share, which Windows reads slowly - run \
+                     scripts/package-windows.sh to copy the build somewhere native"
+                );
+            }
+        }
+        Some(root) => warn!(
+            "found assets at {} but {} is missing - run scripts/fetch_test_art.sh",
+            root.display(),
+            sleeve_asset(&GAMES[0])
+        ),
+        None => warn!(
+            "could not find an assets folder - run scripts/fetch_test_art.sh, \
+             or point at one with --assets <dir>"
+        ),
+    }
+}
+
+/// Where each face of each case samples its sleeve, read from the games'
+/// `wrap.uv` sidecars before the app starts. In library order.
+#[derive(Resource)]
+pub(crate) struct WrapLayout(pub(crate) Vec<WrapUv>);

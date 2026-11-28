@@ -1,0 +1,317 @@
+//! The row of cases: where each one stands, and which one is selected.
+//!
+//! Split out of `main.rs`, which is app wiring and nothing else.
+
+use bevy::pbr::{NotShadowCaster, NotShadowReceiver};
+use bevy::prelude::*;
+use std::f32::consts::PI;
+
+use crate::gamecube::*;
+use crate::input::*;
+use crate::theme::*;
+
+/// One case in the arc, or its reflection in the floor.
+#[derive(Component)]
+pub(crate) struct CaseItem {
+    pub(crate) index: usize,
+    pub(crate) title: &'static str,
+    /// The sleeve material, lit up while this case is selected.
+    pub(crate) art: Handle<StandardMaterial>,
+    /// True for the mirrored copy that sits under the floor.
+    pub(crate) reflection: bool,
+}
+
+/// Which case is currently centred / "selected".
+#[derive(Resource)]
+pub(crate) struct Selection {
+    pub(crate) index: usize,
+}
+
+impl Default for Selection {
+    fn default() -> Self {
+        // The middle of the library, rather than the first game. It is what the
+        // row is designed to look like — cases either side of the selection,
+        // the way concept-art/1.png shows them — and the first thing anyone
+        // sees should not be a half-empty row with everything piled up to the
+        // right of the one case on offer.
+        Self {
+            index: CASE_COUNT / 2,
+        }
+    }
+}
+
+/// How far the selected case has been turned by hand. Holding the left mouse
+/// button and dragging spins the case, so its spine and back can be read; the
+/// turn stays put until a different case is selected.
+#[derive(Resource, Default)]
+pub(crate) struct CoverRotation {
+    /// Turn about the case's vertical axis, in radians.
+    pub(crate) yaw: f32,
+    /// Tilt about its horizontal axis, in radians.
+    pub(crate) pitch: f32,
+    /// Whether the button was held on the previous frame.
+    pub(crate) dragging: bool,
+    /// Last cursor position seen, so movement can be turned into a delta.
+    pub(crate) cursor: Vec2,
+}
+
+impl CoverRotation {
+    /// Fold one frame of cursor movement in.
+    ///
+    /// Sideways is unchanged: dragging right turns the case's right edge away
+    /// from the viewer. The tilt is the other way up from the stick's, on
+    /// purpose. Dragging up now leans the case *forward*, so the top of the
+    /// cover comes towards the viewer as the pointer rises — which is how a
+    /// surface answers a finger dragged up it, and how this control felt before
+    /// the two were made to agree. The right stick goes on leaning the case back
+    /// when pushed up (see [`stick_turn`]), so the two controls are two
+    /// different gestures rather than one repeated in two places.
+    pub(crate) fn drag_by(&mut self, delta: Vec2) {
+        self.turn_by(
+            delta.x * DRAG_YAW_PER_PIXEL,
+            -delta.y * DRAG_PITCH_PER_PIXEL,
+        );
+    }
+
+    /// Turn by an angle, whatever the input: a drag arrives as pixels, a stick
+    /// as an angle per frame.
+    pub(crate) fn turn_by(&mut self, yaw: f32, pitch: f32) {
+        // Clamped to half a turn each way: enough to inspect any face, not
+        // enough to spin the case past its own back and lose the front.
+        self.yaw = (self.yaw + yaw).clamp(-PI, PI);
+        self.pitch = (self.pitch + pitch).clamp(-DRAG_PITCH_LIMIT, DRAG_PITCH_LIMIT);
+    }
+
+    /// The rotation to add on top of the case's coverflow pose.
+    pub(crate) fn rotation(&self) -> Quat {
+        Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0)
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.yaw = 0.0;
+        self.pitch = 0.0;
+    }
+}
+
+/// Spawn one case, or the mirrored copy of it that sits under the floor.
+///
+/// The two share meshes and materials; the copy is flipped in Y, which is why
+/// the materials are double sided, and it neither casts nor receives shadows.
+pub(crate) fn spawn_case(
+    commands: &mut Commands,
+    meshes: &CaseMeshes,
+    (plastic, art): (Handle<StandardMaterial>, Handle<StandardMaterial>),
+    index: usize,
+    title: &'static str,
+    reflection: bool,
+) {
+    let layout = case_layout(index as f32);
+    let (position, rotation, scale) = if reflection {
+        reflect_in_floor(layout, FLOOR_Y)
+    } else {
+        layout
+    };
+
+    let children = [
+        (meshes.shell.clone(), plastic),
+        // The sleeve is per game, because its panel boundaries are baked in.
+        (meshes.art[index].clone(), art.clone()),
+    ];
+
+    commands
+        .spawn((
+            Transform::from_translation(position)
+                .with_rotation(rotation)
+                .with_scale(scale),
+            Visibility::default(),
+            CaseItem {
+                index,
+                title,
+                art,
+                reflection,
+            },
+        ))
+        .with_children(|case_entity| {
+            for (mesh, material) in children {
+                let mut mesh_entity = case_entity.spawn((
+                    Mesh3d(mesh),
+                    MeshMaterial3d(material),
+                    Transform::default(),
+                ));
+                if reflection {
+                    mesh_entity.insert((NotShadowCaster, NotShadowReceiver));
+                }
+            }
+        });
+}
+
+/// Target transform for a case `offset` whole steps away from the selection.
+///
+/// Cases sit on an arc around the viewer and turn to face it, so the row curves
+/// away into the distance the way the concept art does. Past [`ARC_MAX_ANGLE`]
+/// they stop turning and simply recede, which stops a long list from wrapping
+/// round behind the camera.
+///
+/// The selection itself is pulled [`SELECT_FORWARD`] towards the viewer, out of
+/// the arc: a case turned by hand sweeps a circle wider than the space between
+/// neighbours, and at the arc's own depth its corners would pass through them.
+///
+/// Returns `(translation, rotation, scale)` and is pure, so the coverflow can be
+/// validated by tests rather than by eye.
+pub(crate) fn case_layout(offset: f32) -> (Vec3, Quat, Vec3) {
+    let wanted = offset * ARC_STEP;
+    let theta = wanted.clamp(-ARC_MAX_ANGLE, ARC_MAX_ANGLE);
+    let over = (wanted.abs() - ARC_MAX_ANGLE).max(0.0);
+
+    // Only the selection comes forward; everything else holds the arc, so the
+    // row keeps its shape as the selection moves along it.
+    let forward = if offset == 0.0 { SELECT_FORWARD } else { 0.0 };
+
+    let translation = Vec3::new(
+        ARC_RADIUS * theta.sin(),
+        0.0,
+        -ARC_RADIUS * (1.0 - theta.cos()) - over * ARC_RECEDE + forward,
+    );
+    let rotation = Quat::from_rotation_y(-theta);
+    // Every case is [`CASE_SCALE`] of a real one, which is what makes the row
+    // shorter in the frame and leaves the title card its room underneath.
+    let scale = Vec3::splat((1.0 - offset.abs() * SCALE_FALLOFF).max(0.55) * CASE_SCALE);
+
+    (translation, rotation, scale)
+}
+
+/// The floor reflection of a case: same X and Z, dropped below the floor, with
+/// the Y scale inverted so the geometry really is mirrored.
+///
+/// Mirroring also has to be applied to the orientation. Seen in the floor, a
+/// case turned away from the viewer turns *towards* them instead, and a case
+/// tilted back tilts forward: in the rotation's Y-X-Z angles that leaves the
+/// yaw alone and negates the tilt and roll.
+pub(crate) fn reflect_in_floor(
+    (position, rotation, scale): (Vec3, Quat, Vec3),
+    floor_y: f32,
+) -> (Vec3, Quat, Vec3) {
+    let (yaw, pitch, roll) = rotation.to_euler(EulerRot::YXZ);
+    (
+        Vec3::new(position.x, 2.0 * floor_y - position.y, position.z),
+        Quat::from_euler(EulerRot::YXZ, yaw, -pitch, -roll),
+        Vec3::new(scale.x, -scale.y, scale.z),
+    )
+}
+
+/// Hold the left mouse button and drag to turn the selected case: sideways to
+/// swing its spine and back into view, up and down to tilt it. The turn stays
+/// put afterwards, and is dropped when a different case is selected.
+pub(crate) fn rotate_selected_case(
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut motion: EventReader<CursorMoved>,
+    selection: Res<Selection>,
+    mut cover: ResMut<CoverRotation>,
+) {
+    // Selecting another case puts the cover back the way it was.
+    if selection.is_changed() {
+        cover.reset();
+    }
+
+    // Follow the cursor every frame, dragging or not, so the first frame of a
+    // drag measures movement from where the cursor actually is.
+    let mut delta = Vec2::ZERO;
+    for event in motion.read() {
+        delta += event.position - cover.cursor;
+        cover.cursor = event.position;
+    }
+
+    cover.dragging = buttons.pressed(MouseButton::Left);
+    if cover.dragging && delta != Vec2::ZERO {
+        cover.drag_by(delta);
+    }
+}
+
+/// How many of the library land inside a window of the given aspect ratio,
+/// counting outwards from the selection.
+///
+/// A case's size in pixels and the spacing between cases both come from the
+/// camera's field of view rather than from the window, so widening the window
+/// reveals more of the same fan at the same sizes — which is what "as many games
+/// as fit on screen" means.
+///
+/// The walk stops at the first neighbour that is off the edge of the window, or
+/// at the fan's own limit, whichever comes first. The limit matters: past
+/// [`ARC_MAX_ANGLE`] cases stop moving outwards and only recede, so they sit
+/// directly behind the case in front of them and are not separately visible.
+/// Counting stops there rather than counting them twice.
+///
+/// This is pure, so the arrangement is pinned down by tests rather than by
+/// looking: 11 of the 12 show in a 16:9 window, which is what concept-art/1.png
+/// shows, and 7 in a 4:3 one.
+pub(crate) fn visible_cases(aspect: f32) -> usize {
+    // Bevy's camera takes a *vertical* fov, so the horizontal half-extent at
+    // depth `d` is tan(fov / 2) * aspect * d.
+    let half_width_per_depth = (CAMERA_FOV * 0.5).tan() * aspect;
+    let spread_until = (ARC_MAX_ANGLE / ARC_STEP).floor() as usize;
+
+    let mut steps_each_side = 0;
+    for step in 1..=spread_until {
+        let (position, _, _) = case_layout(step as f32);
+        let depth = CAMERA_Z - position.z;
+        if position.x.abs() > half_width_per_depth * depth {
+            break;
+        }
+        steps_each_side = step;
+    }
+
+    (1 + 2 * steps_each_side).min(CASE_COUNT)
+}
+
+/// Animate every case towards its fanned-out coverflow position.
+pub(crate) fn layout_cases(
+    time: Res<Time>,
+    selection: Res<Selection>,
+    cover: Res<CoverRotation>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut query: Query<(&CaseItem, &mut Transform)>,
+) {
+    for (case, mut transform) in &mut query {
+        let chosen = case.index == selection.index;
+        let offset = case.index as f32 - selection.index as f32;
+        let (position, mut rotation, scale) = case_layout(offset);
+
+        // The selected case carries the hand-turned rotation on top of its
+        // coverflow pose; its reflection mirrors that like any other.
+        if chosen {
+            rotation = cover.rotation() * rotation;
+        }
+        let (target_pos, target_rot, target_scale) = if case.reflection {
+            reflect_in_floor((position, rotation, scale), FLOOR_Y)
+        } else {
+            (position, rotation, scale)
+        };
+
+        // A case being turned by hand still eases, just faster: this is what
+        // keeps the turn smooth instead of tracking every mouse delta exactly.
+        let rate = if chosen && cover.dragging {
+            DRAG_SETTLE_RATE
+        } else {
+            SETTLE_RATE
+        };
+        let t = smoothing_factor(rate, time.delta_secs());
+
+        transform.translation = transform.translation.lerp(target_pos, t);
+        transform.rotation = transform.rotation.slerp(target_rot, t);
+        transform.scale = transform.scale.lerp(target_scale, t);
+
+        // Light up the sleeve of the selected case, gently. This adds flat
+        // brightness to the artwork in a nearly neutral colour, which is also a
+        // desaturating filter over it, so the lift is small and now carries only
+        // the difference in brightness between the selection and its neighbours —
+        // they are dimmer because they are further away, not because they are
+        // painted differently.
+        if let Some(mat) = materials.get_mut(&case.art) {
+            mat.emissive = if chosen {
+                LinearRgba::rgb(0.022, 0.024, 0.028)
+            } else {
+                LinearRgba::rgb(0.0, 0.0, 0.0)
+            };
+        }
+    }
+}
