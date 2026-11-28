@@ -233,7 +233,9 @@ pub(crate) fn spawn_library(
 pub(crate) fn switch_console(
     mut commands: Commands,
     time: Res<Time>,
-    selection: Res<Selection>,
+    mut selection: ResMut<Selection>,
+    mut cover: ResMut<CoverRotation>,
+    mut memory: ResMut<RememberedSelection>,
     console: Res<CurrentConsole>,
     mut row: ResMut<Row>,
     mut switching: ResMut<ConsoleSwitch>,
@@ -251,6 +253,18 @@ pub(crate) fn switch_console(
     if !leaving_finished || console.0 == row.console {
         return;
     }
+
+    // The row on screen has gone, so this is where the library changes hands — not
+    // at the keypress. The selection is recorded against the console being left and
+    // restored for the one arriving, and the cover goes back to facing front, all of
+    // it here so that neither row is ever laid out around a selection that has
+    // already moved. Doing it at the keypress slid the outgoing row sideways as it
+    // left, which is what a switch between two consoles at different places in their
+    // libraries looked like.
+    memory.0[row.console] = selection.index;
+    let library = &CONSOLES[console.0 % CONSOLES.len()];
+    selection.index = remembered_index(memory.0[console.0], library.count());
+    cover.reset();
 
     // The badge goes with the row: it names the console, so the old one is wrong
     // the moment the console changes. It is rebuilt below rather than despawned

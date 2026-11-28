@@ -303,9 +303,6 @@ pub(crate) fn switch_input(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
     mut console: ResMut<CurrentConsole>,
-    mut memory: ResMut<RememberedSelection>,
-    mut selection: ResMut<Selection>,
-    mut cover: ResMut<CoverRotation>,
     mut switching: ResMut<ConsoleSwitch>,
 ) {
     let mut step = 0;
@@ -329,13 +326,12 @@ pub(crate) fn switch_input(
         return;
     }
 
-    // Away from this console, remembering where the selection was left, then to the
-    // next one, picking up where *it* was left. Every console starts on its first
-    // game, so the first look at one is the top of its list.
-    memory.0[console.0] = selection.index;
+    // Only the console changes here, and the move starts. The *selection* is left
+    // alone until the new row is built — see `switch_console` — because the row on
+    // screen is laid out around it: moving it now would slide the row that is on its
+    // way out sideways as it goes, which is what switching between two consoles at
+    // different places in their libraries used to look like.
     console.0 = next_console(console.0, CONSOLES.len(), step);
-    selection.index = remembered_index(memory.0[console.0], console.console().count());
-    cover.reset();
     switching.start();
 }
 

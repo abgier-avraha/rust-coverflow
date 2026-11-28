@@ -78,6 +78,14 @@ keep their order — this is the thing that makes them worth doing.
       and reads it back on the way in, so a console returns to the game you were on,
       clamped to the library it actually has. A console being shown for the first
       time starts on the first game in its list.
+      The **selection moves at the swap, not at the keypress**. `switch_input` changes
+      only which console is current; `switch_console` records the index against the
+      console being left and restores the next one's index when it builds the row, at
+      the hold. The row on screen is laid out *around* the selection, so moving it
+      earlier slid the outgoing row sideways to the new console's offsets as it left —
+      the visible left-and-right shifting during a switch between consoles whose
+      selections differed. The lift could not hide that, since both happen in the same
+      hundred milliseconds.
       The transition has three parts of 100 ms each: the row on screen travels
       `CONSOLE_SWITCH_LIFT` straight up and out of the frame while its *reflections*
       fade out, then it holds — nothing on screen, which is where the library is
