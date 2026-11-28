@@ -328,22 +328,13 @@ pub(crate) fn spawn_case(
             OfConsole(console),
         ))
         .with_children(|case_entity| {
-            // Two children: the plastic, then the printed sleeve. Both are children of
-            // the same parent, which is why the sleeve carries the bias that breaks their
-            // tie in the transparent sort — but only the sleeve is marked as neither
-            // casting nor receiving a shadow.
-            //
-            // It has none to cast: it is a panel lying two millimetres off the plastic's
-            // face, so its shadow is exactly the shadow the plastic already throws. And
-            // the reflections are marked the same way, which is the last difference there
-            // was between a blended sleeve that keeps its artwork and one that does not.
-            for (index, (mesh, material)) in children.into_iter().enumerate() {
+            for (mesh, material) in children {
                 let mut mesh_entity = case_entity.spawn((
                     Mesh3d(mesh),
                     MeshMaterial3d(material),
                     Transform::default(),
                 ));
-                if reflection || index == 1 {
+                if reflection {
                     mesh_entity.insert((NotShadowCaster, NotShadowReceiver));
                 }
             }

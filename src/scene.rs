@@ -177,10 +177,15 @@ pub(crate) fn spawn_library(
             // now (`vertex_coloured`), same geometry and same UVs.
             alpha_mode: AlphaMode::Blend,
             double_sided: true,
-            // The reflections keep their tie with the shell they share a translation
-            // with, and this is what breaks it. While the sleeve was opaque, depth did
-            // that job; blended, the sort key has to be told.
-            depth_bias: -0.02,
+            // The tie-breaker with the shell it shares a translation with, and its sign
+            // matters: the transparent phase sorts on view-space Z, which is *negative*
+            // in front of the camera, and the smallest value is drawn first. A positive
+            // bias therefore brings the sleeve nearer and draws it *after* the shell,
+            // which is what puts the artwork on top. A negative one — this was -0.02, and
+            // -1.0 before that — pushed the sleeve behind the shell, and the shell's
+            // blend painted over the artwork. While the cases were opaque, depth writes
+            // hid the mistake.
+            depth_bias: 0.02,
             ..default()
         });
         // The reflection's pair differ from those two in how they take
@@ -198,11 +203,10 @@ pub(crate) fn spawn_library(
         let mut art_reflection = materials.get(&art_material).cloned().unwrap_or_default();
         art_reflection.alpha_mode = AlphaMode::Blend;
         art_reflection.cull_mode = Some(Face::Front);
-        // Bevy sorts the transparent phase by the entity's translation, and a
-        // case's sleeve and shell are children of the same parent, so they tie and
-        // the blend order flickers. One unit of bias pins it, which is the smallest
-        // difference the depth buffer can hold.
-        art_reflection.depth_bias = -0.02;
+        // Bevy sorts the transparent phase by view-space Z, and a case's sleeve and
+        // shell are children of the same parent, so they tie. A positive bias is what
+        // draws the sleeve after its shell — see the note on the case's own sleeve.
+        art_reflection.depth_bias = 0.02;
         let art_reflection = materials.add(art_reflection);
 
         per_case.push(CaseMaterials {
@@ -255,12 +259,18 @@ pub(crate) fn spawn_library(
     // grown by its share of the outline's width with its front faces culled, so
     // only the rim poking past the case survives. `track_case_outline` moves them
     // onto whichever case is selected, so the rims follow its silhouette as it is
-    // turned. The four layers share a translation, so Bevy's sort ties them: a
-    // bias that grows with how far out a layer reaches puts the widest first,
-    // which is the order `outline_coverage` assumes.
+    // turned. The four layers share a translation, so Bevy's sort ties them: the
+    // bias below grows more negative with how far out a layer reaches, which puts
+    // the widest first — the order `outline_coverage` assumes.
     for layer in OUTLINE_LAYERS {
         let mut material = outline_material(layer.fade);
-        material.depth_bias = layer.of * 0.02;
+        // Negative, so the widest layer is the *farthest* in the sort and is drawn
+        // first, with each narrower layer painting over it. The sign matters for the same
+        // reason it does on the sleeve: view-space Z is negative in front of the camera
+        // and the smallest value is drawn first, so a positive bias puts a layer in front
+        // of the case. That was invisible while the cases were opaque — depth hid it —
+        // and it is what painted the selected case white the moment they were blended.
+        material.depth_bias = -layer.of * 0.02;
         let material = materials.add(material);
         inks.push(FadedInk {
             handle: material.clone(),
