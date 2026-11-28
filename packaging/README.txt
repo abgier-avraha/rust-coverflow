@@ -94,8 +94,9 @@ LAYOUT
 
 ABOUT THE ARTWORK
   The twelve sleeves are real scans of American GameCube box art, used here for
-  LOCAL TESTING ONLY. They are third-party copyrighted material and are
-  deliberately not part of the source repository. Replace them with your own
-  scans, or a properly licensed source, before distributing anything.
+  TESTING ONLY. They are third-party copyrighted material. They are in the
+  repository on purpose, so that a clone runs and a demo has something to show,
+  but this folder is not for distribution: replace them with your own scans, or a
+  properly licensed source, before distributing anything.
 
 Rebuild with: ./scripts/package-windows.sh

@@ -4,9 +4,11 @@
 # Assembled Windows build (see scripts/package-windows.sh)
 /dist/
 
-# Local test box art. Third-party copyrighted material used only for local
-# evaluation - fetch it with scripts/fetch_test_art.sh. Never commit it.
-/assets/textures/gamecube/
+# The test box art under assets/textures/gamecube/ is committed on purpose. The
+# scans are third-party copyrighted material used only for local evaluation, but a
+# clone needs something to render and a demo needs something to serve, so they
+# live in the repository rather than being fetched. Replace them with your own
+# scans, or a properly licensed source, before distributing anything.
 
 # Python venv used by scripts/prepare_test_art.py
 /.venv/

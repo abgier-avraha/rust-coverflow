@@ -414,9 +414,10 @@ rather than from the pixels.
 
 ## Box art
 
-The scans are **third-party copyrighted material**, used here only as a local
-test asset, so they are **not committed** — `.gitignore` excludes
-`assets/textures/gamecube/`.
+The scans are **third-party copyrighted material**, used only as a test asset.
+They **are committed**, deliberately: a clone has nothing to render without them,
+and the web demo has nothing to serve. Replace them with your own scans, or a
+properly licensed source, before distributing anything.
 
 ```bash
 ./scripts/fetch_test_art.sh        # downloads and composes all twelve sleeves

@@ -3,10 +3,11 @@
 # Fetch the local test box art: twelve American GameCube releases, one flattened
 # box scan each, composed into the wrap-around textures the launcher uses.
 #
-# WHY A SCRIPT: the art is third-party copyrighted material used here purely as
-# a local test asset, so it is deliberately NOT committed to the repository
-# (see .gitignore). Before shipping anything, replace it with your own scans or
-# a properly licensed source.
+# WHY A SCRIPT: the art is third-party copyrighted material used here purely as a
+# test asset. It is committed anyway, deliberately, so that a clone has something
+# to render; this script is how it was made, and how to remake or replace it.
+# Before shipping anything, replace it with your own scans or a properly licensed
+# source.
 #
 # Source: the Internet Archive "…-gc-hiresscans" uploads, which store each case
 # photographed flat with front, spine and back side by side. Local evaluation
