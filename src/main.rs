@@ -142,6 +142,9 @@ pub(crate) fn main() {
             // the case that is brought forward is laid out afterwards.
             advance_detail,
             detail_input,
+            // After the input, so a step taken this frame becomes the swipe that runs
+            // through it rather than being a frame late.
+            track_detail_slide,
             scroll_input,
             // The row's focus has to be settled before the pad is read, so the
             // d-pad knows whether it is scrolling the library or moving between

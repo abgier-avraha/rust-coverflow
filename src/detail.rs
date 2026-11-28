@@ -22,6 +22,37 @@ use crate::theme::*;
 #[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
 pub(crate) struct DetailView {
     pub(crate) phase: DetailPhase,
+    /// The change of game in progress, if there is one.
+    pub(crate) slide: DetailSlide,
+    /// Which game the view is showing, so that a move of the selection can be told from
+    /// the state it started in.
+    pub(crate) shown: usize,
+}
+
+/// A change of game while the details are open: which game is on its way out, which way
+/// the library moved, and how far through the change it is.
+///
+/// The outgoing game is kept here rather than inferred, because it is no longer the
+/// selection: the moment the row steps, the arriving game is the selection and the one
+/// leaving exists only as an animation.
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct DetailSlide {
+    /// The game that is leaving, if one is.
+    pub(crate) leaving: Option<usize>,
+    /// Which way the library moved: -1 back through it, +1 forward.
+    pub(crate) way: f32,
+    /// How far through, 0 to 1.
+    pub(crate) done: f32,
+}
+
+/// What a step from one game to another does: which game leaves, and which way the two
+/// of them travel. `None` when there is nothing to do. Pure, so a swipe can be checked
+/// without a running app.
+pub(crate) fn slide_step(shown: usize, next: usize) -> Option<(usize, f32)> {
+    if shown == next {
+        return None;
+    }
+    Some((shown, (next as f32 - shown as f32).signum()))
 }
 
 /// The four places it can be.
@@ -109,6 +140,14 @@ pub(crate) fn ease(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// How wide the frame is in world units at the distance the brought-forward case stands.
+///
+/// What the detail pose and a swipe's travel are both measured against: the same
+/// fraction of the frame whatever shape the window is. Pure.
+pub(crate) fn detail_visible_width(aspect: f32) -> f32 {
+    2.0 * DETAIL_DISTANCE * (CAMERA_FOV * 0.5).tan() * aspect.max(0.05)
+}
+
 /// Where the selected case stands and how big it is while the details are open:
 /// brought forward, standing on the floor, filling the left half of the frame.
 ///
@@ -118,8 +157,8 @@ pub(crate) fn ease(t: f32) -> f32 {
 /// be, and the smaller wins, so a narrow frame shrinks the case rather than pushing it
 /// off the side.
 pub(crate) fn detail_pose(aspect: f32, spec: CaseSpec) -> (Vec3, Quat, Vec3) {
-    let visible_height = 2.0 * DETAIL_DISTANCE * (CAMERA_FOV * 0.5).tan();
-    let visible_width = visible_height * aspect.max(0.05);
+    let visible_width = detail_visible_width(aspect);
+    let visible_height = visible_width / aspect.max(0.05);
 
     let size = (DETAIL_HEIGHT * visible_height / CASE_H)
         .min(2.0 * (DETAIL_CENTRE - DETAIL_EDGE) * visible_width / CASE_W);
@@ -211,12 +250,43 @@ pub(crate) fn advance_detail(
     mut play: ResMut<PlayFlash>,
 ) {
     play.0.tick(time.delta());
+
+    if detail.slide.leaving.is_some() {
+        detail.slide.done += time.delta_secs() / DETAIL_SLIDE_SECONDS;
+        if detail.slide.done >= 1.0 {
+            detail.slide = DetailSlide::default();
+        }
+        detail.set_changed();
+    }
+
     if detail.moving() {
         detail.advance(time.delta_secs());
         // Told about the change either way: the step that finishes a move may not move
         // the number, and everything that reads it has to see the move end.
         detail.set_changed();
     }
+}
+
+/// Notice the selection moving while the details are open, and start the swipe.
+///
+/// A second step while one is still running replaces it rather than queueing: the game
+/// that was arriving becomes the one leaving, which is what makes walking quickly
+/// through the library feel continuous rather than stuttering.
+pub(crate) fn track_detail_slide(selection: Res<Selection>, mut detail: ResMut<DetailView>) {
+    if !detail.is_open() {
+        return;
+    }
+    let Some((leaving, way)) = slide_step(detail.shown, selection.index) else {
+        return;
+    };
+
+    detail.slide = DetailSlide {
+        leaving: Some(leaving),
+        way,
+        done: 0.0,
+    };
+    detail.shown = selection.index;
+    detail.set_changed();
 }
 
 /// The click that picks a case, and the keys that open and shut the view.
@@ -250,6 +320,9 @@ pub(crate) fn detail_input(
             || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::East))
         {
             detail.close();
+            // Whatever the swipe was doing ends with the view. The game it was showing
+            // is the selection, so the row and the details agree when it comes back.
+            detail.slide = DetailSlide::default();
             return;
         }
 
@@ -288,6 +361,10 @@ pub(crate) fn detail_input(
         || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::South));
     if confirm {
         if !switching.moving() {
+            // Where the view starts from, so that the first step is a step and not a
+            // swipe from whatever game was shown last time.
+            detail.shown = selection.index;
+            detail.slide = DetailSlide::default();
             detail.open();
         }
         return;
@@ -336,6 +413,8 @@ pub(crate) fn detail_input(
                 selection.index = index;
             }
             if !switching.moving() {
+                detail.shown = index;
+                detail.slide = DetailSlide::default();
                 detail.open();
             }
         }
@@ -379,23 +458,48 @@ pub(crate) fn layout_detail_case(
     // would travel the short way round and lose it, so it is a rotation of its own.
     let spin = Quat::from_rotation_y(detail.spin());
 
+    // The swipe, if one is running. Both games travel the same distance in opposite
+    // directions, so the change reads as one movement rather than as two: the game
+    // arriving comes in from the side it is coming from, and the one leaving sets off
+    // the other way.
+    let slide = detail.slide;
+    let sliding = slide.leaving.is_some();
+    let slide_eased = ease(slide.done);
+    let travel = DETAIL_SLIDE * detail_visible_width(aspect);
+    let arriving_shift = if sliding {
+        slide.way * travel * (1.0 - slide_eased)
+    } else {
+        0.0
+    };
+    let leaving_shift = -slide.way * travel * slide_eased;
+
     for (case, row, mut transform) in &mut cases {
-        if case.index != selection.index {
+        let arriving = case.index == selection.index;
+        let departing = slide.leaving == Some(case.index);
+        if !arriving && !departing {
             continue;
         }
+        // A game on its way out is already standing where the details put it: it has
+        // nowhere left to blend from, only somewhere to slide to.
+        let blend = if departing { 1.0 } else { eased };
+        let shift = if departing { leaving_shift } else { arriving_shift };
+
         let (to_translation, to_rotation, to_scale) = if case.reflection {
             reflect_in_floor((translation, rotation, scale), FLOOR_Y)
         } else {
             (translation, rotation, scale)
         };
+        // Sideways is the frame's own X. A mirrored copy is mirrored in Y, so it travels
+        // the same way along X as the case it belongs to.
+        let to_translation = to_translation + Vec3::X * shift;
 
-        transform.translation = row.translation.lerp(to_translation, eased);
-        transform.rotation = row.rotation.slerp(to_rotation, eased) * spin;
-        transform.scale = row.scale.lerp(to_scale, eased);
+        transform.translation = row.translation.lerp(to_translation, blend);
+        transform.rotation = row.rotation.slerp(to_rotation, blend) * spin;
+        transform.scale = row.scale.lerp(to_scale, blend);
     }
 }
 
-/// Fade every case but the selected one.
+/// Fade every case but the selected one, and the swipe's two games as they trade places.
 ///
 /// The selected case keeps its own materials: it is what the view is about, and with
 /// the badge and the backdrop it is what stays.
@@ -404,19 +508,35 @@ pub(crate) fn fade_detail(
     selection: Res<Selection>,
     cases: Res<RowMaterials>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut applied: Local<Option<f32>>,
+    // Everything the alphas depend on, so nothing is written twice for the same state:
+    // the view's progress, the swipe's progress and direction, and which game is
+    // leaving (-1 for none).
+    mut applied: Local<[f32; 4]>,
 ) {
     let progress = detail.progress();
-    // Nothing is written once the row is at the tint it should be: this would
-    // otherwise dirty thirty materials every frame to no effect.
-    if *applied == Some(progress) {
+    let leaving = detail.slide.leaving.map_or(-1.0, |index| index as f32);
+    let key = [progress, detail.slide.done, detail.slide.way, leaving];
+    if *applied == key {
         return;
     }
-    *applied = Some(progress);
+    *applied = key;
 
     let hidden = 1.0 - ease(progress);
+    let slide_eased = ease(detail.slide.done);
     for (index, case) in cases.0.iter().enumerate() {
-        let alpha = if index == selection.index { 1.0 } else { hidden };
+        let alpha = if index == selection.index {
+            // Arriving, or simply there: it fades up as it slides in, and stands at
+            // full strength once nothing is moving.
+            if detail.slide.leaving.is_some() {
+                slide_eased
+            } else {
+                1.0
+            }
+        } else if detail.slide.leaving == Some(index) {
+            1.0 - slide_eased
+        } else {
+            hidden
+        };
         for handle in [
             &case.plastic,
             &case.art,

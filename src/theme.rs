@@ -318,6 +318,19 @@ pub(crate) const ITEM_RING: Srgba = Srgba::new(0.60, 0.76, 1.0, 0.95);
 /// The hairline rule between two actions.
 pub(crate) const SEPARATOR_INK: Srgba = Srgba::new(0.72, 0.79, 0.95, 0.22);
 
+/// How long a change of game takes while the details are open, in seconds.
+///
+/// Shorter than the move that opens the view: stepping through a library is a repeated
+/// gesture, and a swipe that takes as long as the opening flourish would make each step
+/// feel like a decision.
+pub(crate) const DETAIL_SLIDE_SECONDS: f32 = 0.30;
+/// How far a game slides, as a fraction of the frame's width.
+///
+/// Both games travel this: the one arriving starts here and comes to rest, and the one
+/// leaving sets off from rest and ends here. Small enough that the arriving game's edge
+/// is still recognisable as it comes in.
+pub(crate) const DETAIL_SLIDE: f32 = 0.28;
+
 /// How many whole turns the case makes as it comes forward.
 ///
 /// Whole, and it has to be: a turn that ends part way round leaves the case showing a

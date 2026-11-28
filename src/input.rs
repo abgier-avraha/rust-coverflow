@@ -112,15 +112,10 @@ pub(crate) fn scroll_input(
     mut repeat: ResMut<ScrollRepeat>,
     mut carried: Local<f32>,
     console: Res<CurrentConsole>,
-    detail: Res<DetailView>,
     mut selection: ResMut<Selection>,
 ) {
-    // The detail view holds the row still while it is up: scrolling would change the
-    // game out from under the screen that describes it.
-    if detail.is_open() {
-        return;
-    }
-
+    // This keeps working while the details are open: stepping moves the selection, and
+    // the detail view answers that with its swipe — see `track_detail_slide`.
     let mut delta: i32 = 0;
 
     // A tap moves exactly one case, on the frame it is pressed, rather than
@@ -186,13 +181,11 @@ pub(crate) fn gamepad_input(
     gamepads: Query<&Gamepad>,
     row: Res<ActionRow>,
     console: Res<CurrentConsole>,
-    detail: Res<DetailView>,
     mut selection: ResMut<Selection>,
     mut cover: ResMut<CoverRotation>,
     mut pushed: Local<i32>,
     mut repeat: Local<ScrollRepeat>,
 ) {
-    // Held still while the detail view is up, for the same reason the keys are.
     let Some(pad) = gamepads.iter().next() else {
         return;
     };
@@ -236,10 +229,10 @@ pub(crate) fn gamepad_input(
     let held = if held == 0 { stick } else { held };
     step += held_scroll_steps(&mut repeat, held, time.delta_secs());
 
-    // The library is the row's to scroll while the details are shut. With them open the
-    // stick and the d-pad still turn the case — a case that is forward is yours to
-    // handle — but stepping is held: the row is not on screen to show it.
-    if step != 0 && !detail.is_open() {
+    // Stepping works while the details are open too: the row is not on screen to show
+    // it, but the detail view swipes from one game to the next instead. The stick and the
+    // d-pad keep turning the case as well — a case that is forward is yours to handle.
+    if step != 0 {
         selection.index = stepped_index(selection.index, step, console.console().count());
     }
     let (yaw, pitch) = stick_turn(

@@ -1421,6 +1421,23 @@ fn a_click_picks_the_frontmost_case_under_it() {
     assert_eq!(case_at_cursor(Vec2::new(0.0, 0.0), &[]), None);
 }
 
+/// A step through the library knows which game leaves, and which way the two travel.
+#[test]
+fn stepping_through_the_library_knows_which_game_leaves() {
+    // Standing still is not a step, and starts no swipe.
+    assert_eq!(slide_step(3, 3), None);
+
+    // Forwards leaves the game that was shown, travelling forwards; back is the same
+    // the other way.
+    assert_eq!(slide_step(3, 4), Some((3, 1.0)));
+    assert_eq!(slide_step(4, 3), Some((4, -1.0)));
+
+    // A longer jump still travels one way rather than teleporting: the game leaving is
+    // the one that was on screen, not one of the games in between.
+    assert_eq!(slide_step(2, 9), Some((2, 1.0)));
+    assert_eq!(slide_step(9, 0), Some((9, -1.0)));
+}
+
 /// The Space cap is drawn half again as tall as the letters, and only on the keyboard.
 #[test]
 fn the_space_cap_is_drawn_taller_than_the_letters() {
