@@ -73,8 +73,11 @@ keep their order — this is the thing that makes them worth doing.
       and the PlayStation 2 in `CONSOLES`, and `CurrentConsole` is the resource the
       whole app reads through: how many cases there are, where the sleeves live,
       what the case is shaped like. Q/E and L1/R1 (`GamepadButton::LeftTrigger` and
-      `RightTrigger`) step through them, wrapping at both ends, and carry the
-      selection to the middle of the new library.
+      `RightTrigger`) step through them, wrapping at both ends, and each console
+      keeps its own selection: `RememberedSelection` writes the index on the way out
+      and reads it back on the way in, so a console returns to the game you were on,
+      clamped to the library it actually has. A console being shown for the first
+      time starts in the middle of its own library.
       The transition has two 100 ms phases: the row on screen travels
       `CONSOLE_SWITCH_LIFT` straight up and out of the frame while its *reflections*
       fade out, then the row for the new console is built, comes down that same
