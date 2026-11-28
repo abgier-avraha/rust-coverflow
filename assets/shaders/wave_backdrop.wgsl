@@ -85,7 +85,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Deep blue base. Its own value, unaltered: measured over the top 18% of the
     // frame — above the cases, where the backdrop is all there is — this lands
     // within a couple of counts of the concept art's own sky (see
-    // `scripts/measure_backdrop.py` for the numbers on both).
+    // `scripts/measure_backdrop.py` for the numbers on both), and its chroma at
+    // that height lands within six. The sky's colour is right; it is the ribbons
+    // that were reading muted, and everything below is about them.
     var background = vec3<f32>(
         0.005,
         0.015,
@@ -102,61 +104,77 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Raised like this the median comes back to 52, and the top of the frame is
     // left where it was — 47, against the concept's 46 and the old backdrop's 37.
     // See `scripts/measure_backdrop.py` for all of it.
+    //
+    // Its blue is taken down in the red and green as well, since the glow covers
+    // more of the frame than anything else here and a grey wash over the lower
+    // half is what dulls the row's own reflections.
     let glow = exp(
         -length((uv - vec2<f32>(0.5, 0.35))
         * vec2<f32>(1.0, 1.5)) * 2.5
     );
 
     background += vec3<f32>(
-        0.05,
-        0.09,
-        0.26
+        0.03,
+        0.07,
+        0.30
     ) * glow;
 
     var waves = vec3<f32>(0.0);
+
+    // Each ribbon is a blue with as little of the other two channels as its hue
+    // can spare, which is what makes it read as light rather than as haze. The
+    // earlier set carried a good deal of red and green alongside the blue — a
+    // ribbon's own chroma measured 54 where the concept art's measures 95 — and
+    // the additive stack then summed those off-colours until the whole backdrop
+    // sat somewhere nearer grey. Brightening a ribbon cannot fix that: luminance
+    // is what a pale colour has plenty of. Only deepening its hue does, and the
+    // numbers to hold it to are the chroma rows the measuring script prints.
 
     // Main blue wave layers.
     waves += wave(
         uv, time, 0.2, 0.20,
         0.20, 0.50, 0.10, 15.0,
-        false, vec3<f32>(0.04, 0.20, 0.85)
+        false, vec3<f32>(0.01, 0.14, 0.95)
     );
 
     waves += wave(
         uv, time, 0.4, 0.40,
         0.15, 0.50, 0.10, 17.0,
-        false, vec3<f32>(0.02, 0.45, 1.0)
+        false, vec3<f32>(0.01, 0.42, 1.0)
     );
 
     waves += wave(
         uv, time, 0.3, 0.60,
         0.15, 0.50, 0.05, 23.0,
-        false, vec3<f32>(0.10, 0.65, 1.0)
+        false, vec3<f32>(0.02, 0.68, 1.0)
     );
 
     // Lower flowing cyan layers.
     waves += wave(
         uv, time, 0.1, 0.26,
         0.07, 0.30, 0.10, 17.0,
-        true, vec3<f32>(0.02, 0.25, 0.75)
+        true, vec3<f32>(0.01, 0.22, 0.85)
     );
 
     waves += wave(
         uv, time, 0.3, 0.36,
         0.07, 0.30, 0.10, 17.0,
-        true, vec3<f32>(0.02, 0.55, 1.0)
+        true, vec3<f32>(0.01, 0.58, 1.0)
     );
 
     waves += wave(
         uv, time, 0.5, 0.46,
         0.07, 0.30, 0.05, 23.0,
-        true, vec3<f32>(0.10, 0.75, 1.0)
+        true, vec3<f32>(0.02, 0.82, 1.0)
     );
 
+    // The wide faint one underneath, in the one hue here that is not a straight
+    // blue: carrying a little red gives it a violet cast, which is what keeps the
+    // stack from reading as one colour repeated at seven strengths.
     waves += wave(
         uv, time, 0.2, 0.58,
         0.05, 0.30, 0.20, 15.0,
-        true, vec3<f32>(0.15, 0.35, 1.0)
+        true, vec3<f32>(0.10, 0.22, 1.0)
     );
 
     // Additive blending with the background.
