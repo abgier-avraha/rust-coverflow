@@ -265,6 +265,21 @@ pub(crate) struct CaseMaterials {
     pub(crate) art_reflection: Handle<StandardMaterial>,
 }
 
+/// Where the row wants a case to stand, before anything the detail view does to it.
+///
+/// Kept beside the transform rather than read back out of it, because the detail view's
+/// turn ends up in the transform too. Blending towards the detail pose from the case's
+/// *current* rotation — the eased one, still carrying last frame's turn — slerps the
+/// turn away and then adds it again, which is what made the case appear to spin more
+/// than once on its way forward. From the row's own target pose there is nothing to
+/// undo: the turn is applied to a rotation that never contains one.
+#[derive(Component, Default, Clone, Copy)]
+pub(crate) struct RowPose {
+    pub(crate) translation: Vec3,
+    pub(crate) rotation: Quat,
+    pub(crate) scale: Vec3,
+}
+
 /// Every case's four materials, in the row's own order.
 ///
 /// Kept whole rather than flattened into the fade's list because the detail view
@@ -340,6 +355,12 @@ pub(crate) fn spawn_case(
                 index,
                 art: materials.art.clone(),
                 reflection,
+            },
+            // Where the row wants it, before the detail view gets a say: see `RowPose`.
+            RowPose {
+                translation: position,
+                rotation,
+                scale,
             },
             OfConsole(console),
         ))
@@ -517,9 +538,9 @@ pub(crate) fn layout_cases(
     tuning: Res<Tuning>,
     switching: Res<ConsoleSwitch>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut query: Query<(&CaseItem, &mut Transform)>,
+    mut query: Query<(&CaseItem, &mut Transform, &mut RowPose)>,
 ) {
-    for (case, mut transform) in &mut query {
+    for (case, mut transform, mut pose) in &mut query {
         let chosen = case.index == selection.index;
         let offset = case.index as f32 - selection.index as f32;
         let (position, mut rotation, scale) = case_layout_in(offset, &tuning);
@@ -551,6 +572,12 @@ pub(crate) fn layout_cases(
         transform.translation = transform.translation.lerp(target_pos, t);
         transform.rotation = transform.rotation.slerp(target_rot, t);
         transform.scale = transform.scale.lerp(target_scale, t);
+
+        // Where the row is aiming, kept whole and unspun for the detail view to blend
+        // from — see `RowPose`.
+        pose.translation = target_pos;
+        pose.rotation = target_rot;
+        pose.scale = target_scale;
 
         // Light up the sleeve of the selected case, gently. This adds flat
         // brightness to the artwork in a nearly neutral colour, which is also a

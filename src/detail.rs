@@ -90,13 +90,13 @@ impl DetailView {
         };
     }
 
-    /// How far round the case's extra full turn has got, in radians.
+    /// How far round the case's extra turn has got, in radians.
     ///
-    /// A whole turn over the whole move, so it ends where it began and the case
-    /// arrives the way up it started. Ending at some other angle would leave its back
-    /// to the viewer.
+    /// A whole number of turns over the whole move — see [`DETAIL_TURNS`] — so it ends
+    /// where it began and the case arrives the way up it started. Ending at any other
+    /// angle would leave it showing its back.
     pub(crate) fn spin(&self) -> f32 {
-        ease(self.progress()) * TAU
+        ease(self.progress()) * TAU * DETAIL_TURNS
     }
 }
 
@@ -278,12 +278,15 @@ pub(crate) fn detail_input(
         return;
     }
 
-    // Shut: Enter or Space opens whatever is selected, and so does the pad's bottom
+    // Shut: Space, Enter or P opens whatever is selected, and so does the pad's bottom
     // button — which is what a PlayStation player reads as X, and what a GameCube
-    // player reads as A. It opens the game rather than flashing the row's Play: the
-    // same button starts the game once the details are up, so it means one thing.
-    let confirm = keys.just_pressed(KeyCode::Enter)
-        || keys.just_pressed(KeyCode::Space)
+    // player reads as A. P is here as well as the row's own hotkey because bringing a
+    // game forward is what a player expects it to do, and pressing it while the row is
+    // up cannot also flash the row: this system runs first, and the row's own input
+    // stands down for as long as the details are open.
+    let confirm = keys.just_pressed(KeyCode::Space)
+        || keys.just_pressed(KeyCode::Enter)
+        || keys.just_pressed(KeyCode::KeyP)
         || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::South));
     if confirm {
         if !switching.moving() {
@@ -344,16 +347,20 @@ pub(crate) fn detail_input(
 
 /// Run the case forward, and leave the rest of the row where it is.
 ///
-/// The row's pose is written every frame by `layout_cases` — including for the case
-/// being brought forward — so this blends *from* what that left rather than from a
-/// stored starting pose: the two systems cannot disagree about where the case was.
-/// Its reflection comes along, mirrored from the same pose.
+/// The blend starts from the row's own target pose — [`RowPose`] — rather than from the
+/// transform, which by then still carries last frame's turn. Blending from the transform
+/// would slerp that turn away on the way towards a pose that has none, and then this
+/// frame's turn would be laid on top of the result: the case would turn further and more
+/// raggedly than the one turn it is meant to make.
+///
+/// Its reflection comes along, mirrored from the same detail pose; the row pose it
+/// starts from was already mirrored when the row laid it out.
 pub(crate) fn layout_detail_case(
     detail: Res<DetailView>,
     console: Res<CurrentConsole>,
     selection: Res<Selection>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut cases: Query<(&CaseItem, &mut Transform)>,
+    mut cases: Query<(&CaseItem, &RowPose, &mut Transform)>,
 ) {
     let progress = detail.progress();
     if progress <= 0.0 {
@@ -363,26 +370,25 @@ pub(crate) fn layout_detail_case(
         return;
     };
     let aspect = window.width() / window.height().max(1.0);
-    let pose = detail_pose(aspect, console.console().case);
+    let (translation, rotation, scale) = detail_pose(aspect, console.console().case);
     let eased = ease(progress);
-    // The full turn, laid over wherever the blend has got to. Slerping towards a
-    // rotation a whole turn away would travel the short way round and lose the spin,
-    // so the turn is a rotation of its own, applied after the blend.
+    // The turn, applied after the blend. Slerping towards a rotation a whole turn away
+    // would travel the short way round and lose it, so it is a rotation of its own.
     let spin = Quat::from_rotation_y(detail.spin());
 
-    for (case, mut transform) in &mut cases {
+    for (case, row, mut transform) in &mut cases {
         if case.index != selection.index {
             continue;
         }
-        let to = if case.reflection {
-            reflect_in_floor(pose, FLOOR_Y)
+        let (to_translation, to_rotation, to_scale) = if case.reflection {
+            reflect_in_floor((translation, rotation, scale), FLOOR_Y)
         } else {
-            pose
+            (translation, rotation, scale)
         };
 
-        transform.translation = transform.translation.lerp(to.0, eased);
-        transform.rotation = transform.rotation.slerp(to.1, eased) * spin;
-        transform.scale = transform.scale.lerp(to.2, eased);
+        transform.translation = row.translation.lerp(to_translation, eased);
+        transform.rotation = row.rotation.slerp(to_rotation, eased) * spin;
+        transform.scale = row.scale.lerp(to_scale, eased);
     }
 }
 

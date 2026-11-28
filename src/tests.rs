@@ -1421,6 +1421,37 @@ fn a_click_picks_the_frontmost_case_under_it() {
     assert_eq!(case_at_cursor(Vec2::new(0.0, 0.0), &[]), None);
 }
 
+/// The case's turn is a whole number of turns, so it arrives the way up it started.
+#[test]
+fn the_detail_turn_ends_where_it_started() {
+    // Whole, because anything else leaves the case showing a different face from the one
+    // it was picked up by: a half turn would leave its back to the viewer.
+    assert!(
+        (DETAIL_TURNS - DETAIL_TURNS.round()).abs() < 1e-6,
+        "DETAIL_TURNS must be whole, and is {DETAIL_TURNS}"
+    );
+
+    let mut detail = DetailView::default();
+    detail.open();
+    for _ in 0..600 {
+        detail.advance(1.0 / 600.0);
+    }
+
+    assert!(
+        (detail.spin() - TAU * DETAIL_TURNS).abs() < 1e-3,
+        "the case should turn {DETAIL_TURNS} times, and turned {}",
+        detail.spin() / TAU
+    );
+    // A whole number of turns is the same orientation as none at all, so what is left
+    // when the move finishes is the pose's own turn and nothing more.
+    let turned = Quat::from_rotation_y(detail.spin());
+    assert!(
+        turned.angle_between(Quat::IDENTITY) < 1e-3,
+        "the case would end {} radians round from where it started",
+        turned.angle_between(Quat::IDENTITY)
+    );
+}
+
 /// The view opens, turns the case a whole way round, and shuts again.
 #[test]
 fn the_detail_view_opens_turns_and_shuts() {

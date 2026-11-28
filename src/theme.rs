@@ -318,6 +318,12 @@ pub(crate) const ITEM_RING: Srgba = Srgba::new(0.60, 0.76, 1.0, 0.95);
 /// The hairline rule between two actions.
 pub(crate) const SEPARATOR_INK: Srgba = Srgba::new(0.72, 0.79, 0.95, 0.22);
 
+/// How many whole turns the case makes as it comes forward.
+///
+/// Whole, and it has to be: a turn that ends part way round leaves the case showing a
+/// different face from the one it was picked up by, and a half turn would leave its
+/// back to the viewer. It reads as a strength rather than as a count because it is one.
+pub(crate) const DETAIL_TURNS: f32 = 1.0;
 /// How long the case takes to spin forward and open the details, in seconds.
 ///
 /// One animation for the whole gesture: the case makes a full turn as it comes
