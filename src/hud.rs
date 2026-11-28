@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::library::*;
+use crate::prompts::*;
 use crate::row::*;
 use crate::theme::*;
 
@@ -70,6 +71,11 @@ pub(crate) struct ActionLabel(pub(crate) usize);
 /// An action's icon. Same.
 #[derive(Component)]
 pub(crate) struct ActionIcon(pub(crate) usize);
+
+/// The hotkey prompt shown to the left of an action's icon: a keycap or a pad
+/// button, out of `assets/textures/input`. Which one is `prompts`' business.
+#[derive(Component)]
+pub(crate) struct ActionPrompt(pub(crate) usize);
 
 /// An action's icon outline: the same shape grown, drawn behind the icon, and
 /// tinted by the same system that tints the icon itself, so a state cannot reach
@@ -313,10 +319,18 @@ pub(crate) fn track_pointer(
 
 /// Keyboard and gamepad navigation of the action row.
 ///
-/// Tab and Shift+Tab move between the actions and engage the row; Enter, Space or
-/// the pad's bottom button presses the focused one, which flashes its press
-/// colour. The row is decoration — nothing is wired to it yet — so a flash is the
-/// honest amount of feedback to give rather than pretending something happened.
+/// Tab and Shift+Tab move between the actions and engage the row; Enter or Space
+/// presses the focused one, which flashes its press colour. The row is decoration
+/// — nothing is wired to it yet — so a flash is the honest amount of feedback to
+/// give rather than pretending something happened.
+///
+/// Each action also has a hotkey of its own, and that one does not care where the
+/// focus is: P, I, S and F on the keyboard, and the four face buttons on a pad.
+/// They are what the prompts beside the labels promise, so they have to mean the
+/// action beside them and not "whichever one happens to be focused" — which is
+/// why the pad's bottom button presses Play now rather than confirming the row.
+/// Tab still walks the row, and the d-pad still moves between the actions while
+/// the row is engaged, so nothing has been lost by it.
 ///
 /// On a pad the d-pad moves the focus while the row is engaged and scrolls the
 /// library while it is not, so one control does both without a modifier key. The
@@ -338,7 +352,19 @@ pub(crate) fn action_row_input(
         let backwards = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
         steps += if backwards { -1 } else { 1 };
     }
-    let mut press = keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space);
+    let press = keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space);
+
+    // The keyboard's own four, whatever has the focus.
+    let mut hotkey = KEYS
+        .iter()
+        .position(|key| keys.just_pressed(*key))
+        .or_else(|| {
+            gamepads.iter().next().and_then(|pad| {
+                BUTTONS
+                    .iter()
+                    .position(|button| pad.just_pressed(*button))
+            })
+        });
 
     if let Some(pad) = gamepads.iter().next() {
         if pad.just_pressed(GamepadButton::DPadDown) {
@@ -354,14 +380,16 @@ pub(crate) fn action_row_input(
             if pad.just_pressed(GamepadButton::DPadLeft) {
                 steps -= 1;
             }
-            press |= pad.just_pressed(GamepadButton::South);
         }
     }
 
     for _ in 0..steps.unsigned_abs() {
         row.focused = next_focus(row.focused, ACTIONS.len(), steps < 0);
     }
-    if press {
+
+    if let Some(index) = hotkey.take() {
+        row.flash = Some((index, ACTION_FLASH));
+    } else if press {
         row.flash = Some((row.focused, ACTION_FLASH));
     }
 }

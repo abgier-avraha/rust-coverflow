@@ -94,14 +94,28 @@ impl CoverRotation {
     }
 }
 
+/// A case's four materials: the pair the case itself is drawn with, and the same
+/// pair with blending turned on, for its reflection.
+///
+/// The reflection's pair differ in that alone. The fade itself is in the mesh's
+/// vertex colours — see [`crate::gamecube::reflection_alpha`] — because a
+/// material cannot carry a gradient and the sleeve's own UVs are full of artwork.
+#[derive(Clone)]
+pub(crate) struct CaseMaterials {
+    pub(crate) plastic: Handle<StandardMaterial>,
+    pub(crate) art: Handle<StandardMaterial>,
+    pub(crate) plastic_reflection: Handle<StandardMaterial>,
+    pub(crate) art_reflection: Handle<StandardMaterial>,
+}
+
 /// Spawn one case, or the mirrored copy of it that sits under the floor.
 ///
-/// The two share meshes and materials; the copy is flipped in Y, which is why
-/// the materials are double sided, and it neither casts nor receives shadows.
+/// The two share a shape. The copy wears the faded meshes and the blending
+/// materials, and it neither casts nor receives a shadow.
 pub(crate) fn spawn_case(
     commands: &mut Commands,
     meshes: &CaseMeshes,
-    (plastic, art): (Handle<StandardMaterial>, Handle<StandardMaterial>),
+    materials: &CaseMaterials,
     index: usize,
     title: &'static str,
     reflection: bool,
@@ -113,11 +127,24 @@ pub(crate) fn spawn_case(
         layout
     };
 
-    let children = [
-        (meshes.shell.clone(), plastic),
-        // The sleeve is per game, because its panel boundaries are baked in.
-        (meshes.art[index].clone(), art.clone()),
-    ];
+    let children = if reflection {
+        [
+            (
+                meshes.reflection_shell.clone(),
+                materials.plastic_reflection.clone(),
+            ),
+            (
+                meshes.reflection_art[index].clone(),
+                materials.art_reflection.clone(),
+            ),
+        ]
+    } else {
+        [
+            (meshes.shell.clone(), materials.plastic.clone()),
+            // The sleeve is per game, because its panel boundaries are baked in.
+            (meshes.art[index].clone(), materials.art.clone()),
+        ]
+    };
 
     commands
         .spawn((
@@ -128,7 +155,7 @@ pub(crate) fn spawn_case(
             CaseItem {
                 index,
                 title,
-                art,
+                art: materials.art.clone(),
                 reflection,
             },
         ))

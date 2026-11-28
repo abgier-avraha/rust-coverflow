@@ -186,7 +186,16 @@ The look follows `concept-art/1.png`:
   while the tilt and roll are negated, so a case leaning back in the floor leans
   forward, and one turned sideways stays turned that way. This is far cheaper and
   more predictable than screen-space reflections, and it needs no environment
-  map.
+  map. Each reflection fades as it goes: 0.80 of the case where it meets the
+  floor, nothing at all by its far end. The fade is baked into the reflection's
+  own meshes as a vertex colour (`reflection_alpha`) — `StandardMaterial` takes a
+  mesh's colour as its base colour, alpha included, so a vertex colour is the one
+  place a gradient can live without a second shader — and that is why a case and
+  its reflection have meshes of their own: sharing one would fade the case too.
+  Measured down the middle of the frame, the reflection reads at 38% of the
+  case's brightness where it starts, 26% at 90 px along and 16% at 290 px, where
+  it has gone. The sheet over it is why the numbers are not 80%: the reflection
+  is at 0.80, and the floor's own film sits over that.
 * **Backdrop** — the wave, in `assets/shaders/wave_backdrop.wgsl`: seven ribbons,
   each a sine line lit on one side of itself and fading away on the other, in the
   spirit of the PS5's. It is painted in *screen* space, from the viewport Bevy
@@ -314,7 +323,20 @@ The look follows `concept-art/1.png`:
   with the icon drawn on top of it, and the grown shape is drawn small enough
   inside its texture that it reaches the edge and no further. The primary action
   is the one that wears the accent colour at rest, which is what the concept art
-  does with its Play label. Tab and Shift+Tab walk
+  does with its Play label. Every action also carries a hotkey prompt to the left
+  of its icon — a keycap or a pad button out of `assets/textures/input`, swapped
+  for whichever device was last touched (`prompts`) — and unlike Enter and Space
+  those press their own action rather than the focused one, because that is what a
+  prompt beside a label promises. P, I, S and F are the keyboard's four; the pads'
+  are their face buttons, bottom-left-top-right, which is A/X/Y/B on an Xbox pad
+  and cross/square/triangle/circle in the same four places on a PlayStation one, so
+  one row of prompts reads correctly on both. The keyboard's are drawn untinted —
+  `Alt` is a dark keycap with a bright legend on it, and tinting would eat the
+  letter — while the pads' are monochrome line art and take the item's own ink. The
+  four items are one width with their contents centred, so each has the same space
+  on its right as on its left and the rules sit halfway between two boxes: measured
+  on a frame, the rules come out 186 px apart and 7.5 px from each box either side.
+  Tab and Shift+Tab walk
   the row and engage it, Enter or Space flashes the focused action, and on a pad
   d-pad down engages the row so left and right move between the actions instead
   of scrolling the library. The state table is pure (`item_look`) and tested: no
@@ -510,6 +532,8 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | D-pad left/right | Scroll (one step per press, repeating while held) — or move between the actions while the row has the focus |
 | `Tab` / `Shift+Tab` | Move between the actions, and give the row the focus |
 | `Enter` / `Space` | Press the focused action (a flash: nothing is wired up yet) |
+| `P` / `I` / `S` / `F` | Play, Details, Settings, Add to Favorites: each action's own hotkey, whatever has the focus |
+| Pad face buttons | The same four, in the order the prompts draw them: bottom (A / cross) Play, left (X / square) Details, top (Y / triangle) Settings, right (B / circle) Add to Favorites |
 | Left stick | Scroll (one step per push past the deadzone, then repeating and speeding up while it is held) |
 | D-pad down / up | Take the focus into the action row / hand it back to the library |
 | `F11` | Toggle borderless fullscreen |
@@ -545,11 +569,13 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 45 tests: geometry, coverflow layout and how much of it fits,
+cargo test-host   # 50 tests: geometry, coverflow layout and how much of it fits,
                   #            how much of it the camera can see, the action row's
                   #            four states and its focus order, the scrim, the
                   #            icons, drag and stick maths, frame-rate
-                  #            independence, asset lookup, the wave's shader
+                  #            independence, asset lookup, the wave's shader, the
+                  #            reflection's fade and which meshes carry it, which
+                  #            family a pad is and that all twenty prompts exist
 cargo lint        # clippy against the Windows target, and it is expected to be clean
 cargo fmt
 ```
@@ -586,6 +612,12 @@ The modules this describes:
 `src/backdrop.rs` — the wave's material: `WAVE_SHADER`, the path Bevy resolves at
 runtime, and the culling it has to turn off because the camera sits inside the
 sphere. Everything about how it looks is in the shader itself.
+
+`src/prompts.rs` — which device the row's hotkey prompts are drawn for, and where
+each prompt lives in `assets/textures/input`. `classify_pad` reads a pad's family
+out of its vendor ID and name, `prompt_path` is the whole of the icon set's
+layout, and both are pure and tested; `track_input_device` follows whatever was
+last touched and `update_prompts` repaints the row when it changes.
 
 `src/gamecube.rs` — the procedural case geometry (see above), plus `CaseMeshes`,
 which builds the shell mesh once and one sleeve mesh per game.

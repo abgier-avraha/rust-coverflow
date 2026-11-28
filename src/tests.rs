@@ -17,6 +17,7 @@ use crate::hud::*;
 use crate::input::*;
 use crate::library::*;
 use crate::outline::*;
+use crate::prompts::*;
 use crate::row::*;
 use crate::theme::*;
 
@@ -390,6 +391,109 @@ fn the_wave_is_measured_in_the_viewport_not_in_a_fixed_resolution() {
         !source.contains("1920") && !source.contains("1080"),
         "a fixed resolution has crept back in"
     );
+}
+
+#[test]
+fn the_reflection_fades_from_the_floor_line_to_nothing() {
+    // The mirror is what puts a case's *bottom* against the floor, so the ramp
+    // runs the other way up the geometry: full at the bottom edge, nothing at the
+    // top, and the top of the case is the far end of its reflection.
+    let bottom = reflection_alpha(-CASE_H * 0.5);
+    let middle = reflection_alpha(0.0);
+    let top = reflection_alpha(CASE_H * 0.5);
+
+    assert!((bottom - REFLECTION_NEAR).abs() < 1e-5, "got {bottom}");
+    assert!((top - REFLECTION_FAR).abs() < 1e-5, "got {top}");
+    assert!(bottom > middle && middle > top, "the ramp runs backwards");
+
+    // Clamped where the chamfer reaches past the case's own height, rather than
+    // going negative or over the top.
+    assert!((reflection_alpha(-CASE_H) - REFLECTION_NEAR).abs() < 1e-5);
+    assert!(reflection_alpha(CASE_H * 2.0).abs() < 1e-5);
+}
+
+#[test]
+fn only_the_reflection_meshes_carry_the_fade() {
+    // The fade lives in the mesh's vertex colours, so a case and its reflection
+    // need meshes of their own. Sharing one would fade the case too, which is the
+    // failure this is here to catch.
+    let mut meshes = Assets::<Mesh>::default();
+    let cases = CaseMeshes::build(&mut meshes, &[]);
+    let faded = |handle: &Handle<Mesh>| {
+        meshes
+            .get(handle)
+            .expect("the mesh")
+            .attribute(Mesh::ATTRIBUTE_COLOR)
+            .is_some()
+    };
+
+    assert!(!faded(&cases.shell), "the case's own shell is faded");
+    assert!(faded(&cases.reflection_shell), "the reflection is not");
+}
+
+#[test]
+fn a_pad_is_recognised_from_what_the_os_hands_over() {
+    // Vendor IDs first: they are the part that does not depend on how a driver
+    // spells its own name.
+    assert_eq!(classify_pad("anything", Some(0x045E)), InputDevice::Xbox);
+    assert_eq!(classify_pad("anything", Some(0x057E)), InputDevice::Switch);
+
+    // Sony's two share a vendor ID, so the name is what decides between them.
+    assert_eq!(
+        classify_pad("DualSense Wireless Controller", Some(0x054C)),
+        InputDevice::PlayStation5
+    );
+    assert_eq!(
+        classify_pad("Wireless Controller", Some(0x054C)),
+        InputDevice::PlayStation4
+    );
+
+    // And a pad that arrives with nothing useful still gets a family rather than
+    // the keyboard's prompts: "HID-compliant game controller" is what Windows
+    // reports for one it has no driver for.
+    assert_eq!(
+        classify_pad("HID-compliant game controller", None),
+        InputDevice::Xbox
+    );
+}
+
+#[test]
+fn every_prompt_path_is_a_file_in_the_icon_set() {
+    // A prompt path that does not exist is not an error anywhere — it is a prompt
+    // that silently never appears. All twenty are checked against the set itself.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let devices = [
+        InputDevice::Keyboard,
+        InputDevice::Xbox,
+        InputDevice::PlayStation4,
+        InputDevice::PlayStation5,
+        InputDevice::Switch,
+    ];
+
+    for device in devices {
+        for action in 0..ACTIONS.len() {
+            let path = prompt_path(device, action)
+                .unwrap_or_else(|| panic!("{device:?} has no prompt for action {action}"));
+            assert!(
+                root.join(&path).is_file(),
+                "{device:?}'s prompt for action {action} is missing: {path}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_hotkeys_are_the_ones_the_prompts_advertise() {
+    // The keyboard's four are the mnemonics the row's own docs promise, and the
+    // pad's four are the face buttons in the order the prompts are drawn in —
+    // bottom, left, top, right — so one row of prompts reads the same on an Xbox
+    // pad and a PlayStation one.
+    assert_eq!(KEYS.len(), ACTIONS.len());
+    assert_eq!(BUTTONS.len(), ACTIONS.len());
+    assert_eq!(KEYS[0], KeyCode::KeyP);
+    assert_eq!(KEYS[3], KeyCode::KeyF);
+    assert_eq!(BUTTONS[0], GamepadButton::South);
+    assert_eq!(BUTTONS[3], GamepadButton::East);
 }
 
 #[test]

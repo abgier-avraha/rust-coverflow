@@ -189,6 +189,12 @@ pub(crate) const ICON_SIZE: f32 = 18.0;
 /// Thickness of an icon's outline, in pixels. An icon grows by this on every
 /// side, so an 18 px icon is drawn inside a 22 px box.
 pub(crate) const ICON_OUTLINE_PX: f32 = 2.0;
+/// Size of a hotkey prompt on screen, in pixels.
+///
+/// The prompts ship as 128 px squares, so this is a clean eighth. The same 18 px
+/// as [`ICON_SIZE`]: one is what the action does, the other is what presses it,
+/// and neither should be reading as more important than the other.
+pub(crate) const PROMPT_SIZE: f32 = 18.0;
 
 /// Folder under `assets/` holding one directory per game's sleeve.
 pub(crate) const SLEEVE_DIR: &str = "textures/gamecube";

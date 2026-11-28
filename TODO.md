@@ -94,28 +94,27 @@ keep their order — this is the thing that makes them worth doing.
       whatever sits to its right are arranged. What the right half holds is not
       settled yet — read it off the concept art.
 
-- [ ] **(M)** Hotkeys on the action row, and the right prompt for the device.
-      Play, Details, Settings and Add to Favorites each get a hotkey, drawn to
-      the *left* of the label, the way a console draws a button prompt. The
-      prompt should be the icon for the device last used, out of
-      `assets/textures/input/`: `Keyboard_Mouse` for a key, and `XGamepad`,
-      `P5Gamepad`, `P4Gamepad` or `SGamepad` for a pad button, chosen by the
-      gamepad's reported name. That wants an `InputDevice` resource the input
-      systems keep current — anything from the keyboard or mouse sets it to
-      keyboard, anything from a pad sets it to that pad's family — and the
-      prompts redraw when it changes.
-      Worth settling as part of this: which keys. Enter and Space already flash
-      the focused action, Tab walks the row, and F3, F4, F5 and F11 are taken, so
-      the four want letters or F-keys that are free.
-      `assets/textures/input/` is 1601 files and 20 MB as it stands: pick the
-      handful that are actually used, or decide the lot is worth committing.
-- [ ] **(S)** Even spacing in the action row.
-      An item's icon and label should sit with equal space either side of them,
-      and that space is what separates them from the hairline dividers — the gap
-      on the left of an item equal to the gap on its right, with the dividers
-      landing halfway between neighbours. `scripts/measure_hud.py` can check it
-      rather than the eye: the item pitch is already 156 px (140 + 7.5 + 1 +
-      7.5), so the dividers want to sit exactly between the boxes.
+- [x] **(M)** Hotkeys on the action row, and the right prompt for the device.
+      Done as `src/prompts.rs`: P, I, S and F on the keyboard, the four face
+      buttons on a pad, each drawn as a prompt to the left of its icon out of
+      `assets/textures/input`. The device follows whatever was last used —
+      `track_input_device`, off key, click, wheel, mouse-move or anything at
+      all from a pad — and a pad's family comes from its vendor ID, with its name
+      as the fallback, since Windows reports "HID-compliant game controller" for
+      anything it has no driver for.
+      The style is the `Alt` set on the keyboard, left untinted, and the
+      monochrome `_White` prompts on the pads, tinted with the item's own ink.
+      Only twenty files of the 1601 are used; the rest are committed but unread.
+      The pad's bottom button now presses Play rather than confirming the row,
+      which is what the prompt beside the label promises.
+- [x] **(S)** Even spacing in the action row.
+      Contents are centred in their boxes and the rules land halfway between two
+      boxes, so an item has the same space on its right as on its left: measured
+      on a frame, the rules are 186 px apart and 7.5 px from each box either side.
+      The boxes went from 140 px to 170 to hold the prompt — the widest label,
+      "Add to Favorites", measures 104.9 px, so an item is 104.9 + 22 + 18 + two
+      7 px gaps = 158.9 px — which widens the pitch from the concept art's 0.122
+      of the frame to 0.145.
 - [ ] **(L)** A WebAssembly demo, served from GitHub Pages.
       Bevy builds for `wasm32` (the `webgl2` feature and the `wasm-bindgen`
       tooling), so this is a build target, a CI job and a Pages deployment — plus

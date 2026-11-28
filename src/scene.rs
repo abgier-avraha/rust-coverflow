@@ -18,6 +18,7 @@ use crate::gamecube::*;
 use crate::hud::*;
 use crate::library::*;
 use crate::outline::*;
+use crate::prompts::*;
 use crate::row::*;
 use crate::theme::*;
 
@@ -77,7 +78,23 @@ pub(crate) fn setup(
             double_sided: true,
             ..default()
         });
-        per_case.push((plastic, art_material));
+        // The reflection wears the same two materials with blending on: the fade
+        // itself is baked into the reflection's own meshes (see
+        // `gamecube::reflection_alpha`), so nothing else about them differs.
+        let mut plastic_reflection = materials.get(&plastic).cloned().unwrap_or_default();
+        plastic_reflection.alpha_mode = AlphaMode::Blend;
+        let plastic_reflection = materials.add(plastic_reflection);
+
+        let mut art_reflection = materials.get(&art_material).cloned().unwrap_or_default();
+        art_reflection.alpha_mode = AlphaMode::Blend;
+        let art_reflection = materials.add(art_reflection);
+
+        per_case.push(CaseMaterials {
+            plastic,
+            art: art_material,
+            plastic_reflection,
+            art_reflection,
+        });
     }
 
     // Each case, and then its mirror image in the floor.
@@ -86,7 +103,7 @@ pub(crate) fn setup(
             spawn_case(
                 &mut commands,
                 &case,
-                per_case[index].clone(),
+                &per_case[index],
                 index,
                 game.title,
                 reflection,
@@ -379,15 +396,21 @@ pub(crate) fn setup(
             // the scrim, divided by vertical rules, and a pill around each one
             // read as four buttons floating over the artwork.
             //
-            // One width for all four, with the contents packed to the left, so
-            // the icons land at an even spacing instead of drifting with the
-            // length of each label. The pitch is what concept-art/1.png uses:
-            // 0.122 of the frame width, which is 156 px at 1280 and is what
-            // 140 + 7.5 + 1 + 7.5 comes to. The widths are not guesses — 13 px
-            // Poppins renders the longest label, "Add to Favorites", at 104.9 px,
-            // so 140 px has room for it after the 6 px of padding, the 22 px
-            // icon box and the 7 px gap.
-            const ITEM_WIDTH: f32 = 140.0;
+            // One width for all four, with the contents centred in their box, so
+            // the icons land at an even pitch instead of drifting with the length
+            // of each label, and each item has the same space on its right as on
+            // its left — measured to the rules, which sit halfway between two
+            // boxes. Centred rather than packed left, which is what had the
+            // shortest label sitting hard against one rule and far from the other.
+            //
+            // The widths are not guesses: 13 px Poppins renders the longest label,
+            // "Add to Favorites", at 104.9 px, and an item is that label, the 22 px
+            // icon box, the 18 px hotkey prompt and two 7 px gaps — 158.9 px, so
+            // 170 px carries it with a hair to spare. The pitch is then
+            // 170 + 7.5 + 1 + 7.5 = 186 px, or 0.145 of the frame at 1280, which is
+            // wider than concept-art/1.png's own 0.122 because the concept art has
+            // no prompts in it.
+            const ITEM_WIDTH: f32 = 170.0;
             const ITEM_HEIGHT: f32 = 26.0;
             const ITEM_GAP: f32 = 7.5;
             const LABEL_SIZE: f32 = 13.0;
@@ -428,14 +451,37 @@ pub(crate) fn setup(
                             Node {
                                 width: Val::Px(ITEM_WIDTH),
                                 height: Val::Px(ITEM_HEIGHT),
-                                padding: UiRect::left(Val::Px(6.0)),
                                 column_gap: Val::Px(7.0),
                                 align_items: AlignItems::Center,
-                                justify_content: JustifyContent::FlexStart,
+                                // Centred, so an item has the same space on its
+                                // right as on its left.
+                                justify_content: JustifyContent::Center,
                                 ..default()
                             },
                         ))
                         .with_children(|item| {
+                            // The hotkey prompt, to the left of everything else: a
+                            // keycap or a pad button out of `assets/textures/input`,
+                            // swapped for whichever device is in the player's hands
+                            // by `update_prompts`. It is spawned with the keyboard's
+                            // own prompt already on it, so nothing flashes empty on
+                            // the first frame.
+                            item.spawn((
+                                ImageNode {
+                                    image: asset_server.load(
+                                        prompt_path(InputDevice::default(), index)
+                                            .unwrap_or_default(),
+                                    ),
+                                    ..default()
+                                },
+                                Node {
+                                    width: Val::Px(PROMPT_SIZE),
+                                    height: Val::Px(PROMPT_SIZE),
+                                    ..default()
+                                },
+                                ActionPrompt(index),
+                            ));
+
                             // The icon, with its outline drawn behind it: the
                             // outline is the same shape grown by
                             // `ICON_OUTLINE_PX`, and the icon sits inside the box

@@ -21,6 +21,7 @@ mod input;
 mod library;
 mod outline;
 mod popup;
+mod prompts;
 mod row;
 mod scene;
 mod theme;
@@ -41,6 +42,7 @@ use crate::hud::*;
 use crate::input::*;
 use crate::outline::*;
 use crate::popup::*;
+use crate::prompts::*;
 use crate::row::*;
 use crate::scene::*;
 
@@ -97,6 +99,9 @@ pub(crate) fn main() {
     // open — F4 for the layout, F5 for the outline.
     .init_resource::<Tuning>()
     .init_resource::<Popups>()
+    // Which device the action row's hotkey prompts are drawn for, starting on the
+    // keyboard: that is what a window opens with.
+    .init_resource::<InputDeviceState>()
     // Deep space blue behind the glow, rather than the default grey.
     .insert_resource(ClearColor(Color::srgb(0.015, 0.02, 0.05)))
     // Hidden to begin with: F3 is a development readout, not part of the
@@ -107,6 +112,8 @@ pub(crate) fn main() {
     .add_systems(
         Update,
         (
+            // Which device is in the player's hands, so the prompts can follow it.
+            track_input_device,
             scroll_input,
             // The row's focus has to be settled before the pad is read, so the
             // d-pad knows whether it is scrolling the library or moving between
@@ -125,6 +132,8 @@ pub(crate) fn main() {
             fade_hud,
             track_pointer,
             apply_action_row,
+            // After the row has been painted, and only when the device changes.
+            update_prompts,
             toggle_debug_overlay,
             update_debug_overlay,
             // The popups run last: the systems above read their numbers on the
