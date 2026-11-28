@@ -39,6 +39,100 @@ none of them can lock the others in.
 
 ---
 
+## Demo path — ahead of the phases below
+
+These are ahead of the queue because they are what turns the prototype into
+something that can be shown to somebody. None of them is a decision waiting on a
+product call; each is known work on code that already exists. The phases below
+keep their order — this is the thing that makes them worth doing.
+
+- [ ] **(L)** A moving background, like the PS5/PSP XMB wave.
+      The backdrop is one lit sphere behind the row (`backdrop_texture`), and it
+      holds still. It wants to be a wave: broad, slow ribbons of light drifting
+      across the frame, so the interface has something alive behind it. Likely a
+      band of horizontal strips displaced by a sum of sines in a shader, drawn
+      behind the cases and under the bloom, with the palette following the
+      console's accent. Tune it by measurement like the rest of the presentation:
+      a wave that moves the frame's mean luma by more than a few percent is
+      competing with the artwork.
+- [ ] **(M)** Switch consoles with Q/E and L1/R1, with a transition between them.
+      This is the first thing that needs a *console* above the game list: a
+      `Console` resource with a name, an accent, a logo and a library of its own,
+      with `GAMES`, `CASE_COUNT` and `SLEEVE_DIR` read through it rather than
+      being one flat array of GameCube titles.
+      The transition is the point of the item. The current row drops out of the
+      frame and fades, the next one rises into it and fades in, and the badge,
+      title and artwork travel with it — one direction for both, so it reads as a
+      shelf being swapped rather than two rows crossing. `HudFade` already eases
+      the card; this is the same idea applied to the whole row, which is why the
+      cases' positions want to come from a single `row_offset` the transition can
+      add to.
+      Note that L1 and R1 are `GamepadButton::LeftTrigger` and `RightTrigger` in
+      Bevy: the d-pad, the left stick and the south button are already spoken for.
+- [ ] **(S)** Platform logos beside the platform name.
+      The badge in the top-left draws `Text::new("GameCube")` — a hardcoded
+      string. It should draw the console's logo and then its name, the logo on
+      the left of the name inside the one badge. `assets/textures/` is where the
+      logos belong, one per console, and the badge wants a gap between the two
+      (`BADGE_PADDING`) so the pair reads as a single label rather than as a logo
+      that happens to be near some text.
+- [ ] **(M)** Clicking a case: shift it central, or flip the selection round.
+      A click on a case that is *not* the selection shifts it to the middle — the
+      same outcome as scrolling to it, and it should use the same easing so the
+      row does not lurch. A click on the case that *is* the selection turns it a
+      full 360 degrees, smoothly, horizontally, and brings it forward to take the
+      left half of the frame, stopping at the frame's edge rather than crossing
+      it, leaving the right half for the game's details.
+      The flip is a second animation on top of `CoverRotation` rather than more
+      drag: it has a duration, it is uninterruptible, and it ends where it
+      started, so it cannot simply be folded into the hand-turned yaw.
+      `concept-art/3.png` is the reference for how the brought-forward case and
+      whatever sits to its right are arranged. What the right half holds is not
+      settled yet — read it off the concept art.
+
+- [ ] **(M)** Hotkeys on the action row, and the right prompt for the device.
+      Play, Details, Settings and Add to Favorites each get a hotkey, drawn to
+      the *left* of the label, the way a console draws a button prompt. The
+      prompt should be the icon for the device last used, out of
+      `assets/textures/input/`: `Keyboard_Mouse` for a key, and `XGamepad`,
+      `P5Gamepad`, `P4Gamepad` or `SGamepad` for a pad button, chosen by the
+      gamepad's reported name. That wants an `InputDevice` resource the input
+      systems keep current — anything from the keyboard or mouse sets it to
+      keyboard, anything from a pad sets it to that pad's family — and the
+      prompts redraw when it changes.
+      Worth settling as part of this: which keys. Enter and Space already flash
+      the focused action, Tab walks the row, and F3, F4, F5 and F11 are taken, so
+      the four want letters or F-keys that are free.
+      `assets/textures/input/` is 1601 files and 20 MB as it stands: pick the
+      handful that are actually used, or decide the lot is worth committing.
+- [ ] **(S)** Even spacing in the action row.
+      An item's icon and label should sit with equal space either side of them,
+      and that space is what separates them from the hairline dividers — the gap
+      on the left of an item equal to the gap on its right, with the dividers
+      landing halfway between neighbours. `scripts/measure_hud.py` can check it
+      rather than the eye: the item pitch is already 156 px (140 + 7.5 + 1 +
+      7.5), so the dividers want to sit exactly between the boxes.
+- [ ] **(L)** A WebAssembly demo, served from GitHub Pages.
+      Bevy builds for `wasm32` (the `webgl2` feature and the `wasm-bindgen`
+      tooling), so this is a build target, a CI job and a Pages deployment — plus
+      one real problem to solve first: the sleeves are fetched rather than
+      committed, and `.gitignore` says so, so Pages has no artwork to serve. The
+      demo needs box art in the repository, either a small set licensed for it or
+      generated placeholders.
+      Also worth settling: `locate_asset_root` walks up from the executable to
+      find `assets/`, which has no meaning in a browser — the web build wants a
+      path rather than a search.
+- [ ] **(M)** PS2 as the second console, with test art.
+      The first console that is not the GameCube, and so the first real test of
+      the console layer above. It needs an entry in the console list, a sleeve
+      folder under `assets/textures/` using the same `wrap.jpg` + `wrap.uv`
+      convention, a line in `.gitignore` for its fetched art, a logo for the
+      badge, and an accent colour for the glow and the wave. The test art can be
+      fetched the way the GameCube's is: `scripts/fetch_test_art.sh` and
+      `scripts/prepare_test_art.py` are the pattern to follow.
+
+---
+
 ## Phase 0 — Lock the decisions (BLOCKS EVERYTHING)
 
 The brief lists five unresolved questions. Resolve these before writing much
