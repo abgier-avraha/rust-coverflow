@@ -119,7 +119,7 @@ pub(crate) fn spawn_library(
     console: usize,
     selection: usize,
     lift: f32,
-) -> Vec<(Handle<StandardMaterial>, f32)> {
+) -> Vec<FadedInk> {
     let library = &CONSOLES[console % CONSOLES.len()];
     let case = CaseMeshes::build(meshes, &wrap_layout[console % wrap_layout.len()]);
     info!(
