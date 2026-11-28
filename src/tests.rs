@@ -278,21 +278,22 @@ fn the_right_stick_turns_the_case_and_leans_it_back() {
 #[test]
 fn the_fan_fills_a_wide_window_and_shows_less_in_a_narrow_one() {
     // A case's size in pixels and the spacing between cases both come from
-    // the field of view rather than from the window, so widening the window
-    // reveals more of the same fan, at the same sizes.
+    // the field of view rather than from the window, so the window shows the
+    // fan at the same sizes and simply reveals more of it.
     let narrow = visible_cases(4.0 / 3.0);
     let wide = visible_cases(16.0 / 9.0);
     assert!(narrow < wide, "4:3 showed {narrow}, 16:9 showed {wide}");
 
-    // Seven in a 16:9 window — the selection and three either side — which is
-    // what concept-art/1.png shows: its cases sit 0.18 of the frame width
-    // apart, so a fourth neighbour would be off the edge of the drawing too.
-    assert_eq!(wide, 7, "16:9 showed {wide} of {CASE_COUNT}");
+    // Nine in a 16:9 window — the selection and four either side — and five in a
+    // 4:3 one, against the seven and five the old, looser arc showed. The whole
+    // library is in the row either way; this is how much of it the window shows,
+    // which is what "as many as fit" comes to.
+    assert_eq!(wide, 9, "16:9 showed {wide} of {CASE_COUNT}");
     assert_eq!(narrow, 5, "4:3 showed {narrow} of {CASE_COUNT}");
 
-    // And the count is decided by the window rather than by the fan's own
-    // limit: if the limit fell inside the row it would cap the count, and
-    // cases past it only recede and hide behind their neighbours.
+    // The count is decided by the window rather than by the fan's own limit: if
+    // the limit fell inside the row it would cap the count, and cases past it
+    // only recede and hide behind their neighbours.
     let spread_until = (ARC_MAX_ANGLE / ARC_STEP).floor() as usize;
     assert!(
         visible_cases(16.0 / 9.0) < 1 + 2 * spread_until,
@@ -598,16 +599,16 @@ fn a_turned_case_never_cuts_into_its_neighbours() {
         }
     }
 
-    // Why that holds at every angle: the two cases are further apart than
-    // their half widths add up to, so the X axis separates them whatever the
-    // other axes are doing. It is the ten-metre arc that buys this — at nine
-    // metres the two only separated front-to-back, and the tilt ate that.
-    let neighbour_half_x = neighbour_half.x * neighbour_turn.cos().abs()
-        + neighbour_half.y * neighbour_turn.sin().abs();
-    let gap = (neighbour.x - hero.x).abs() - (CASE_W * 0.5 * hero_scale.x + neighbour_half_x);
+    // Why that holds at every angle: the selection stands `SELECT_FORWARD` in
+    // front of the arc, so the two boxes are a metre apart in depth — far more
+    // than the 0.14 m of depth the two of them take up together — and no turn or
+    // tilt can close that. It is `SELECT_FORWARD` that buys this, not the
+    // spacing: at this arc the neighbours overlap on the X axis by design, the
+    // way a coverflow's cases do, and the depth is what keeps them apart.
+    let depth_gap = hero.z - neighbour.z;
     assert!(
-        gap > 0.25,
-        "only {gap:.2} m of clearance between the selection and its neighbour"
+        depth_gap > 0.9,
+        "only {depth_gap:.2} m of clearance in depth between the selection and its neighbour"
     );
 }
 
@@ -646,12 +647,15 @@ fn the_fan_flattens_out_and_then_recedes() {
     // ...the sideways offset saturates...
     assert!((at_limit.0.x - beyond.0.x).abs() < 1e-5);
 
-    // ...and everything past that just goes further back.
+    // ...and everything past that just goes further back, by `ARC_RECEDE` for
+    // every step taken past the limit — worked out from the steps rather than
+    // assumed, so re-tuning the fan cannot quietly turn this into a no-op.
+    let steps_past = 5.0 * ARC_STEP;
+    let expected = -steps_past * ARC_RECEDE;
+    let receded = beyond.0.z - at_limit.0.z;
     assert!(
-        beyond.0.z < at_limit.0.z - ARC_RECEDE * 0.5,
-        "expected to recede: {} then {}",
-        at_limit.0.z,
-        beyond.0.z
+        (receded - expected).abs() < 1e-4,
+        "expected to recede {expected:.3} m, receded {receded:.3} m"
     );
 
     // Wherever we are in a long list, we stay behind the selection (which stands

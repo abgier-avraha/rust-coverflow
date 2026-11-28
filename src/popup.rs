@@ -3,7 +3,6 @@
 //!
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
-use bevy::core_pipeline::dof::DepthOfField;
 use bevy::prelude::*;
 use std::path::PathBuf;
 
@@ -37,12 +36,8 @@ impl Popup {
 /// what the popup is for.
 #[derive(Resource, Clone)]
 pub(crate) struct Tuning {
-    /// How many of the library's games are in the row.
-    pub(crate) games: usize,
     /// Size of a case, as a fraction of a real one. [`CASE_SCALE`].
     pub(crate) art: f32,
-    /// Depth of field: how wide the blur spreads, in pixels. [`BLUR_COC_PX`].
-    pub(crate) blur: f32,
     /// Angle between neighbouring cases along the arc. [`ARC_STEP`].
     pub(crate) arc_step: f32,
     /// Radius of the arc the cases sit on. [`ARC_RADIUS`].
@@ -68,9 +63,7 @@ impl Default for Tuning {
             *slot = layer.fade;
         }
         Self {
-            games: CASE_COUNT,
             art: CASE_SCALE,
-            blur: BLUR_COC_PX,
             arc_step: ARC_STEP,
             arc_radius: ARC_RADIUS,
             select_forward: SELECT_FORWARD,
@@ -89,9 +82,7 @@ impl Tuning {
     pub(crate) fn rows(&self, popup: Popup) -> Vec<(&'static str, String)> {
         match popup {
             Popup::Layout => vec![
-                ("games", format!("{}", self.games)),
                 ("art", format!("{:.2}", self.art)),
-                ("blur", format!("{:.1}", self.blur)),
                 ("arc_step", format!("{:.3}", self.arc_step)),
                 ("arc_radius", format!("{:.1}", self.arc_radius)),
                 ("select_forward", format!("{:.2}", self.select_forward)),
@@ -112,24 +103,19 @@ impl Tuning {
     /// Nudge one knob by one step of its own size.
     ///
     /// Each knob has a step that suits it rather than a shared one: the size of a
-    /// case moves in hundredths, the angle between cases in thousandths, and the
-    /// count of games by one. Each is clamped to what is worth looking at, so a
-    /// held key cannot walk the row off the end of the world.
+    /// case moves in hundredths and the angle between cases in thousandths. Each is
+    /// clamped to what is worth looking at, so a held key cannot walk the row off
+    /// the end of the world.
     pub(crate) fn nudge(&mut self, popup: Popup, row: usize, direction: f32) {
         match (popup, row) {
-            (Popup::Layout, 0) => {
-                self.games = (self.games as i32 + direction.signum() as i32)
-                    .clamp(1, CASE_COUNT as i32) as usize;
-            }
-            (Popup::Layout, 1) => self.art = (self.art + direction * 0.02).clamp(0.4, 1.6),
-            (Popup::Layout, 2) => self.blur = (self.blur + direction * 0.5).clamp(0.0, 20.0),
-            (Popup::Layout, 3) => {
+            (Popup::Layout, 0) => self.art = (self.art + direction * 0.02).clamp(0.4, 1.6),
+            (Popup::Layout, 1) => {
                 self.arc_step = (self.arc_step + direction * 0.005).clamp(0.02, 0.6)
             }
-            (Popup::Layout, 4) => {
+            (Popup::Layout, 2) => {
                 self.arc_radius = (self.arc_radius + direction * 0.5).clamp(2.0, 40.0)
             }
-            (Popup::Layout, 5) => {
+            (Popup::Layout, 3) => {
                 self.select_forward = (self.select_forward + direction * 0.05).clamp(0.0, 3.0)
             }
             (Popup::Outline, 0) => {
@@ -158,9 +144,7 @@ impl Tuning {
     /// answer to "this looks right" is: a diff against the file they came from.
     pub(crate) fn rust_snippet(&self) -> String {
         format!(
-            "pub(crate) const CASE_COUNT: usize = {games};\n\
-             pub(crate) const CASE_SCALE: f32 = {art:.2};\n\
-             pub(crate) const BLUR_COC_PX: f32 = {blur:.1};\n\
+            "pub(crate) const CASE_SCALE: f32 = {art:.2};\n\
              pub(crate) const ARC_STEP: f32 = {arc_step:.3};\n\
              pub(crate) const ARC_RADIUS: f32 = {arc_radius:.1};\n\
              pub(crate) const SELECT_FORWARD: f32 = {select_forward:.2};\n\
@@ -169,9 +153,7 @@ impl Tuning {
              pub(crate) const OUTLINE_LAYERS: [OutlineLayer; {layers}] = [\n{fades}];\n\
              pub(crate) const TEXT_OUTLINE_PX: f32 = {text:.2};\n\
              pub(crate) const ICON_OUTLINE_PX: f32 = {icon:.2};\n",
-            games = self.games,
             art = self.art,
-            blur = self.blur,
             arc_step = self.arc_step,
             arc_radius = self.arc_radius,
             select_forward = self.select_forward,
@@ -459,20 +441,5 @@ pub(crate) fn spawn_popups(mut commands: Commands, asset_server: Res<AssetServer
                     TextColor(ITEM_RING.into()),
                 ));
             });
-    }
-}
-
-/// Blur the row by the popup's depth of field.
-///
-/// The camera's focal distance is left alone: it is the selected case's depth,
-/// and that is the thing being kept sharp. How far the blur spreads past it is
-/// the knob's business, and the point of the popup is that the number can be
-/// tried rather than argued about.
-pub(crate) fn sync_blur(tuning: Res<Tuning>, mut dof: Query<&mut DepthOfField>) {
-    if !tuning.is_changed() {
-        return;
-    }
-    for mut dof in &mut dof {
-        dof.max_circle_of_confusion_diameter = tuning.blur;
     }
 }

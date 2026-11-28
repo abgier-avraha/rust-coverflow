@@ -4,7 +4,6 @@
 
 use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::bloom::Bloom;
-use bevy::core_pipeline::dof::DepthOfField;
 use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
@@ -221,14 +220,6 @@ pub(crate) fn setup(
             ..default()
         },
         Bloom::NATURAL,
-        DepthOfField {
-            // The selected case, which sits `SELECT_FORWARD` nearer than the arc.
-            focal_distance: CAMERA_Z - SELECT_FORWARD,
-            aperture_f_stops: 0.35,
-            max_circle_of_confusion_diameter: BLUR_COC_PX,
-            max_depth: 20.0,
-            ..default()
-        },
         // Level, looking straight down -Z. Level is what puts the floor line at
         // the height `CAMERA_Y` was solved for; tilting the camera would move it.
         Transform::from_xyz(0.0, CAMERA_Y, CAMERA_Z),

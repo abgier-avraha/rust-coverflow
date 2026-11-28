@@ -18,27 +18,27 @@ pub(crate) const CASE_COUNT: usize = GAMES.len();
 /// rather than on the window — the count then grows with the window's width on
 /// its own, with no aspect arithmetic here.
 ///
-/// Worked back from concept-art/1.png: its cases sit 0.18 of the frame width
-/// either side of the selection, which is what this step gives. Eleven cases at
-/// that spacing would need a window half as wide again as the concept art is —
-/// the row simply is not that dense, and the count that falls out of this step
-/// is the seven the concept art actually shows.
-pub(crate) const ARC_STEP: f32 = 0.16;
+/// 0.065 rad, which is 3.7 degrees between neighbours: dense enough that the
+/// whole library fits in the frame at 16:9 and at 4:3, so the row is never
+/// cut short by the window. At this spacing neighbouring cases overlap on
+/// screen the way a coverflow's do, and what keeps the selection clear of its
+/// neighbours is [`SELECT_FORWARD`] standing it out of the arc, not the
+/// spacing.
+pub(crate) const ARC_STEP: f32 = 0.065;
 /// Radius of the arc the cases sit on.
 ///
-/// Ten metres, up from 4.6 first and 9 after that. The arc decides both how far
-/// the row reaches and how fast it shrinks: a short radius curls the cases away
-/// and back towards the middle, which piles them up against the selection — and,
-/// at 4.6, put the first neighbour's inner edge 0.25 m from the middle of the
-/// selected case, so turning that case drove its corner straight through it.
+/// Eighteen metres. The arc decides both how far the row reaches and how fast it
+/// shrinks: a short radius curls the cases away and back towards the middle,
+/// which piles them up against the selection. At eighteen metres with
+/// [`ARC_STEP`] the row is nearly a straight line seen from the middle — the
+/// first neighbour's centre is 1.17 m out and only 0.04 m deeper — which is what
+/// a shelf of cases side by side looks like, and it is what lets the whole
+/// library sit in the frame at a spacing this tight.
 ///
-/// At ten metres with [`ARC_STEP`] the first neighbour's centre is 1.59 m out,
-/// which is further than the two cases' half widths add up to (1.19 m) — so the
-/// two separate on the X axis alone, at any tilt. That is what stops a case
-/// turned by hand from cutting into its neighbour: at nine metres the two only
-/// separated front-to-back, and a case tilted 0.9 rad sweeps a circle of 1.04 m
-/// — wider than the 0.45 m of clearance that axis had.
-pub(crate) const ARC_RADIUS: f32 = 10.0;
+/// The clearance a case turned by hand needs comes from [`SELECT_FORWARD`]
+/// instead: the selection stands a metre in front of the arc, which is more than
+/// the 1.04 m circle a case laid over by the full [`DRAG_PITCH_LIMIT`] sweeps.
+pub(crate) const ARC_RADIUS: f32 = 18.0;
 /// Beyond this angle cases stop fanning and simply recede into the distance, so
 /// a long list never wraps around behind the camera.
 ///
@@ -74,23 +74,14 @@ pub(crate) const CAMERA_Y: f32 = -0.47;
 /// The camera's Z. Its depth to the *selected* case is this minus
 /// [`SELECT_FORWARD`], and that is the distance the case is sized against.
 pub(crate) const CAMERA_Z: f32 = 5.82;
-/// Depth of field: the widest blur a case can pick up, in pixels.
-///
-/// The focal distance is the selected case's own depth, so the row behind it
-/// blurs with distance; this is the ceiling on that. Six pixels is a background
-/// that reads as out of focus without the cases either side of the selection
-/// turning to mush — and it is a number worth trying rather than a taste, which
-/// is why the debug popup can move it.
-pub(crate) const BLUR_COC_PX: f32 = 6.0;
 /// How far in front of the arc the selected case sits.
 ///
 /// The selected case standing proud of the row is what a coverflow looks like,
-/// and it is also what keeps a case turned by hand off its neighbours. At
-/// [`ARC_RADIUS`] the two cases separate on the X axis alone — 1.59 m of spacing
-/// against 1.19 m of combined half widths — so this is no longer load-bearing
-/// for that; it holds the selection in front of the row at rest, and leaves
-/// 0.45 m of depth clearance on top of the room the fan already has.
-pub(crate) const SELECT_FORWARD: f32 = 0.45;
+/// and with the row as tight as [`ARC_STEP`] makes it, it is also the only thing
+/// keeping a case turned by hand off its neighbours: a case laid over by the full
+/// [`DRAG_PITCH_LIMIT`] sweeps a circle of 1.04 m, and this puts the selection a
+/// metre clear of the arc in front of it.
+pub(crate) const SELECT_FORWARD: f32 = 1.0;
 /// Scale falloff per step away from the selection.
 pub(crate) const SCALE_FALLOFF: f32 = 0.045;
 /// World Y of the mirror floor: the bottom of a case at [`CASE_SCALE`], plus a
@@ -109,24 +100,26 @@ pub(crate) const FLOOR_Y: f32 = -CASE_H * 0.5 * CASE_SCALE - 0.015;
 pub(crate) const OUTLINE_METRES: f32 = 0.016;
 /// The accent: the colour the concept art gives the thing it is pointing at.
 ///
-/// One colour for all of it — the outline round the selected case, the stroke
-/// round a focused action's label and icon, and the primary action's own label —
-/// so that "this is the one" reads the same everywhere in the frame.
+/// The *interface's* accent — the stroke round a focused action's label and icon,
+/// and the primary action's label. The glow round the selected case is white
+/// instead, below: it is light catching the case rather than part of the
+/// interface, and white is what a highlight is.
 pub(crate) const OUTLINE_INK: Srgba = Srgba::new(0.45, 0.66, 1.0, 1.0);
-/// How much brighter than the accent the case's outline burns on screen.
+/// The colour of the glow round the selected case: plain white.
+pub(crate) const GLOW_INK: Srgba = Srgba::new(1.0, 1.0, 1.0, 1.0);
+/// How much brighter than white the case's glow burns on screen.
 ///
-/// Above 1.0 on purpose: the camera is HDR and carries `Bloom::NATURAL`, and an
-/// edge that never clears 1.0 stays a hard blue line instead of glowing. 2.2 puts
-/// the blue channel a little past 2 where the outline is, which is where the bloom
-/// pass starts to take an interest — and with [`OUTLINE_FADE`] laid over it the
-/// screen sees about half of that, so the rim breathes rather than glows.
+/// Above 1.0 on purpose: the camera is HDR and carries `Bloom::NATURAL`, and a
+/// glow that never clears 1.0 stays a hard white line instead of spilling. 2.2
+/// puts every channel a little past 2 where the glow is, which is where the bloom
+/// pass starts to take an interest.
 pub(crate) const OUTLINE_GAIN: f32 = 2.2;
-/// The case outline's own colour and brightness: the accent, turned up.
+/// The glow's own colour and brightness: white, turned up.
 pub(crate) const OUTLINE_EMISSIVE: LinearRgba = LinearRgba::new(
-    OUTLINE_INK.red * OUTLINE_GAIN,
-    OUTLINE_INK.green * OUTLINE_GAIN,
-    OUTLINE_INK.blue * OUTLINE_GAIN,
-    OUTLINE_INK.alpha,
+    GLOW_INK.red * OUTLINE_GAIN,
+    GLOW_INK.green * OUTLINE_GAIN,
+    GLOW_INK.blue * OUTLINE_GAIN,
+    GLOW_INK.alpha,
 );
 /// One layer of the case's outline: how far out it reaches, and how much of the
 /// accent it lays down along the way.

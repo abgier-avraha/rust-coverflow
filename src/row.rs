@@ -279,7 +279,7 @@ pub(crate) fn visible_cases_in(aspect: f32, tuning: &Tuning) -> usize {
         steps_each_side = step;
     }
 
-    (1 + 2 * steps_each_side).min(tuning.games)
+    (1 + 2 * steps_each_side).min(CASE_COUNT)
 }
 
 /// Animate every case towards its fanned-out coverflow position.
@@ -289,22 +289,11 @@ pub(crate) fn layout_cases(
     cover: Res<CoverRotation>,
     tuning: Res<Tuning>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut query: Query<(&CaseItem, &mut Transform, &mut Visibility)>,
+    mut query: Query<(&CaseItem, &mut Transform)>,
 ) {
-    // A library shorter than it shipped with is laid out as if the cases past the
-    // end were not there, rather than piling up off the arc — and the selection
-    // is held inside what is left of it.
-    let selected = selection.index.min(tuning.games.saturating_sub(1));
-
-    for (case, mut transform, mut visibility) in &mut query {
-        if case.index >= tuning.games {
-            *visibility = Visibility::Hidden;
-            continue;
-        }
-        *visibility = Visibility::Inherited;
-
-        let chosen = case.index == selected;
-        let offset = case.index as f32 - selected as f32;
+    for (case, mut transform) in &mut query {
+        let chosen = case.index == selection.index;
+        let offset = case.index as f32 - selection.index as f32;
         let (position, mut rotation, scale) = case_layout_in(offset, &tuning);
 
         // The selected case carries the hand-turned rotation on top of its

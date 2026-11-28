@@ -126,7 +126,6 @@ pub(crate) fn main() {
             toggle_popups,
             popup_keys,
             popup_buttons,
-            sync_blur,
             update_popups,
         )
             .chain(),

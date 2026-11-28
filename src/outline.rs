@@ -111,11 +111,9 @@ pub(crate) fn track_case_outline(
     tuning: Res<Tuning>,
     mut outline: Query<(&CaseOutline, &mut Transform), Without<CaseItem>>,
 ) {
-    // Held inside the library the popup is showing, like the row's own layout.
-    let selected = selection.index.min(tuning.games.saturating_sub(1));
     let Some((_, case)) = cases
         .iter()
-        .find(|(case, _)| case.index == selected && !case.reflection)
+        .find(|(case, _)| case.index == selection.index && !case.reflection)
     else {
         return;
     };
