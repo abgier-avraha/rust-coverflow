@@ -93,6 +93,14 @@ pub(crate) struct ActionIconOutline(#[allow(dead_code)] pub(crate) usize);
 #[derive(Component)]
 pub(crate) struct ActionLabelOutline(#[allow(dead_code)] pub(crate) usize);
 
+/// The hairline rule between two actions.
+///
+/// It carries its own marker so the detail view can fade it with the hotkey prompts:
+/// they are the row's trim rather than its contents, and both were left behind when
+/// the rest of the row went.
+#[derive(Component)]
+pub(crate) struct ActionSeparator;
+
 /// Where the keyboard or gamepad is in the action row.
 ///
 /// The pointer needs none of this — `Interaction` reports hover and press on

@@ -221,11 +221,12 @@ pub(crate) fn advance_detail(
 
 /// The click that picks a case, and the keys that open and shut the view.
 ///
-/// A click on a case that is not the selection shifts the row to it, exactly as
-/// scrolling there does — the row's own easing brings it round, so a click and a
-/// keypress are the same move. A click on the case that *is* the selection opens its
-/// details, and once they are open the same click starts the game: the button that
-/// chose the game is the button that plays it.
+/// A click anywhere on a case brings that game forward: the row shifts it to the middle
+/// if it was not there, and its details open either way, so picking a game and opening
+/// it is one gesture rather than two. Space opens whatever is selected while the row is
+/// up, and plays it once the details are open — the same key, doing the same job on the
+/// far side of the transition, which is what makes it learnable. Escape, the right
+/// button or a pad's east button shuts the view.
 pub(crate) fn detail_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -234,6 +235,7 @@ pub(crate) fn detail_input(
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     console: Res<CurrentConsole>,
     switching: Res<ConsoleSwitch>,
+    pointer: Res<PointerOn>,
     mut detail: ResMut<DetailView>,
     mut selection: ResMut<Selection>,
     mut play: ResMut<PlayFlash>,
@@ -251,12 +253,13 @@ pub(crate) fn detail_input(
             return;
         }
 
-        // Play: the confirm keys, the action row's own Play hotkey, a pad's south
-        // button — and a click in the left half, where the case is. A click on the
-        // panel is the button's own to answer.
-        let confirm = keys.just_pressed(KeyCode::Enter)
-            || keys.just_pressed(KeyCode::Space)
-            || keys.just_pressed(KeyCode::KeyP)
+        // Play: Space, the key that brought the game forward in the first place — and
+        // the pad's bottom button, and Enter, which do the same thing on their own
+        // devices. The row's own P is deliberately absent: it means Play in the row,
+        // and a key that means a different action on each screen is a key nobody can
+        // learn.
+        let confirm = keys.just_pressed(KeyCode::Space)
+            || keys.just_pressed(KeyCode::Enter)
             || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::South));
         let clicked_the_case = mouse.just_pressed(MouseButton::Left)
             && windows.get_single().is_ok_and(|window| {
@@ -292,17 +295,22 @@ pub(crate) fn detail_input(
     if !mouse.just_pressed(MouseButton::Left) {
         return;
     }
+    // A click that landed on one of the action row's items belongs to that item: the
+    // row is on screen whenever the details are shut, and both want the click. The
+    // pointer's own hover is what tells them apart, and it is set the frame the
+    // pointer arrives, so a click always follows a hover.
+    if pointer.hovered.is_some() || pointer.pressed.is_some() {
+        return;
+    }
     let Ok(window) = windows.get_single() else {
         return;
     };
     let Some(cursor) = window.cursor_position() else {
         return;
     };
-    // Only the left half: the panel and the action row keep the clicks that land on
-    // them.
-    if cursor.x > window.width() * 0.5 {
-        return;
-    }
+    // The whole frame, not only the left half: while the details are shut the row has
+    // the screen to itself, and its cases reach well past the middle of it. The left
+    // half is only the rule while the panel is up, where the two would overlap.
     let Ok((camera, camera_transform)) = cameras.get_single() else {
         return;
     };
@@ -652,16 +660,25 @@ pub(crate) fn spawn_detail_panel(mut commands: Commands, asset_server: Res<Asset
         });
 }
 
-/// Fade the row's hotkey prompts with the rest of it.
+/// Fade the action row's trim: the hotkey prompts and the rules between the items.
 ///
 /// The prompts are white pictures of buttons, and `update_prompts` owns which picture
-/// each one is; this owns how much of it shows. Written every frame rather than only
-/// while the view moves, because a device change can replace a prompt's image at any
-/// moment and it would otherwise come back at full strength behind the details.
-pub(crate) fn fade_prompts(detail: Res<DetailView>, mut prompts: Query<&mut ImageNode, With<ActionPrompt>>) {
+/// each one is; this owns how much of each shows, and the rules are one fixed colour
+/// that only ever needs scaling. Written every frame rather than only while the view
+/// moves, because a device change can replace a prompt's image at any moment and it
+/// would otherwise come back at full strength behind the details.
+pub(crate) fn fade_action_trim(
+    detail: Res<DetailView>,
+    mut prompts: Query<&mut ImageNode, With<ActionPrompt>>,
+    mut rules: Query<&mut BackgroundColor, With<ActionSeparator>>,
+) {
     let visible = 1.0 - ease(detail.progress());
+
     for mut image in &mut prompts {
         image.color = PROMPT_INK.with_alpha(visible).into();
+    }
+    for mut rule in &mut rules {
+        rule.0 = SEPARATOR_INK.with_alpha(SEPARATOR_INK.alpha * visible).into();
     }
 }
 

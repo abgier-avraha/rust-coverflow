@@ -170,7 +170,7 @@ pub(crate) fn main() {
             update_prompts,
             // Last of the row, because a device change replaces the prompts' pictures
             // and this is what decides how much of them shows.
-            fade_prompts,
+            fade_action_trim,
         )
             .chain(),
     )

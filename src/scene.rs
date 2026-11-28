@@ -751,6 +751,7 @@ pub(crate) fn setup(
                                     ..default()
                                 },
                                 BackgroundColor(SEPARATOR_INK.into()),
+                                ActionSeparator,
                             ));
                         }
 
