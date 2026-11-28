@@ -1,17 +1,16 @@
-//! The camera, the lights, the floor and the backdrop they sit in.
+//! The camera, the lights and the floor, and the interface over them.
+//!
+//! The backdrop the cases sit in front of is its own module: see `backdrop`.
 //!
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
-use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::bloom::Bloom;
 use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
 use bevy::render::camera::{PerspectiveProjection, Projection};
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::widget::NodeImageMode;
 use bevy::window::PrimaryWindow;
-use std::f32::consts::PI;
 
 use crate::cli::*;
 use crate::debug::*;
@@ -199,22 +198,6 @@ pub(crate) fn setup(
             ..default()
         })),
         Transform::from_xyz(0.0, FLOOR_Y, -6.0),
-    ));
-
-    // Backdrop: a big sphere wearing a generated glow, so the cases sit in lit
-    // empty space the way they do in the concept art.
-    let backdrop = materials.add(StandardMaterial {
-        base_color_texture: Some(images.add(backdrop_texture(1024, 512))),
-        unlit: true,
-        cull_mode: None,
-        ..default()
-    });
-    commands.spawn((
-        Mesh3d(meshes.add(Sphere::new(48.0).mesh().uv(48, 32))),
-        MeshMaterial3d(backdrop),
-        NotShadowCaster,
-        NotShadowReceiver,
-        Transform::from_xyz(0.0, 2.0, -6.0),
     ));
 
     // Camera low and fairly close, with bloom to make the glow bleed and a
@@ -582,51 +565,4 @@ pub(crate) fn setup(
     ));
 }
 
-/// A generated sky for the backdrop: a deep blue field with a soft band of light
-/// above the horizon and a few long diagonal streaks, in the spirit of the
-/// concept art. Kept in code so the repo needs no HDR environment asset.
-pub(crate) fn backdrop_texture(width: u32, height: u32) -> Image {
-    let mut data = vec![0u8; (width * height * 4) as usize];
 
-    for y in 0..height {
-        let v = y as f32 / (height - 1).max(1) as f32;
-        for x in 0..width {
-            let u = x as f32 / (width - 1).max(1) as f32;
-
-            // A broad band of light just above the horizon the cases sit on.
-            let band = (1.0 - (v - 0.42).abs() * 2.0).max(0.0).powi(2);
-
-            // Long diagonal streaks, so it is not just a gradient.
-            let a = ((u * 4.0 - v * 1.2) * PI).sin().abs();
-            let b = ((u * 9.0 + v * 2.0) * PI * 0.5).sin().abs();
-            let streak = (a * b).powf(6.0);
-
-            let glow = band * 1.0 + streak * 0.9;
-            // Lifted from (0.02, 0.03, 0.08) and (0.28, 0.34, 0.85) with a wider
-            // band: measured over the same region, the concept art's backdrop has
-            // a median luminance of 52 where this had 24, so the cases were
-            // floating in a room half as lit as the one they were drawn in.
-            let base = Vec3::new(0.05, 0.07, 0.16);
-            let lit = Vec3::new(0.34, 0.42, 0.95);
-            let colour = (base + lit * glow).clamp(Vec3::ZERO, Vec3::ONE);
-
-            let index = ((y * width + x) * 4) as usize;
-            data[index] = (colour.x * 255.0) as u8;
-            data[index + 1] = (colour.y * 255.0) as u8;
-            data[index + 2] = (colour.z * 255.0) as u8;
-            data[index + 3] = 255;
-        }
-    }
-
-    Image::new(
-        Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    )
-}

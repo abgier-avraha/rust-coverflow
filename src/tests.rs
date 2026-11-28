@@ -9,6 +9,7 @@ use bevy::render::render_resource::Face;
 use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
 
+use crate::backdrop::*;
 use crate::cli::*;
 use crate::debug::*;
 use crate::gamecube::*;
@@ -17,7 +18,6 @@ use crate::input::*;
 use crate::library::*;
 use crate::outline::*;
 use crate::row::*;
-use crate::scene::*;
 use crate::theme::*;
 
 // Only the layout tests need the case's dimensions: everything else in the
@@ -344,19 +344,52 @@ fn a_tilted_case_is_mirrored_the_other_way_up() {
     assert!(roll.abs() < 1e-5, "got roll {roll}");
 }
 
+/// The wave's own source. Everything about how the backdrop looks is in there,
+/// so these tests are about its text and nothing else.
+fn wave_shader() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join(WAVE_SHADER);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
 #[test]
-fn the_backdrop_is_the_requested_size() {
-    let image = backdrop_texture(16, 8);
-    assert_eq!(image.texture_descriptor.size.width, 16);
-    assert_eq!(image.texture_descriptor.size.height, 8);
-    // Four bytes per pixel, and nothing left transparent.
-    assert_eq!(image.data.len(), 16 * 8 * 4);
-    assert!(image
-        .data
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .all(|pixel| pixel[3] == 255));
+fn the_wave_shader_is_where_the_material_says_it_is() {
+    // A material names its shader by path and Bevy resolves that at runtime, so a
+    // typo is a panic on the first frame rather than a compile error.
+    let source = wave_shader();
+
+    // The two things the wave reads: the viewport it is painted into, and the
+    // clock it drifts on. Both arrive through Bevy's own view bindings, which is
+    // what makes `view.viewport` and `globals.time` available to it.
+    assert!(
+        source.contains("mesh_view_bindings"),
+        "the wave has to import the view bindings"
+    );
+    assert!(
+        source.contains("forward_io::VertexOutput"),
+        "the fragment entry point takes the mesh's own vertex output"
+    );
+    assert!(source.contains("fn fragment("), "no fragment entry point");
+    assert!(source.contains("globals.time"), "the wave would stand still");
+}
+
+#[test]
+fn the_wave_is_measured_in_the_viewport_not_in_a_fixed_resolution() {
+    // The shader this came from hardcoded 1920x1080, which would stretch the
+    // ribbons on any other window or after a resize. Reading the viewport is what
+    // makes it the same wave everywhere, so it is worth a test that it stays the
+    // source of the frame's size.
+    let source = wave_shader();
+
+    assert!(
+        source.contains("view.viewport.zw"),
+        "the frame's size should come from the view"
+    );
+    assert!(
+        !source.contains("1920") && !source.contains("1080"),
+        "a fixed resolution has crept back in"
+    );
 }
 
 #[test]

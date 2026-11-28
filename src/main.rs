@@ -12,6 +12,7 @@
 //!
 //! Built and tested on Windows (`x86_64-pc-windows-gnu`); see `.cargo/config.toml`.
 
+mod backdrop;
 mod cli;
 mod debug;
 mod gamecube;
@@ -33,6 +34,7 @@ use bevy::render::camera::ClearColor;
 use bevy::window::PresentMode;
 use std::path::{Path, PathBuf};
 
+use crate::backdrop::*;
 use crate::cli::*;
 use crate::debug::*;
 use crate::hud::*;
@@ -79,7 +81,12 @@ pub(crate) fn main() {
         ..default()
     }))
     // FPS, frame time and entity count, drawn by `update_debug_overlay`.
-    .add_plugins((FrameTimeDiagnosticsPlugin, EntityCountDiagnosticsPlugin))
+    .add_plugins((
+        FrameTimeDiagnosticsPlugin,
+        EntityCountDiagnosticsPlugin,
+        // The wave behind the row: `assets/shaders/wave_backdrop.wgsl`.
+        wave_backdrop_plugin(),
+    ))
     .init_resource::<Selection>()
     .init_resource::<CoverRotation>()
     .init_resource::<ActionRow>()
@@ -96,7 +103,7 @@ pub(crate) fn main() {
     // interface, and it should not be in the way of one.
     .insert_resource(DebugOverlayVisible(false))
     .insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref())))
-    .add_systems(Startup, (setup, spawn_popups))
+    .add_systems(Startup, (setup, spawn_backdrop, spawn_popups))
     .add_systems(
         Update,
         (

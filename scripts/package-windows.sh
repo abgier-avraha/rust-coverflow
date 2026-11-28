@@ -56,6 +56,17 @@ else
     echo "warning: no fonts at $fonts - the HUD would have no typeface" >&2
 fi
 
+# The backdrop's wave. Small and ours, and the build is blank behind the row
+# without it: Bevy resolves a material's shader by path at runtime, so a missing
+# one is not a build error, just an empty sky.
+shaders="$root/assets/shaders"
+if [ -d "$shaders" ]; then
+    mkdir -p "$dist/assets"
+    cp -r "$shaders" "$dist/assets/"
+else
+    echo "warning: no shaders at $shaders - the backdrop would render as clear colour" >&2
+fi
+
 if [ -n "$windows_dest" ] && [ -d "$(dirname "$windows_dest")" ]; then
     echo "==> copying to $windows_dest"
     rm -rf "$windows_dest"

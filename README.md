@@ -187,9 +187,15 @@ The look follows `concept-art/1.png`:
   forward, and one turned sideways stays turned that way. This is far cheaper and
   more predictable than screen-space reflections, and it needs no environment
   map.
-* **Backdrop** — a large sphere wearing `backdrop_texture`, a sky generated in
-  code: a soft band of light above the horizon plus long diagonal streaks. No
-  HDR asset required.
+* **Backdrop** — the wave, in `assets/shaders/wave_backdrop.wgsl`: seven ribbons,
+  each a sine line lit on one side of itself and fading away on the other, in the
+  spirit of the PS5's. It is painted in *screen* space, from the viewport Bevy
+  hands the shader, onto a sphere the camera sits inside — so it is a flat sheet
+  of light behind the interface rather than something draped over geometry, it
+  does not slide sideways as the row moves, and it resizes with the window
+  without being told. It is the first custom material in the project, and it had
+  to turn culling off to exist at all: every face of that sphere we can see is a
+  back face. No HDR environment asset required.
 * **Lighting** — cool blue ambient, a warm key with cascades, a blue rim from
   behind to catch the case edges. The camera sits low, is HDR, and carries
   `Bloom::NATURAL`. The artwork is lit like printed paper — a low reflectance and
@@ -391,7 +397,7 @@ down the frame where the concept art puts it.
 It is a blunt tool with one real limitation worth knowing before trusting a
 number: the cases themselves reach into the margins and are both bright and
 detailed, so on a screenshot it reports the coverflow along with the interface,
-and on the concept art it also picks up the backdrop's own band of light. Read
+and on the concept art it also picks up the backdrop's own ribbons of light. Read
 the numbers with that in mind and it still beats guessing.
 
 ### Measuring the row
@@ -411,6 +417,28 @@ What it deliberately does not do is count the cases. Packed in a coverflow their
 edges touch and their far ends sit within a few pixels of each other, so the
 count comes from `visible_cases` — logged at startup and pinned by a test —
 rather than from the pixels.
+
+### Measuring the backdrop
+
+`scripts/measure_backdrop.py` reads the light behind the cases: the strip across
+the top of the frame, which is above the tops of the cases and so is backdrop and
+nothing else bar the badge and the counter, and then the frame as a whole. It
+prints each region's median luminance, its 90th percentile and its brightest 1%.
+
+The strip's median is the number the wave was tuned on, and it says what "a moving
+background that does not compete with the artwork" means as a measurement:
+
+| | concept art | generated sky | the wave |
+|---|---|---|---|
+| top 18%, median | 45 | 37 | **47** |
+| frame, median | 71 | 53 | **52** |
+| frame, brightest 1% | 212 | 209 | **209** |
+
+So the wave puts the same amount of light behind the row as the sky it replaced,
+and lands a little closer to the concept art than that sky did. The one value in
+the shader raised rather than kept is its atmospheric glow: with the shader's own
+value the frame's median comes out at 46, because the light the concept spreads
+across the lower half is what the cases and their reflections are seen against.
 
 ## Box art
 
@@ -517,18 +545,18 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 42 tests: geometry, coverflow layout and how much of it fits,
+cargo test-host   # 45 tests: geometry, coverflow layout and how much of it fits,
                   #            how much of it the camera can see, the action row's
                   #            four states and its focus order, the scrim, the
                   #            icons, drag and stick maths, frame-rate
-                  #            independence, asset lookup
+                  #            independence, asset lookup, the wave's shader
 cargo lint        # clippy against the Windows target, and it is expected to be clean
 cargo fmt
 ```
 
 ## Layout of the code
 
-Two modules:
+The modules this describes:
 
 `src/main.rs` — the app:
 
@@ -555,6 +583,10 @@ Two modules:
   `sleeve_asset` / `sleeve_uv_path` are the single place that knows a game's slug
   becomes a folder name.
 
+`src/backdrop.rs` — the wave's material: `WAVE_SHADER`, the path Bevy resolves at
+runtime, and the culling it has to turn off because the camera sits inside the
+sphere. Everything about how it looks is in the shader itself.
+
 `src/gamecube.rs` — the procedural case geometry (see above), plus `CaseMeshes`,
 which builds the shell mesh once and one sleeve mesh per game.
 
@@ -562,7 +594,9 @@ Tunable knobs: the constants at the top of both files — `GAMES`, `ARC_STEP`,
 `ARC_RADIUS`, `ARC_MAX_ANGLE`, `ARC_RECEDE`, `SCALE_FALLOFF`, the `DRAG_*`
 sensitivities, `SETTLE_RATE` / `DRAG_SETTLE_RATE` and the `STICK_*` values in
 `main.rs`, plus the `DepthOfField` on the camera; `CASE_W/H/D`, `CORNER_R`,
-`EDGE_BEVEL`, `ART_INSET` and the panel grid resolution in `gamecube.rs`.
+`EDGE_BEVEL`, `ART_INSET` and the panel grid resolution in `gamecube.rs`; and, for
+the backdrop, the seven ribbons' speed, frequency, height, width and colour at the
+bottom of `wave_backdrop.wgsl`.
 
 ## Toolchain
 

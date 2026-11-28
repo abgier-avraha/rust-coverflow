@@ -46,15 +46,19 @@ something that can be shown to somebody. None of them is a decision waiting on a
 product call; each is known work on code that already exists. The phases below
 keep their order — this is the thing that makes them worth doing.
 
-- [ ] **(L)** A moving background, like the PS5/PSP XMB wave.
-      The backdrop is one lit sphere behind the row (`backdrop_texture`), and it
-      holds still. It wants to be a wave: broad, slow ribbons of light drifting
-      across the frame, so the interface has something alive behind it. Likely a
-      band of horizontal strips displaced by a sum of sines in a shader, drawn
-      behind the cases and under the bloom, with the palette following the
-      console's accent. Tune it by measurement like the rest of the presentation:
-      a wave that moves the frame's mean luma by more than a few percent is
-      competing with the artwork.
+- [x] **(L)** A moving background, like the PS5/PSP XMB wave.
+      Done as a custom material — `src/backdrop.rs` and
+      `assets/shaders/wave_backdrop.wgsl` — on the sphere that was already there:
+      seven sine ribbons, lit on one side of themselves and fading away on the
+      other, painted in *screen* space so the sheet of light is flat behind the
+      interface and does not slide sideways as the row moves.
+      Measured with `scripts/measure_backdrop.py`: the strip across the top of the
+      frame comes out at 47, against the concept art's 45 and the generated sky's
+      37, and the frame as a whole at 52, against 71 and 53 — so the wave puts the
+      same light behind the row as the sky it replaced. Its ribbons reach 204
+      where the concept art's band of light reaches 209.
+      Left for later: the palette should follow the console's accent, which needs
+      more than one console to follow (see the demo path above).
 - [ ] **(M)** Switch consoles with Q/E and L1/R1, with a transition between them.
       This is the first thing that needs a *console* above the game list: a
       `Console` resource with a name, an accent, a logo and a library of its own,
@@ -362,8 +366,12 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
 - [x] **(S)** The title card fades in over 0.16 s after a selection change, so the
       text stops snapping in ahead of the row's glide
 - [x] **(M)** Confirm shadows land correctly on the "shelf" plane
-- [ ] **(M)** Custom shader hook (per brief: extend a Bevy material) — spike
-      at least one custom shader to prove the pipeline is open
+- [x] **(M)** Custom shader hook (per brief: extend a Bevy material) — the
+      backdrop's wave is one: a `Material` with `AsBindGroup` in
+      `src/backdrop.rs`, in `assets/shaders/wave_backdrop.wgsl`, reading Bevy's
+      own view bindings for the viewport it paints into and the clock it drifts
+      on. It proves the pipeline is open, and it had to turn culling off in
+      `specialize`, since the camera sits inside the sphere it is painted on.
 
 ### 2e. Validation
 - [x] **(M)** Perf check: **93-96 frames/s with 12 cases on the RTX 3080 test

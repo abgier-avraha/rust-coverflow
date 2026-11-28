@@ -80,10 +80,11 @@ LAYOUT
   assets/textures/gamecube/<game>/wrap.jpg   that game's printed sleeve, laid
                                              flat as back | spine | front
   assets/textures/gamecube/<game>/wrap.uv    which part of it each face uses
+  assets/shaders/wave_backdrop.wgsl          the wave behind the row
   README.txt                                 this file
 
-  There is one folder per game, twelve in all. The folder names are in
-  src/main.rs in the GAMES list; keep the assets folder next to the exe and
+  There is one folder per game, twelve in all. The folder names are in the
+  GAMES list in the source; keep the assets folder next to the exe and
   everything is found automatically.
 
   assets/fonts/Poppins-Regular.ttf, Poppins-Bold.ttf
