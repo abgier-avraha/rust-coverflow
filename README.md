@@ -196,7 +196,10 @@ The look follows `concept-art/1.png`:
   and nothing else: the wave behind them does not appear in it.
 * **Backdrop** — the wave, in `assets/shaders/wave_backdrop.wgsl`: seven ribbons,
   each a sine line lit on one side of itself and fading away on the other, in the
-  spirit of the PS5's. It is painted in *screen* space, from the viewport Bevy
+  spirit of the PS5's. They are summed over a deep blue field and one broad
+  atmospheric glow, and it is those two, not any ribbon, that set how dark the
+  frame's dark corners are and how much light reaches its lower half. It is painted
+  in *screen* space, from the viewport Bevy
   hands the shader, onto a sphere the camera sits inside — so it is a flat sheet
   of light behind the interface rather than something draped over geometry, it
   does not slide sideways as the row moves, and it resizes with the window
@@ -449,39 +452,45 @@ prints each region's median luminance, its 90th percentile and its brightest 1%,
 and the same three cuts of its **chroma** — how far a pixel's brightest channel
 sits above its dimmest, which is what "vibrant" means as a number.
 
-The strip's median luminance is the number the wave was tuned on, and it says what
-"a moving background that does not compete with the artwork" means as a
-measurement. The chroma's 90th percentile is the other one worth reading: it is a
-ribbon's own colour rather than its peak, and unlike the luminance it does not rise
-just because the ribbons were made brighter.
+Two numbers are worth reading, and they pull against each other. The **frame's
+median luminance** says how much light the backdrop puts behind the row: too little
+and the cases float in an unlit room, too much and the backdrop stops reading as a
+backdrop at all. The **chroma's 90th percentile** says how coloured that light is —
+it is a ribbon's own colour rather than its peak, and unlike the luminance it does
+not rise just because the ribbons were made brighter.
 
 | | concept art | generated sky | the wave |
 |---|---|---|---|
-| top 18%, median | 45.5 | 37 | **44.1** |
-| frame, median | 71.2 | 53 | **58.0** |
-| frame, brightest 1% | 212.4 | 209 | **233.9** |
-| top 18%, p90 chroma | 95.0 | — | **62.0** |
-| frame, median chroma | 49.0 | — | **63.0** |
-| frame, p90 chroma | 94.0 | — | **102.0** |
+| top 18%, median | 45.5 | 37 | **57.3** |
+| frame, median | 71.2 | 53 | **66.2** |
+| frame, brightest 1% | 212.4 | 209 | **223.1** |
+| top 18%, p90 chroma | 95.0 | — | **75.0** |
+| frame, median chroma | 49.0 | — | **71.0** |
+| frame, p90 chroma | 94.0 | — | **99.0** |
 
-So the wave puts the same amount of light behind the row as the sky it replaced,
-and lands a little closer to the concept art than that sky did. The one value in
-the shader raised rather than kept is its atmospheric glow: with the shader's own
-value the frame sat at 46 against the concept's 71, because the light the concept
-spreads across the lower half is what the cases and their reflections are seen
-against. It measures 58.0 now.
+The strip across the top was the number the wave was first tuned on, held to the
+concept's own sky at 45. That turned out to be the wrong number to hold. The
+concept's sky occupies the strip at the top of *its* frame and nothing else, while
+the wave's field is behind every dark pixel in the frame — so matching it there left
+the frame as a whole at 58 against the concept's 71, and the backdrop read as night
+next to the artwork drawn on it. The field and the glow are now tuned until the
+frame's median lands near the concept's, which puts the top strip above the
+concept's sky deliberately, 57.3 against 45.5. It is a backdrop and not a sky, and
+it is worth more light than the patch of sky it resembles.
 
-The chroma rows came later, when the ribbons were deepened. They carried a good
-deal of red and green alongside their blue, and the additive stack summed those
-off-colours until the backdrop read muted beside the concept art's: a ribbon's own
-chroma measured 54 then and 62 now, and the frame's median chroma went 51 to 63.
-That it now passes the concept's own 49 is not a mistake — the ribbons are the most
-saturated thing either frame has, and the concept's is a photographic sky. The
-luminance barely moved (the frame's median 57.8 to 58.0), because the change was to
-the hue and not to the amount of light in it. Squeezing the red and green out of a
-colour is the one lever here that raises vibrancy without brightening, which is what
-makes the glow the second place to look: it covers more of the frame than any ribbon
-does, so a grey cast in it dulls every reflection the lower half carries.
+That leaves three dials. The deep blue **field** is what every dark corner of the
+frame is made of, so it, and not any ribbon, is what decides how dark the dark parts
+are. The **glow** is where the light across the lower half comes from — it covers
+more of the frame than all the ribbons together — and it is spread widely enough to
+reach the sides and the top rather than pooling on the floor. The third is how much
+red and green each of those carries: squeezing those out is the one lever that
+raises vibrancy without brightening, and it is what the chroma rows are there to
+hold. When they were added the ribbons carried a good deal of both alongside their
+blue, and the additive stack summed the off-colours until the backdrop read muted
+beside the concept art's: a ribbon's own chroma measured 54 then and 75 now, and the
+frame's median chroma went 51 to 71. That it passes the concept's own 49 is not a
+mistake — the ribbons are the most saturated thing either frame has, and the
+concept's is a photographic sky.
 
 ## Box art
 

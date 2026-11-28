@@ -82,41 +82,44 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let uv = vec2<f32>(screen.x, resolution.y - screen.y) / resolution;
     let time = globals.time;
 
-    // Deep blue base. Its own value, unaltered: measured over the top 18% of the
-    // frame — above the cases, where the backdrop is all there is — this lands
-    // within a couple of counts of the concept art's own sky (see
-    // `scripts/measure_backdrop.py` for the numbers on both), and its chroma at
-    // that height lands within six. The sky's colour is right; it is the ribbons
-    // that were reading muted, and everything below is about them.
+    // Deep blue base: the field every dark pixel in the frame is made of, and so
+    // the one value that decides whether the backdrop reads as a lit room or as
+    // night. It was the concept art's own sky to within a count, which left the
+    // top of the frame matching and the frame as a whole dark — 58 against the
+    // concept's 71 — because the concept's sky covers only the strip at its top
+    // while this one is behind everything. Raised here for that, in proportion
+    // across the three channels so the hue is untouched and only its level moves:
+    // the top of the frame measures 57 across it now, above the concept's 45, and
+    // the frame's median is back to 66 against the concept's 71.
     var background = vec3<f32>(
-        0.005,
-        0.015,
-        0.055
+        0.008,
+        0.023,
+        0.085
     );
 
     // Subtle blue atmospheric glow, low and to the left of centre, which is where
     // the concept art's own light sits.
     //
     // The one value taken up rather than kept. With the shader's own glow the
-    // frame's median luminance comes out at 46, where the backdrop this replaced
-    // measured 53 and the concept art 71: the light the concept spreads over the
-    // lower half is what the cases and their reflections are seen against.
-    // Raised like this the median comes back to 52, and the top of the frame is
-    // left where it was — 47, against the concept's 46 and the old backdrop's 37.
-    // See `scripts/measure_backdrop.py` for all of it.
+    // frame sat at 46 against the concept's 71, because the light the concept
+    // spreads over the lower half is what the cases and their reflections are seen
+    // against. See `scripts/measure_backdrop.py` for all of it.
     //
     // Its blue is taken down in the red and green as well, since the glow covers
     // more of the frame than anything else here and a grey wash over the lower
-    // half is what dulls the row's own reflections.
+    // half is what dulls the row's own reflections. It is also half again as
+    // strong as it was, and spread more widely, at 2.1 rather than 2.5, so that its
+    // light reaches the sides and the top of the frame instead of pooling in the
+    // middle of the floor.
     let glow = exp(
         -length((uv - vec2<f32>(0.5, 0.35))
-        * vec2<f32>(1.0, 1.5)) * 2.5
+        * vec2<f32>(1.0, 1.5)) * 2.1
     );
 
     background += vec3<f32>(
-        0.03,
-        0.07,
-        0.30
+        0.045,
+        0.105,
+        0.45
     ) * glow;
 
     var waves = vec3<f32>(0.0);
