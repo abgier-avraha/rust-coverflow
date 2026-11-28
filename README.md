@@ -187,13 +187,20 @@ The look follows `concept-art/1.png`:
   forward, and one turned sideways stays turned that way. This is far cheaper and
   more predictable than screen-space reflections, and it needs no environment
   map.
-  The copies are opaque, and share the case's own materials. A faded reflection
-  was tried and taken back out: a fade needs alpha blending, and a blended mirror
-  draws *both* faces of the mirrored box, so the front sleeve, the back sleeve and
-  the inside of the case all land on screen together, which reads as a case turned
-  inside out rather than as a reflection. Opaque, the nearest surface wins and it
-  reads as a floor. Because the floor is a copy of geometry, it reflects the cases
-  and nothing else: the wave behind them does not appear in it.
+  The copies carry the fade in their own vertex colours — 0.80 of the case where
+  the two meet, down to nothing at the far end of the reflection — and are blended
+  with their *front* faces culled. Culling is what makes the blend legal: a blend
+  does not write depth, so without it the far side of the mirrored box comes
+  through the near side and the row reads as cases turned inside out. That was
+  tried and taken back out once, and then again as alpha-to-coverage, which is
+  opaque and keeps its depth but has only as many levels of alpha as the frame has
+  MSAA samples, so a ramp through it steps down in visible bands. Culling the front
+  faces leaves the blend one surface to draw. Each reflection material also carries
+  a small `depth_bias`: Bevy sorts the transparent phase by the entity's
+  translation rather than by anything the mesh carries, and a case's sleeve and
+  shell are children of the same parent, so they tie — and the reflection flickered
+  until that tie was broken. Because the floor is a copy of geometry it reflects
+  the cases and nothing else: the wave behind them does not appear in it.
 * **Backdrop** — the wave, in `assets/shaders/wave_backdrop.wgsl`: seven ribbons,
   each a sine line lit on one side of itself and fading away on the other, in the
   spirit of the PS5's. They are summed over a deep blue field and one broad

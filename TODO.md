@@ -51,12 +51,20 @@ keep their order — this is the thing that makes them worth doing.
       `assets/shaders/wave_backdrop.wgsl` — on the sphere that was already there:
       seven sine ribbons, lit on one side of themselves and fading away on the
       other, painted in *screen* space so the sheet of light is flat behind the
-      interface and does not slide sideways as the row moves.
-      Measured with `scripts/measure_backdrop.py`: the strip across the top of the
-      frame comes out at 47, against the concept art's 45 and the generated sky's
-      37, and the frame as a whole at 52, against 71 and 53 — so the wave puts the
-      same light behind the row as the sky it replaced. Its ribbons reach 204
-      where the concept art's band of light reaches 209.
+      interface and does not slide sideways as the row moves. They are summed over
+      a deep blue field and one broad atmospheric glow, and it is those two, not
+      any ribbon, that set how dark the frame's corners are.
+      Measured with `scripts/measure_backdrop.py`, which reports the median
+      luminance, the 90th percentile and the brightest 1% of the top strip and of
+      the frame as a whole, and the same three cuts of their chroma. The frame's
+      median is 66 against the concept art's 71 and the generated sky's 53, and the
+      bright 1% is 223 against 212. The top strip reads 57 where the concept's sky
+      reads 45, deliberately: that strip was the number the wave was first tuned
+      to, and holding it there is what left the frame dark, because the concept's
+      sky covers the top of *its* frame and nothing else while this field is behind
+      every dark pixel in ours. Chroma was the other half of it — a ribbon's own
+      chroma 54 -> 75 against the concept's 95, by taking the red and green out of
+      hues that were carrying a good deal of both and summing into a wash.
       Left for later: the palette should follow the console's accent, which needs
       more than one console to follow (see the demo path above).
 - [ ] **(M)** Switch consoles with Q/E and L1/R1, with a transition between them.
@@ -99,8 +107,9 @@ keep their order — this is the thing that makes them worth doing.
       buttons on a pad, each drawn as a prompt to the left of its icon out of
       `assets/textures/input`. The device follows whatever was last used —
       `track_input_device`, off key, click, wheel, mouse-move or anything at
-      all from a pad — and a pad's family comes from its vendor ID, with its name
-      as the fallback, since Windows reports "HID-compliant game controller" for
+      all from a pad — and a pad's family comes from its vendor *and product* IDs,
+      since a DualSense and a DualShock 4 share a vendor, with the pad's name as
+      the fallback, because Windows reports "HID-compliant game controller" for
       anything it has no driver for.
       The style is the `Alt` set on the keyboard, left untinted, and the
       monochrome `_White` prompts on the pads, tinted with the item's own ink.
@@ -117,20 +126,23 @@ keep their order — this is the thing that makes them worth doing.
       of the frame to 0.145.
 - [ ] **(L)** A WebAssembly demo, served from GitHub Pages.
       Bevy builds for `wasm32` (the `webgl2` feature and the `wasm-bindgen`
-      tooling), so this is a build target, a CI job and a Pages deployment — plus
-      one real problem to solve first: the sleeves are fetched rather than
-      committed, and `.gitignore` says so, so Pages has no artwork to serve. The
-      demo needs box art in the repository, either a small set licensed for it or
-      generated placeholders.
-      Also worth settling: `locate_asset_root` walks up from the executable to
-      find `assets/`, which has no meaning in a browser — the web build wants a
-      path rather than a search.
+      tooling), so this is a build target, a CI job and a Pages deployment. The
+      blocker that was here is gone: the sleeves are committed now, deliberately
+      (see the note in `.gitignore`), so a clone and a Pages build both have
+      artwork to render. What is left is the call on whether third-party scans may
+      be *served* publicly, since they are committed for local evaluation, and two
+      things that are not build flags: `locate_asset_root` walks up from the
+      executable to find `assets/`, which has no meaning in a browser, so the web
+      build wants a path rather than a search; and `assets/textures/input` is 1601
+      files, of which the interface reads twenty, which is worth trimming before it
+      is served.
 - [ ] **(M)** PS2 as the second console, with test art.
       The first console that is not the GameCube, and so the first real test of
       the console layer above. It needs an entry in the console list, a sleeve
       folder under `assets/textures/` using the same `wrap.jpg` + `wrap.uv`
-      convention, a line in `.gitignore` for its fetched art, a logo for the
-      badge, and an accent colour for the glow and the wave. The test art can be
+      convention, its art committed the way the GameCube's is — `.gitignore` holds
+      a note about that now rather than an ignore rule — a logo for the badge, and
+      an accent colour for the glow and the wave. The test art can be
       fetched the way the GameCube's is: `scripts/fetch_test_art.sh` and
       `scripts/prepare_test_art.py` are the pattern to follow.
 
@@ -341,7 +353,9 @@ the sleeve wraps continuously over the spine (see `src/gamecube.rs`).
       the chroma and 94% of the brightness now come through
 - [x] **(M)** The backdrop is lit like the concept art's: median luminance over
       the top of the frame 24 -> 46 against the concept's 52, with the glow
-      band's peak at 132 against its 136
+      band's peak at 132 against its 136. That generated sky has since been
+      replaced by the wave shader — see the demo path, which carries the wave's
+      own numbers
 - [x] **(M)** A scrim behind the title card. The selected case's reflection runs
       through that block, and the meta line measured 1.99:1 against it — with a
       transparent-to-dark gradient behind it, and the two dimmest inks lifted,
@@ -397,11 +411,14 @@ generated glow, with the full title card.
       smoothing of position, rotation and scale
 - [x] **(M)** **12-game coverflow** (milestone step 3); a local DB still to come
 - [x] **(M)** Keyboard navigation (milestone step 6)
-- [~] **(M)** Gamepad/controller navigation (milestone step 6): the d-pad and
+- [x] **(M)** Gamepad/controller navigation (milestone step 6): the d-pad and
       left stick scroll (one step per push, centre slop removed by the pure
-      `stick_axis`), and the right stick turns the selected case. **Still to
-      do:** auto-repeat while a direction is held, and focus/selection semantics
-      beyond a single cursor
+      `stick_axis`), and both repeat while held through the same `held_scroll_steps`
+      as the arrow keys — same delay, same ramp — while the right stick turns the
+      selected case. The pad drives the action row too: the d-pad's down and up
+      move the focus in and out of it, the four face buttons are the four actions,
+      and the south button presses Play, which is what the prompt beside it
+      promises
 - [x] **(M)** Selection animations (milestone step 5): pull-forward, scale,
       tilt and an emissive lift on the selected sleeve
 - [x] **(M)** **Turn the selected case by hand** (`CoverRotation`,
@@ -412,19 +429,36 @@ generated glow, with the full title card.
       Eased through the pure `smoothing_factor` rather than snapped, so the turn
       is smooth and frame-rate independent
 - [x] **(M)** Depth/ordering correctness (z-sorting, override materials)
-- [x] **(S)** Environment: **mirror floor** (a mirrored copy of every case under
-      a translucent sheet, no SSR needed), **generated glow backdrop**, bloom
-- [~] **(S)** On-screen UI/HUD: badge, library position, title card with genre /
-      players / year, and a row of four actions — **drawn, not yet interactive**. Set in
-      Poppins (`assets/fonts/`, OFL) in regular and bold weights, standing in for
-      the GameCube's own rounded UI type
+- [x] **(S)** Environment: **mirror floor** — a mirrored copy of every case, no
+      SSR needed, under a translucent sheet that has since gone: the copies carry
+      the fade in their own vertex colours now, 0.80 of the case where the two meet
+      down to nothing at the far end of the reflection, and they are blended with
+      their *front* faces culled. Culling is what makes the blend legal — a blend
+      does not write depth, so the far side of the mirrored box would otherwise
+      come through its near side and the row would read as cases turned inside out —
+      and each reflection material also carries a small `depth_bias`, because Bevy
+      sorts the transparent phase by the entity's translation, which a case's
+      sleeve and its shell share, so the two tied and the reflection flickered
+      until that was broken. The floor is a copy of geometry, so it reflects the
+      cases and nothing else: the wave behind them does not appear in it. Also the
+      **wave backdrop** (see the demo path) and bloom
+- [x] **(S)** On-screen UI/HUD: badge, library position, title card with genre /
+      players / year, and a row of four actions, now interactive: real `Button`s
+      with hover, press and a rule for the focus ring, Tab order, and the pad's
+      d-pad in and out of the row. Set in Poppins (`assets/fonts/`, OFL) in regular
+      and bold weights, standing in for the GameCube's own rounded UI type
 - [ ] **(S)** Alternative layouts scaffold (configurable view modes):
       - [ ] Straight shelving
       - [ ] Grid / wall
       - [x] Curved carousel
 - [ ] **(M)** Input abstraction so keyboard/gamepad/touch share one intent path
-- [ ] **(S)** Give the HUD real icons; the default font has no glyphs for them,
-      so labels are text-only for now
+- [x] **(S)** Give the HUD real icons: the four actions load their own files from
+      `assets/textures/icons/`, drawn as SVG and rasterised to a 32 px PNG by
+      `scripts/rasterise_icons.py` (it wants `svglib`, `reportlab` and `rlPyCairo`
+      in the venv), and a test holds that every icon has both its source and its
+      PNG on disk. The procedural shapes they replaced are kept in `library.rs`,
+      because the tests that check each is a different bit of geometry still use
+      them
 
 **Exit criteria:** a controller/keyboard-driven 20-case coverflow with smooth,
 premium-feeling animations and at least one alternative layout scaffolded.
