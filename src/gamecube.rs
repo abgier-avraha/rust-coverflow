@@ -93,21 +93,18 @@ pub(crate) const PS2_CASE: CaseSpec = CaseSpec {
 /// longer has to carry it off the frame.
 pub(crate) const CONSOLE_SWITCH_LIFT: f32 = 1.7;
 
-/// How long each of a switch's three parts takes, in seconds: the row travelling up
-/// and out, a pause with nothing on screen, and the next row coming down.
+/// How long each of a switch's three parts takes, in seconds: the row fading out and
+/// rising, a pause with nothing on screen, and the next row falling and fading in.
 ///
-/// As slow as this can be while the row still clears the frame in time. Slower was
-/// wanted, and this is nearly three times slower than it started: what is left of the
-/// speed is the distance the lift has to cover, and that comes down as soon as a
-/// working fade does.
-pub(crate) const CONSOLE_SWITCH_SECONDS: f32 = 0.28;
+/// Halved, on the branch: 0.14 s a part, with the pause below it.
+pub(crate) const CONSOLE_SWITCH_SECONDS: f32 = 0.14;
 
 /// How long a switch holds between its two moves, in seconds.
 ///
 /// Nothing is on screen for all of it: the row has faded, and the pause is where the
 /// library — the cases, the selection, the badge and the card's words — changes
 /// hands, with nothing to see it happen through.
-pub(crate) const CONSOLE_SWITCH_HOLD: f32 = 0.1;
+pub(crate) const CONSOLE_SWITCH_HOLD: f32 = 0.05;
 
 // How long each part of a console switch takes is with the switch's other numbers,
 // below `CONSOLE_SWITCH_LIFT`.

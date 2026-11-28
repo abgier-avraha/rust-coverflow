@@ -5,6 +5,7 @@
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
 use bevy::core_pipeline::bloom::Bloom;
+use bevy::core_pipeline::fxaa::Fxaa;
 use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
@@ -162,13 +163,14 @@ pub(crate) fn spawn_library(
             // plastic left opaque: if the sleeve is what breaks, the cause is in the
             // texture's handling and not in blending a closed box.
             alpha_mode: AlphaMode::Blend,
-            // BRANCH EXPERIMENT (blend-nocull): culling is what is suspected of dropping
-            // the sleeve — the row band comes out 15% neutral grey against 3% opaque, and
-            // neutral grey is the plastic's own colour, so the artwork is being replaced
-            // by the shell behind it. With no culling both faces draw, which is the
-            // inside-out look the reflections had to solve; but if the artwork comes back,
-            // culling is the cause and the fix is the sleeve mesh's winding.
-            cull_mode: None,
+            // BRANCH EXPERIMENT: front faces culled, which is what the floor
+            // reflections use — and the reflections *do* render their artwork, in this
+            // same frame, with a material cloned from this one. So this is the one
+            // culling setting in the project that is known to draw a sleeve, and if the
+            // artwork appears here the answer is the panels' winding rather than the
+            // texture. `cull_mode: None` drew the sleeve untextured — white — which is
+            // what the last branch reported.
+            cull_mode: Some(Face::Front),
             double_sided: false,
             depth_bias: -0.02,
             ..default()
@@ -580,6 +582,18 @@ pub(crate) fn setup(
             ..default()
         },
         Bloom::NATURAL,
+        // And FXAA over the top of that, for the edges MSAA cannot reach: MSAA
+        // antialiases *geometry* edges, and the wave's ribbons are a screen-space
+        // shader painted on a sphere, so its edges are drawn by the fragment shader and
+        // have none. FXAA is a post pass over the finished frame, so it catches those.
+        // The cost is a slight softening of the whole 3D image, which shows on the
+        // sleeve artwork as a fraction of a pixel of blur. The interface is drawn after
+        // this, so text and icons stay sharp.
+        Fxaa::default(),
+        // The sample count, which in Bevy 0.15 is a *component on the camera* rather
+        // than a resource: 4x, which is the default made explicit. The blended cases and
+        // reflections need it — a blend without MSAA keeps a hard, aliased edge.
+        Msaa::Sample4,
         // Level, looking straight down -Z. Level is what puts the floor line at
         // the height `CAMERA_Y` was solved for; tilting the camera would move it.
         Transform::from_xyz(0.0, CAMERA_Y, CAMERA_Z),
