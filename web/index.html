@@ -35,12 +35,25 @@
 
     const status = document.getElementById('status');
     const loading = document.getElementById('loading');
+
+    // Starting the app can throw across the wasm boundary for reasons that are not failures at all:
+    // the asset loader throws on purpose to unwind through JavaScript, and says so in the message —
+    // "This isn't actually an error!" — while the app carries on. So the test is not whether `init`
+    // threw; it is whether there is a canvas to look at afterwards.
     try {
       await init();
-      loading.remove();
     } catch (error) {
-      status.textContent = 'Could not start: ' + error;
-      throw error;
+      if (!String(error).includes("don't mind me")) {
+        status.textContent = 'Could not start: ' + error;
+        throw error;
+      }
+      console.warn('the app threw this while starting, which it does on purpose:', error);
+    }
+
+    if (document.querySelector('canvas')) {
+      loading.remove();
+    } else {
+      status.textContent = 'The app did not start. The browser console has the reason.';
     }
   </script>
 </body>

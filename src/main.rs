@@ -30,6 +30,7 @@ mod theme;
 #[cfg(test)]
 mod tests;
 
+use bevy::asset::{AssetMetaCheck, AssetPlugin};
 use bevy::diagnostic::{EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::render::camera::ClearColor;
@@ -80,17 +81,28 @@ pub(crate) fn main() {
 
     let mut app = App::new();
 
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title: "rust-coverflow — GameCube cases".into(),
-            // Vsync on: hard-caps presentation to the display's refresh rate.
-            // Swap for `PresentMode::AutoNoVsync` to uncap it while profiling,
-            // or `AutoVsync` to let the backend choose.
-            present_mode: PresentMode::Fifo,
-            ..default()
-        }),
-        ..default()
-    }))
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "rust-coverflow — GameCube cases".into(),
+                    // Vsync on: hard-caps presentation to the display's refresh rate.
+                    // Swap for `PresentMode::AutoNoVsync` to uncap it while profiling,
+                    // or `AutoVsync` to let the backend choose.
+                    present_mode: PresentMode::Fifo,
+                    ..default()
+                }),
+                ..default()
+            })
+            // Nothing here has `.meta` sidecars: the sleeves ship as they were scanned, and nothing
+            // is processed. So the asset server's probe for one beside every asset is a request per
+            // asset that can only end in a 404 — a wasted `stat` on the desktop, and a round trip
+            // plus a red line in the console for each of the twenty-four sleeves on the web.
+            .set(AssetPlugin {
+                meta_check: AssetMetaCheck::Never,
+                ..default()
+            }),
+    )
     // FPS, frame time and entity count, drawn by `update_debug_overlay`.
     .add_plugins((
         FrameTimeDiagnosticsPlugin,
