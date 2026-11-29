@@ -161,6 +161,55 @@ pub(crate) fn arrived(standing: Vec3, wanted: Vec3) -> bool {
     standing.distance(wanted) <= DETAIL_ARRIVE_METRES
 }
 
+/// Where the brought-forward case is, part of the way between the row and its details: its
+/// position and its size, from the two ends of that move.
+///
+/// Interpolated in what the camera *sees* rather than along a line through the world. The two
+/// ends are 4.8 m and 1.3 m away and the case is nearly twice the size on screen at one as at
+/// the other, so a line between them does almost nothing for the first third of the move and
+/// then most of the visible work in the last: the case hangs, and then rushes. Interpolating
+/// the share of the frame it fills, and where its middle sits on that frame, keeps both ends
+/// exactly where they were and makes everything between them move at one rate.
+///
+/// `t` is the blend, already eased. Pure, so the evenness can be checked without a window.
+pub(crate) fn blend_detail_pose(from: (Vec3, Vec3), to: (Vec3, Vec3), t: f32) -> (Vec3, Vec3) {
+    let t = t.clamp(0.0, 1.0);
+
+    // What the camera sees of one end of the move: where the middle of the case sits across the
+    // frame and how big it is, both divided through by the distance — and the distance itself
+    // inverted, because it is the inverse that runs evenly from one end of a move like this to
+    // the other. The third place in the vector carries that inverse.
+    let seen = |(position, scale): (Vec3, Vec3)| {
+        let depth = (CAMERA_Z - position.z).max(1e-3);
+        (
+            Vec3::new(
+                position.x / depth,
+                (position.y - CAMERA_Y) / depth,
+                1.0 / depth,
+            ),
+            scale / depth,
+        )
+    };
+    let (from_where, from_how_big) = seen(from);
+    let (to_where, to_how_big) = seen(to);
+
+    let seen_where = from_where.lerp(to_where, t);
+    let seen_how_big = from_how_big.lerp(to_how_big, t);
+
+    // And back into the world: the distance from its inverse, the position from where the middle
+    // sits at that distance, and the size from the share of the frame it covers. At `t` of 0 and
+    // 1 this returns the ends themselves, exactly, so nothing about either pose changes.
+    let depth = 1.0 / seen_where.z.max(1e-6);
+    (
+        Vec3::new(
+            seen_where.x * depth,
+            CAMERA_Y + seen_where.y * depth,
+            CAMERA_Z - depth,
+        ),
+        seen_how_big * depth,
+    )
+}
+
 /// Smoothstep: slow at both ends, quick through the middle.
 ///
 /// Exponential decay, which the row settles with, never arrives — right for a case
@@ -487,14 +536,11 @@ pub(crate) fn detail_input(
         || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::South));
     if confirm {
         if !switching.moving() {
-            // Where the view starts from, so that the first step is a step and not a
-            // swipe from whatever game was shown last time. A key opens what is selected
-            // where it stands rather than shifting the row first, which is the difference
-            // between the key and the click: the key is the middle case's own.
-            detail.pending = None;
-            detail.shown = selection.index;
-            detail.slide = DetailSlide::default();
-            detail.open();
+            // The same wait a click goes through, rather than opening at once: the view opens on
+            // the selected case once the row has it in the middle — see `open_pending_detail` —
+            // so the move forward always starts from where the case is standing rather than from
+            // where the row is aiming. With the row settled, that is the frame it was pressed on.
+            detail.pending = Some(selection.index);
         }
         return;
     }
@@ -671,9 +717,16 @@ pub(crate) fn layout_detail_case(
         // the same way along X as the case it belongs to.
         let to_translation = to_translation + Vec3::X * shift;
 
-        transform.translation = row.translation.lerp(to_translation, blend);
+        // Position and size as the camera sees them, rotation as a rotation: see
+        // `blend_detail_pose` for why this move is not a straight line through the world.
+        let (where_to, how_big) = blend_detail_pose(
+            (row.translation, row.scale),
+            (to_translation, to_scale),
+            blend,
+        );
+        transform.translation = where_to;
         transform.rotation = row.rotation.slerp(to_rotation, blend);
-        transform.scale = row.scale.lerp(to_scale, blend);
+        transform.scale = how_big;
     }
 }
 

@@ -383,7 +383,7 @@ pub(crate) const IDLE_YAW_RATE: f32 = 1.13;
 ///
 /// One animation for the whole gesture: the case travels forward and the panel fades in with
 /// it, so the move reads as one thing rather than as a move followed by a screen of text.
-pub(crate) const DETAIL_SECONDS: f32 = 0.55;
+pub(crate) const DETAIL_SECONDS: f32 = 0.25;
 /// How far in front of the camera the case stands while its details are open, in metres.
 ///
 /// Well in front of the row's own 4.82 m — a little over a quarter of it, which is what

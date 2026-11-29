@@ -232,6 +232,24 @@ keep their order — this is the thing that makes them worth doing.
       `as_chunks` says the same in one call. Fixed rather than re-described, so that the next
       warning to appear is one somebody has just written rather than one of these. The seven
       left are all `too_many_arguments` on Bevy systems, which is what the README claims.
+- [x] **(S)** The move forward was not smooth: the case seemed to hang, and then rush.
+      Two causes, both in the code. The move was a straight line through the world between two
+      poses 4.8 m and 1.3 m from the camera, and the case is a good deal larger on screen at one
+      end than the other: interpolating position and scale linearly leaves almost no visible
+      change in the first third of the move and more than twice as much of it in the second half.
+      Position and size are now interpolated in what the camera sees — the share of the frame the
+      case covers, and where its middle sits on it, both over its distance — which leaves both
+      ends exactly where they were and makes the growth even. `blend_detail_pose` is pure, and its
+      test measures the two halves *and* separately asserts that a world-space line would still
+      show the problem it fixes.
+      The other cause was at the start: the blend begins from `RowPose`, the row's *target*, so a
+      key pressed while the row was still sliding began the move from a pose the case had not
+      reached — a one-frame jump. The keys now go through the same arrival wait the clicks do, so
+      every way in starts from where the case is standing.
+      Not addressed, and not fixable from here: the frame pacing (the ~1 Hz 33 ms frames in my
+      runs look like capture-mode log writes over the WSL pipe, which says nothing about a normal
+      run) and the first-open glyph atlas work, which would need a profile on the machine that
+      stutters.
 - [x] **(S)** A click on a boxart shifts the row to it first, and enlarges it after.
       The case used to be pulled forward from wherever it was standing, which read as the
       click dragging it out of the row rather than as the row handing it over. Now the click

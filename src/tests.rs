@@ -1693,6 +1693,52 @@ fn the_idle_sway_is_small_smooth_and_slow() {
     );
 }
 
+/// The move forward is even *on screen*: half of it is half of the change in size.
+#[test]
+fn the_case_grows_at_an_even_rate_on_screen() {
+    let spec = CONSOLES[0].case;
+    // Where the row has the selected case, and where its details put it: position and size.
+    let (row_position, _, row_scale) = case_layout(0.0);
+    let (detail_position, _, detail_scale) = detail_pose(16.0 / 9.0, spec);
+    let from = (row_position, row_scale);
+    let to = (detail_position, detail_scale);
+
+    // How big the case is on screen: its size over its distance from the camera. The field of
+    // view and the case's own height are constant across the move, so they drop out.
+    let on_screen = |(position, scale): (Vec3, Vec3)| scale.x / (CAMERA_Z - position.z);
+
+    let start = on_screen(from);
+    let end = on_screen(to);
+    assert!(
+        end > start,
+        "the case should be bigger on screen with its details open"
+    );
+
+    // Half of the move is half of the growth...
+    let half = on_screen(blend_detail_pose(from, to, 0.5));
+    let (first, second) = (half - start, end - half);
+    assert!(
+        (first - second).abs() < 1e-4 * (first + second),
+        "half the move should be half the growth: {first} then {second}"
+    );
+
+    // ...which is not what a line between the two ends does through the world, and is the whole
+    // reason this is interpolated the way it is: a world-space lerp leaves most of the visible
+    // work in its second half, so the case hangs and then rushes.
+    let plain = on_screen((from.0.lerp(to.0, 0.5), from.1.lerp(to.1, 0.5)));
+    let (plain_first, plain_second) = (plain - start, end - plain);
+    assert!(
+        plain_second > 2.0 * plain_first,
+        "a world-space line should show the problem this fixes: {plain_first} then {plain_second}"
+    );
+
+    // Both ends are left exactly where they were, so neither pose moves.
+    let (at_start, start_scale) = blend_detail_pose(from, to, 0.0);
+    let (at_end, end_scale) = blend_detail_pose(from, to, 1.0);
+    assert!(at_start.abs_diff_eq(from.0, 1e-4) && start_scale.abs_diff_eq(from.1, 1e-4));
+    assert!(at_end.abs_diff_eq(to.0, 1e-4) && end_scale.abs_diff_eq(to.1, 1e-4));
+}
+
 /// The details wait for the row to bring the clicked case into the middle.
 #[test]
 fn the_details_wait_for_the_row_to_arrive() {
