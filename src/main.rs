@@ -86,6 +86,12 @@ pub(crate) fn main() {
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "rust-coverflow — GameCube cases".into(),
+                    // The web build draws into the canvas the page declares rather than one of its
+                    // own, which is what lets CSS decide how much of the browser the app gets: this
+                    // is the selector `web/index.html` puts on it. A canvas made by the app would be
+                    // the size below and stay there, since winit has no "fit to parent" left. No
+                    // effect on the desktop, where there is no canvas to find.
+                    canvas: Some("#bevy".into()),
                     // Vsync on: hard-caps presentation to the display's refresh rate.
                     // Swap for `PresentMode::AutoNoVsync` to uncap it while profiling,
                     // or `AutoVsync` to let the backend choose.

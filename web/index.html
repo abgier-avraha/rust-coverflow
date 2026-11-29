@@ -6,9 +6,12 @@
 <title>rust-coverflow — a 3D coverflow of console cases</title>
 <style>
   html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #04060f; }
-  canvas { display: block; }
-  /* Shown until the wasm has started; removed rather than hidden, so the canvas
-     underneath is the only thing left on the page. */
+  /* The app's canvas, sized to the window: winit reads the canvas's own size and follows it, so
+     the CSS box is what decides how much of the browser the app gets. `100%` of a full-height body
+     rather than `100vh`, so a phone's address bar sliding away does not change the frame. */
+  #bevy { display: block; width: 100%; height: 100%; }
+  /* Shown until the app has started; removed rather than hidden, so the canvas underneath is the
+     only thing left on the page. Fixed, so it covers the canvas rather than sitting beside it. */
   #loading {
     position: fixed; inset: 0; display: flex; flex-direction: column; gap: 0.9rem;
     align-items: center; justify-content: center; text-align: center; padding: 2rem;
@@ -20,6 +23,11 @@
 </style>
 </head>
 <body>
+  <!-- Bevy's canvas, declared here rather than left to the app: the app builds it at the window's
+       size, which on the web is a fixed 1280x720 box, and winit 0.30 has no option left to fit it
+       to its parent. Handing it one that CSS sizes to the window is what makes the app fill the
+       browser. `src/main.rs` names this selector. -->
+  <canvas id="bevy"></canvas>
   <div id="loading">
     <strong>rust-coverflow</strong>
     <div id="status">Starting…</div>
@@ -38,8 +46,9 @@
 
     // Starting the app can throw across the wasm boundary for reasons that are not failures at all:
     // the asset loader throws on purpose to unwind through JavaScript, and says so in the message —
-    // "This isn't actually an error!" — while the app carries on. So the test is not whether `init`
-    // threw; it is whether there is a canvas to look at afterwards.
+    // "This isn't actually an error!" — while the app carries on. So a throw is not the test: the
+    // card comes down once `init` is done either way, and only a throw that is not that one is
+    // reported. If the app does fail, the drawing buffer stays empty and the console has the reason.
     try {
       await init();
     } catch (error) {
@@ -49,12 +58,7 @@
       }
       console.warn('the app threw this while starting, which it does on purpose:', error);
     }
-
-    if (document.querySelector('canvas')) {
-      loading.remove();
-    } else {
-      status.textContent = 'The app did not start. The browser console has the reason.';
-    }
+    loading.remove();
   </script>
 </body>
 </html>
