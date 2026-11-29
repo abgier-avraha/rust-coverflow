@@ -3,6 +3,7 @@
 //! One module's worth of tests for the whole crate, so that every test can
 //! see everything: splitting the code up is about reading it, not hiding it.
 
+use bevy::input::mouse::MouseScrollUnit;
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
 use bevy::render::mesh::{Indices, VertexAttributeValues};
@@ -1524,6 +1525,43 @@ fn the_wheel_moves_one_case_per_notch() {
     let mut carried = 0.0;
     assert_eq!(wheel_steps(&mut carried, f32::NAN), 0);
     assert_eq!(wheel_steps(&mut carried, f32::INFINITY), 0);
+    assert_eq!(carried, 0.0);
+}
+
+#[test]
+fn a_notch_is_a_case_in_either_unit_the_wheel_reports() {
+    // A browser does not report a notch as 1.0: it reports the DOM event itself, where a
+    // notch is 100 pixels in Chrome and 3 lines in Firefox. Taken for notches, as they were,
+    // a Chrome notch asked for three cases at once and `WHEEL_MAX_STEPS` allowed all three.
+    let mut carried = 0.0;
+    let notch = wheel_notches(MouseScrollUnit::Pixel, 100.0);
+    assert_eq!(notch, 1.0);
+    assert_eq!(wheel_steps(&mut carried, notch), -1);
+    assert_eq!(carried, 0.0);
+
+    // A browser's touchpad reports pixels too, and its fractions of a notch add up the way
+    // the desktop's do rather than being thrown away one at a time.
+    let mut carried = 0.0;
+    let quarter = WHEEL_PIXELS_PER_NOTCH / 4.0;
+    for _ in 0..3 {
+        assert_eq!(
+            wheel_steps(&mut carried, wheel_notches(MouseScrollUnit::Pixel, quarter)),
+            0
+        );
+    }
+    assert_eq!(
+        wheel_steps(&mut carried, wheel_notches(MouseScrollUnit::Pixel, quarter)),
+        -1
+    );
+
+    // A line is a whole notch on the desktop and a third of one in a browser, which is what
+    // the constant is for: however many lines a notch is worth there, this is one case.
+    let mut carried = 0.0;
+    let lines = WHEEL_LINES_PER_NOTCH;
+    assert_eq!(
+        wheel_steps(&mut carried, wheel_notches(MouseScrollUnit::Line, lines)),
+        -1
+    );
     assert_eq!(carried, 0.0);
 }
 

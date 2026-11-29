@@ -303,10 +303,24 @@ pub(crate) const SCROLL_START_RATE: f32 = 7.0;
 pub(crate) const SCROLL_MAX_RATE: f32 = 26.0;
 /// How long the climb from the first rate to the second takes, in seconds.
 pub(crate) const SCROLL_RAMP: f32 = 1.1;
-/// How far the wheel has to turn to move one case: one notch, which is what a
-/// mouse wheel reports as a line. A touchpad reports fractions of that, and they
-/// add up to a step rather than being thrown away.
+/// How far the wheel has to turn to move one case: one notch. A touchpad reports
+/// fractions of that, and they add up to a step rather than being thrown away.
 pub(crate) const WHEEL_STEP: f32 = 1.0;
+/// What one notch is worth in each of the two units a wheel reports in.
+///
+/// Read as notches — which is what this did before it looked at the unit — a browser's
+/// notch asks for three cases at once, and `WHEEL_MAX_STEPS` then allows all three:
+/// Firefox sends 3 lines for a notch and Chrome 100 pixels, where a desktop wheel sends 1
+/// line for the same notch. The line figure is only true of a browser that reports whole
+/// lines, which Firefox on Windows does; on macOS the same notch is a tenth of a line or
+/// four pixels, so the wheel's unit and delta are logged when the unit changes, and these
+/// are one edit away from whatever that log says.
+pub(crate) const WHEEL_LINES_PER_NOTCH: f32 = if cfg!(target_arch = "wasm32") {
+    3.0
+} else {
+    1.0
+};
+pub(crate) const WHEEL_PIXELS_PER_NOTCH: f32 = 100.0;
 /// The most cases one frame of wheel movement can cross, however hard the wheel
 /// is spun, so a jumpy driver cannot teleport the row.
 pub(crate) const WHEEL_MAX_STEPS: i32 = 3;

@@ -3,7 +3,7 @@
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
 use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
-use bevy::input::mouse::MouseWheel;
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
 
@@ -71,6 +71,19 @@ pub(crate) fn held_scroll_steps(state: &mut ScrollRepeat, wanted: i32, dt: f32) 
     steps as i32 * wanted
 }
 
+/// One wheel event's delta as notches, whichever unit it arrived in.
+///
+/// The event says which unit it is in, and a notch is a different number in each: dividing
+/// by what a notch is worth there is the whole of it. It matters because the two do not
+/// agree — a browser's notch is 3 lines or 100 pixels, and taken for notches it moved three
+/// cases. See the two constants.
+pub(crate) fn wheel_notches(unit: MouseScrollUnit, delta: f32) -> f32 {
+    match unit {
+        MouseScrollUnit::Line => delta / WHEEL_LINES_PER_NOTCH,
+        MouseScrollUnit::Pixel => delta / WHEEL_PIXELS_PER_NOTCH,
+    }
+}
+
 /// One frame of wheel movement: how many cases the selection should move.
 ///
 /// A positive delta is the wheel turning up, which goes back through the
@@ -117,6 +130,7 @@ pub(crate) fn scroll_input(
     mut wheel: EventReader<MouseWheel>,
     mut repeat: ResMut<ScrollRepeat>,
     mut carried: Local<f32>,
+    mut unit_seen: Local<Option<MouseScrollUnit>>,
     console: Res<CurrentConsole>,
     popups: Res<Popups>,
     mut selection: ResMut<Selection>,
@@ -147,9 +161,22 @@ pub(crate) fn scroll_input(
     );
 
     // The wheel scrolls the library too: up goes back through it, which is what
-    // a wheel up does in every list anyone has ever used.
+    // a wheel up does in every list anyone has ever used. One notch is one case, whichever
+    // unit the platform reports it in — lines on the desktop, and either lines or pixels in
+    // a browser, which is not the same number of either.
     for event in wheel.read() {
-        delta += wheel_steps(&mut carried, event.y);
+        // Said once per unit: a browser's wheel numbers are not the desktop's, and this line
+        // is where the constants above are read rather than guessed at.
+        if *unit_seen != Some(event.unit) {
+            *unit_seen = Some(event.unit);
+            info!(
+                "wheel: unit {:?}, a delta of {} is {:.2} of a notch",
+                event.unit,
+                event.y,
+                wheel_notches(event.unit, event.y)
+            );
+        }
+        delta += wheel_steps(&mut carried, wheel_notches(event.unit, event.y));
     }
 
     if delta != 0 {
