@@ -172,6 +172,9 @@ pub(crate) fn main() {
             // result in the same frame or the drag lags a frame behind.
             rotate_selected_case,
             layout_cases,
+            // After the row has been laid out, so what it measures is where the case has got
+            // to: a click shifts the row first, and this opens the view once it has arrived.
+            open_pending_detail,
             // After the row, because it blends in from where the row just put the
             // case: the two never argue about where it started.
             layout_detail_case,

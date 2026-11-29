@@ -36,6 +36,12 @@ pub(crate) struct DetailView {
     /// The hand-turned angles as they were on the last frame, so that a frame the hand moved
     /// the case can be told from one it did not.
     pub(crate) hand: (f32, f32),
+    /// The case the view is waiting to open on, if a click has shifted the row to one.
+    ///
+    /// A click on a case that is not the one in the middle shifts the row to it first, and the
+    /// view opens when it has arrived rather than pulling it forward from wherever it was
+    /// standing. See `open_pending_detail`.
+    pub(crate) pending: Option<usize>,
 }
 
 /// A change of game while the details are open: which game is on its way out, which way
@@ -144,6 +150,15 @@ pub(crate) fn idle_sway(phase: f32) -> (f32, f32) {
         IDLE_YAW * (phase * IDLE_YAW_RATE).sin(),
         IDLE_PITCH * (phase * IDLE_PITCH_RATE).sin(),
     )
+}
+
+/// Whether a case has reached the place the row is putting it.
+///
+/// The row settles by exponential decay, which never quite arrives, so this is a threshold
+/// rather than an equality — see [`DETAIL_ARRIVE_METRES`] for how it was chosen. Pure, so the
+/// threshold can be held by a test.
+pub(crate) fn arrived(standing: Vec3, wanted: Vec3) -> bool {
+    standing.distance(wanted) <= DETAIL_ARRIVE_METRES
 }
 
 /// Smoothstep: slow at both ends, quick through the middle.
@@ -399,6 +414,7 @@ pub(crate) fn detail_input(
     // The F4 overlay is a set of knobs for the brought-forward case, so opening it brings
     // the case forward: see `overlay_opens_the_view`.
     if overlay_opens_the_view(&popups, &detail) && !switching.moving() {
+        detail.pending = None;
         detail.shown = selection.index;
         detail.slide = DetailSlide::default();
         detail.open();
@@ -472,7 +488,10 @@ pub(crate) fn detail_input(
     if confirm {
         if !switching.moving() {
             // Where the view starts from, so that the first step is a step and not a
-            // swipe from whatever game was shown last time.
+            // swipe from whatever game was shown last time. A key opens what is selected
+            // where it stands rather than shifting the row first, which is the difference
+            // between the key and the click: the key is the middle case's own.
+            detail.pending = None;
             detail.shown = selection.index;
             detail.slide = DetailSlide::default();
             detail.open();
@@ -515,19 +534,59 @@ pub(crate) fn detail_input(
             .map(|(case, transform)| (case.index, transform.translation(), transform.scale())),
     );
 
-    // Any case the pointer lands on is brought forward. If it was not the one in the
-    // middle the row shifts it there on the way, so the click picks the game and opens it
-    // in one gesture rather than needing a second click on the case once it has arrived.
+    // Any case the pointer lands on is picked: the row shifts it to the middle first, and the
+    // view opens once it has arrived there — see `open_pending_detail`. A click on the case
+    // already in the middle is the same gesture with nothing to shift.
     if let Some(index) = case_at_cursor(cursor, &found) {
-        if index != selection.index {
-            selection.index = index;
-        }
         if !switching.moving() {
-            detail.shown = index;
-            detail.slide = DetailSlide::default();
-            detail.open();
+            if index != selection.index {
+                selection.index = index;
+            }
+            detail.pending = Some(index);
         }
     }
+}
+
+/// Open the details once the row has shifted the clicked case into the middle.
+///
+/// A click on a case that is not the one in the middle moves the selection and leaves this to
+/// watch: the row slides, and the view opens on the case when it has arrived. Without it the
+/// case was pulled forward from wherever it happened to be standing, which read as the click
+/// dragging it out of the row rather than as the row handing it over.
+///
+/// Runs after `layout_cases`, so what it measures is where the case has got to this frame.
+pub(crate) fn open_pending_detail(
+    mut detail: ResMut<DetailView>,
+    switching: Res<ConsoleSwitch>,
+    cases: Query<(&CaseItem, &Transform, &RowPose)>,
+) {
+    let Some(index) = detail.pending else {
+        return;
+    };
+
+    // A console switch takes the row away, and the same index means a different game on the
+    // console arriving, so the click is dropped rather than opening the wrong thing.
+    if switching.moving() {
+        detail.pending = None;
+        return;
+    }
+
+    let Some((_, transform, row)) = cases
+        .iter()
+        .find(|(case, _, _)| case.index == index && !case.reflection)
+    else {
+        // The row this was waiting on has gone.
+        detail.pending = None;
+        return;
+    };
+    if !arrived(transform.translation, row.translation) {
+        return;
+    }
+
+    detail.pending = None;
+    detail.shown = index;
+    detail.slide = DetailSlide::default();
+    detail.open();
 }
 
 /// Run the case forward, and leave the rest of the row where it is.

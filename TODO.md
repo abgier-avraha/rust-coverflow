@@ -224,6 +224,17 @@ keep their order — this is the thing that makes them worth doing.
       the selection: it exists only as an animation. A second step while a swipe is
       running replaces it rather than queueing — the game that was arriving becomes the
       one leaving — which is what makes walking quickly through the library continuous.
+- [x] **(S)** A click on a boxart shifts the row to it first, and enlarges it after.
+      The case used to be pulled forward from wherever it was standing, which read as the
+      click dragging it out of the row rather than as the row handing it over. Now the click
+      moves the selection and leaves the view waiting: `DetailView::pending` holds the case,
+      and `open_pending_detail` — after `layout_cases`, so it measures this frame — opens the
+      view once the case is within `DETAIL_ARRIVE_METRES` of the place the row is aiming for.
+      A fiftieth of a metre is a few pixels at the row's distance, and at `SETTLE_RATE` a case
+      three along takes about half a second to get there. A console switch drops the pending
+      click rather than opening the same index on the console arriving, and the keys still
+      open what is selected where it stands, which is the difference between the two gestures:
+      a key is the middle case's own, a click can be on any case at all.
 - [x] **(S)** No flip on the way forward, and a slight idle sway instead.
       The whole-turn flourish is gone: the case travels forward, turns to its pose and stops.
       What it does instead, while it is forward and the hand is off it, is drift — a lean up

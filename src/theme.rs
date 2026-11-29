@@ -340,6 +340,15 @@ pub(crate) const DETAIL_SLIDE_SECONDS: f32 = 0.30;
 /// leaving sets off from rest and ends here. Small enough that the arriving game's edge
 /// is still recognisable as it comes in.
 pub(crate) const DETAIL_SLIDE: f32 = 0.28;
+/// How close to the middle of the row a case has to get before its details open, in metres.
+///
+/// A click on a case that is not the one in the middle shifts the row to it first, and this is
+/// what "arrived" means: the row settles by exponential decay, which never quite arrives, so
+/// it has to be a threshold rather than an equality. A fiftieth of a metre is a few pixels at
+/// the row's distance — near enough that the case reads as standing in the middle to anyone
+/// watching, and far enough that a case already a step or two out is not mistaken for one that
+/// has got there.
+pub(crate) const DETAIL_ARRIVE_METRES: f32 = 0.02;
 
 /// How far the brought-forward case leans up and down on its own, in radians.
 ///

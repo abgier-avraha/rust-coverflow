@@ -608,7 +608,7 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | `Tab` / `Shift+Tab` | Move between the actions, and give the row the focus |
 | `Enter` | Press the focused action (a flash: nothing is wired up yet) |
 | `Space` / `I` / `S` / `F` | Play, Details, Settings, Add to Favorites: each action's own hotkey, whatever has the focus |
-| Left click on a case | Bring that game forward: the row shifts it to the middle and its details open, the case taking the left half of the frame with the game's own screen beside it. It then drifts on its own: a slight lean up and down and a slighter turn left and right, on two slow rates that do not line up with one another, until the hand turns it again |
+| Left click on a case | Bring that game forward: the row shifts it into the middle **first**, and the details open once it has arrived there, the case taking the left half of the frame with the game's own screen beside it. It then drifts on its own: a slight lean up and down and a slighter turn left and right, on two slow rates that do not line up with one another, until the hand turns it again |
 | `Space` / `Enter` / pad bottom button | The same for the case already in the middle — the button a PlayStation player reads as X |
 | `Space` / `Enter` / pad bottom button, details open | Play. The button flashes and the log says what would have started: nothing is wired to an emulator yet |
 | `Esc` / right click / pad right button | Shut the details, unwinding the same animation |

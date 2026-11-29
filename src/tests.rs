@@ -1696,7 +1696,37 @@ fn the_idle_sway_is_small_smooth_and_slow() {
     );
 }
 
-/// The view opens, turns the case a whole way round, and shuts again.
+/// The details wait for the row to bring the clicked case into the middle.
+#[test]
+fn the_details_wait_for_the_row_to_arrive() {
+    let middle = Vec3::new(0.0, 0.0, -1.0);
+    assert!(arrived(middle, middle), "a case in its place has arrived");
+
+    // Within the threshold, whichever way the case is out.
+    for offset in [
+        Vec3::X * DETAIL_ARRIVE_METRES,
+        Vec3::Y * DETAIL_ARRIVE_METRES,
+        Vec3::Z * -DETAIL_ARRIVE_METRES,
+    ] {
+        assert!(
+            arrived(middle + offset, middle),
+            "a case {offset} from its place has arrived"
+        );
+    }
+
+    // And one still on its way has not: half a metre out, and one arc step out.
+    assert!(!arrived(middle + Vec3::X * 0.5, middle));
+    assert!(!arrived(middle + Vec3::X * ARC_RADIUS * ARC_STEP, middle));
+
+    // The threshold is well inside a case's own width, so a case that has visibly not arrived
+    // cannot be taken for one that has.
+    assert!(
+        DETAIL_ARRIVE_METRES > 0.0 && DETAIL_ARRIVE_METRES < 0.25 * CASE_W,
+        "the threshold is {DETAIL_ARRIVE_METRES} and a case is {CASE_W} wide"
+    );
+}
+
+/// The view opens, and shuts again by running the same animation backwards.
 #[test]
 fn the_detail_view_opens_and_shuts() {
     let mut detail = DetailView::default();
