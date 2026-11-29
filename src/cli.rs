@@ -25,6 +25,9 @@ OPTIONS:
                          function key had been pressed: `detail` (F4), `outline`
                          (F5) or `layout` (F6). For captures, which have nobody
                          at the keyboard to press it.
+    --console <slug>     Open on a console other than the first: `gamecube` or
+                         `ps2`. For captures of the other one, which there is
+                         otherwise no way to reach without pressing Q.
     -h, --help           Show this message.
 
 CONTROLS:
@@ -49,6 +52,8 @@ pub(crate) struct Args {
     pub(crate) capture: Option<f32>,
     /// The name of a tuning popup to open at startup. See `popup::popup_by_name`.
     pub(crate) popup: Option<String>,
+    /// The slug of a console to open on. See `library::console_by_slug`.
+    pub(crate) console: Option<String>,
 }
 
 impl Args {
@@ -67,6 +72,7 @@ impl Args {
                     );
                 }
                 "--popup" => args.popup = argv.next(),
+                "--console" => args.console = argv.next(),
                 "-h" | "--help" => {
                     println!("{USAGE}");
                     std::process::exit(0);

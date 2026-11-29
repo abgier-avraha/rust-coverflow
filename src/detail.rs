@@ -460,11 +460,11 @@ pub(crate) fn detail_input(
     if !clicked_in_place {
         return;
     }
-    // And a click that landed on one of the action row's items belongs to that item: the
-    // row is on screen whenever the details are shut, and both want the click. The
-    // pointer's own hover is what tells them apart, and it is set the frame the pointer
-    // arrives, so a click always follows a hover.
-    if pointer.hovered.is_some() || pointer.pressed.is_some() {
+    // And a click that landed on a piece of the interface belongs to that piece: the row is
+    // on screen whenever the details are shut, and so are the two prompts beside the badge,
+    // which change console rather than opening a game. The pointer's own hover is what tells
+    // them apart, and it is set the frame the pointer arrives, so a click follows a hover.
+    if pointer.hovered.is_some() || pointer.pressed.is_some() || pointer.platform.is_some() {
         return;
     }
     let Some(window) = window else {

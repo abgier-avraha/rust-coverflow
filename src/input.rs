@@ -325,6 +325,7 @@ pub(crate) fn switch_input(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
     detail: Res<DetailView>,
+    clicks: Query<(&PlatformPrompt, &Interaction), Changed<Interaction>>,
     mut console: ResMut<CurrentConsole>,
     mut switching: ResMut<ConsoleSwitch>,
 ) {
@@ -334,22 +335,25 @@ pub(crate) fn switch_input(
         return;
     }
 
-    // Which key and button do it come from `prompts`, so the two prompts beside the platform
-    // badge cannot end up advertising a key that does nothing. Q and the left shoulder go
-    // back, E and the right one forward.
+    // Three ways in, one table: the key, the pad's own button, and a click on the prompt
+    // beside the badge that draws the other two. Back is Q and the left shoulder, forward is
+    // E and the right one — and a prompt and its key are the same gesture, which is the point
+    // of drawing it.
+    let pad = gamepads.iter().next();
     let mut step = 0;
-    if keys.just_pressed(PlatformStep::Forward.key()) {
-        step += 1;
-    }
-    if keys.just_pressed(PlatformStep::Back.key()) {
-        step -= 1;
-    }
-    if let Some(pad) = gamepads.iter().next() {
-        if pad.just_pressed(PlatformStep::Forward.button()) {
-            step += 1;
+    for direction in PlatformStep::BOTH {
+        if keys.just_pressed(direction.key())
+            || pad.is_some_and(|pad| pad.just_pressed(direction.button()))
+        {
+            step += direction.step();
         }
-        if pad.just_pressed(PlatformStep::Back.button()) {
-            step -= 1;
+    }
+    // The click is edge-triggered, the way the popups' buttons are: `Interaction::Pressed`
+    // stays pressed for as long as the button is held, and reading it without `Changed` would
+    // walk the whole library one console per frame.
+    for (prompt, interaction) in &clicks {
+        if *interaction == Interaction::Pressed {
+            step += prompt.0.step();
         }
     }
 

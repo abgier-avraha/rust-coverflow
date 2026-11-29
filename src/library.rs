@@ -243,6 +243,16 @@ pub(crate) struct Badge {
     pub(crate) height: f32,
 }
 
+/// Which console a slug names, if it names one.
+///
+/// The slugs are the folder names the artwork lives under — `gamecube`, `ps2` — and the same
+/// thing `--console <slug>` takes. Pure, and tested against the list itself.
+pub(crate) fn console_by_slug(slug: &str) -> Option<usize> {
+    CONSOLES
+        .iter()
+        .position(|console| console.slug.eq_ignore_ascii_case(slug))
+}
+
 /// The GameCube's badge: the cube mark with NINTENDO and GAMECUBE set beside it,
 /// 478 x 105.
 ///

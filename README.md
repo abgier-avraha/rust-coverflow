@@ -279,7 +279,7 @@ The look follows `concept-art/1.png`:
   the same prompt set the action row uses. Each console's badge keeps its own
   file's proportions — the GameCube's is a mark and a wordmark set together in a
   near-square block, the PlayStation 2's is one long wordmark, and they are not
-  the same shape — but all of them are centred in a box of *one* width, so the
+  the same shape — but all of them are centred in a box of *one* size, so the
   prompts either side do not move when the console changes. A console with no
   artwork of its own gets its name in the menu typeface instead.
   Each badge names a *working copy* of its artwork, at twice the size it is drawn
@@ -615,7 +615,7 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | Pad face buttons | The row's three, in the order the prompts draw them: left (X / square) Details, top (Y / triangle) Settings, right (B / circle) Add to Favorites. The bottom one belongs to the detail view |
 | Left stick | Scroll (one step per push past the deadzone, then repeating and speeding up while it is held) |
 | D-pad down / up | Take the focus into the action row / hand it back to the library |
-| `Q` / `E` | Back / forward through the consoles, wrapping at either end. The prompts either side of the platform badge name the two for whichever device is in your hands, and vanish while a game is brought forward, because nothing switches consoles then. The row travels up and out of frame as its floor reflections fade out, there is a short pause with nothing on screen — where the library is swapped — and then the next console's row comes down and its reflections fade in. Each console keeps its place, so switching away and back returns to the game you were on |
+| `Q` / `E` | Back / forward through the consoles, wrapping at either end. The prompts either side of the platform badge name the two for whichever device is in your hands, and **a click on one of them does the same thing**; both vanish while a game is brought forward, because nothing switches consoles then. The row travels up and out of frame as its floor reflections fade out, there is a short pause with nothing on screen — where the library is swapped — and then the next console's row comes down and its reflections fade in. Each console keeps its place, so switching away and back returns to the game you were on |
 | L1 / R1 | The same two on a pad: Bevy's `GamepadButton::LeftTrigger` and `RightTrigger`, which each family draws its own shoulder button for — `LB`, `L1`, `L` |
 | `F11` | Toggle borderless fullscreen |
 | `F3` | Toggle the debug overlay (hidden to begin with) |
@@ -624,6 +624,7 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | `F6` | Toggle the **layout** popup: the arc's step and radius, and the size of a case |
 | `--capture [secs]` | CLI flag: save a frame to `shot.png` (next to the exe) and print the frame rate once a second |
 | `--popup <name>` | CLI flag: open a tuning popup at startup — `detail`, `outline` or `layout` — so a capture can show one |
+| `--console <slug>` | CLI flag: open on another console — `gamecube`, `ps2` — so a capture can show one, which there is otherwise no way to reach without pressing `Q` |
 | `--assets <dir>` | CLI flag: use a different assets root |
 | `--help` | CLI flag: print usage |
 
@@ -703,7 +704,7 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 76 tests: geometry, coverflow layout and how much of it fits,
+cargo test-host   # 77 tests: geometry, coverflow layout and how much of it fits,
                   #            how much of it the camera can see, the action row's
                   #            four states and its focus order, the scrim, the
                   #            icons, drag and stick maths, frame-rate

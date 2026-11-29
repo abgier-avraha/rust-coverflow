@@ -113,16 +113,23 @@ pub(crate) enum PlatformStep {
 
 impl PlatformStep {
     /// Both of them, back first, which is the order they are drawn in.
-    ///
-    /// Walked by the tests that hold every prompt to the icon set and every key to its
-    /// legend; the badge spawns its two in the order they are read rather than through this.
-    #[allow(dead_code)]
     pub(crate) const BOTH: [Self; 2] = [Self::Back, Self::Forward];
 
     /// Where this direction sits in the tables above.
     fn index(self) -> usize {
         match self {
             Self::Back => 0,
+            Self::Forward => 1,
+        }
+    }
+
+    /// Which way along the consoles this one moves: back is -1, forward +1.
+    ///
+    /// The sign the switch adds to the console index, and the reason a click on either prompt
+    /// beside the badge does exactly what the key beside it does.
+    pub(crate) fn step(self) -> i32 {
+        match self {
+            Self::Back => -1,
             Self::Forward => 1,
         }
     }

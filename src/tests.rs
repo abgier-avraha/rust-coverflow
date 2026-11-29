@@ -112,6 +112,7 @@ fn parses_the_command_line() {
             assets: None,
             capture: Some(4.0),
             popup: None,
+            console: None,
         }
     );
     assert_eq!(
@@ -120,6 +121,7 @@ fn parses_the_command_line() {
             assets: None,
             capture: Some(2.5),
             popup: None,
+            console: None,
         }
     );
     // Unknown flags are ignored rather than fatal.
@@ -747,22 +749,28 @@ fn every_platform_logo_is_drawn_in_a_box_of_its_own_shape() {
 }
 
 /// Every console's badge fits the box the two platform prompts stand either side of.
+///
+/// Both ways round: a box narrower than a badge moves the prompts sideways, and a box shorter
+/// than one moves them up or down, because they are centred against it.
 #[test]
 fn the_badge_box_fits_every_badge() {
-    let box_width = badge_box_width();
+    let box_size = badge_box();
     assert!(
-        box_width > 0.0,
+        box_size.x > 0.0 && box_size.y > 0.0,
         "a box of nothing would show no badge at all"
     );
 
     for console in &CONSOLES {
         if let Some(badge) = console.badge.as_ref() {
             assert!(
-                badge.width <= box_width,
-                "{}'s badge is {} wide and the box is {box_width}: the prompts either side of \
-                 it would move when the console changed",
+                badge.width <= box_size.x && badge.height <= box_size.y,
+                "{}'s badge is {}x{} and the box is {}x{}: the prompts either side of it would \
+                 move when the console changed",
                 console.name,
-                badge.width
+                badge.width,
+                badge.height,
+                box_size.x,
+                box_size.y
             );
         }
     }
@@ -831,6 +839,34 @@ fn every_platform_prompt_path_is_a_file_in_the_icon_set() {
             step.key()
         );
     }
+
+    // Back is the first of the two in every table, and it moves the console the other way
+    // from forward. The key, the pad's button and a click on the prompt all read this, so
+    // there is one direction per step and not three.
+    assert_eq!(PlatformStep::Back.key(), PLATFORM_KEYS[0]);
+    assert_eq!(PlatformStep::Back.button(), PLATFORM_BUTTONS[0]);
+    assert_eq!(PlatformStep::Back.step(), -1);
+    assert_eq!(PlatformStep::Forward.step(), 1);
+}
+
+/// Every console answers to its own slug, which is what `--console` takes.
+#[test]
+fn every_console_answers_to_its_slug() {
+    for (index, console) in CONSOLES.iter().enumerate() {
+        assert_eq!(
+            console_by_slug(console.slug),
+            Some(index),
+            "{}'s own slug should name it",
+            console.name
+        );
+    }
+    assert_eq!(console_by_slug("PS2"), Some(1), "any case");
+    assert_eq!(console_by_slug("nintendo"), None);
+
+    assert_eq!(
+        Args::parse(["--console".to_string(), "ps2".to_string()]).console,
+        Some("ps2".to_string())
+    );
 }
 
 #[test]

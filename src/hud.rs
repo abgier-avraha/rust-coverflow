@@ -122,6 +122,13 @@ pub(crate) struct ActionRow {
 pub(crate) struct PointerOn {
     pub(crate) hovered: Option<usize>,
     pub(crate) pressed: Option<usize>,
+    /// The platform prompt the pointer is over, if it is over one of those instead.
+    ///
+    /// The two beside the badge are buttons as surely as the row's items are, but they are
+    /// not actions and have no index: what anything downstream needs to know is whether the
+    /// pointer is on one, so that a click there belongs to the prompt rather than to whatever
+    /// the 3D scene has underneath it.
+    pub(crate) platform: Option<PlatformStep>,
 }
 
 /// How long a press from the keyboard or pad flashes for, in seconds.
@@ -278,10 +285,17 @@ pub(crate) fn update_hud(
 /// know the pointer exists.
 pub(crate) fn track_pointer(
     interactions: Query<(&Action, &Interaction)>,
+    platform: Query<(&PlatformPrompt, &Interaction)>,
     mut pointer: ResMut<PointerOn>,
 ) {
     pointer.hovered = None;
     pointer.pressed = None;
+    // The two prompts beside the badge first: they are not actions, so the only thing the
+    // pointer's state can say about them is that it is on one of them.
+    pointer.platform = platform
+        .iter()
+        .find(|(_, interaction)| **interaction != Interaction::None)
+        .map(|(prompt, _)| prompt.0);
     for (action, interaction) in &interactions {
         match interaction {
             Interaction::Hovered => pointer.hovered = Some(action.index),

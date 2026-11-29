@@ -381,9 +381,12 @@ pub(crate) fn spawn_badge(
 ) {
     let library = &CONSOLES[console % CONSOLES.len()];
     // The two prompts are the same two whichever console is showing: they ask to leave it,
-    // not to arrive at anything.
+    // not to arrive at anything. They are buttons as well as pictures — a click on one does
+    // what the key it draws does — which is why they carry `Interaction` like the row's items.
     let prompt = |step: PlatformStep| {
         (
+            Button,
+            Interaction::default(),
             ImageNode {
                 image: asset_server
                     .load(platform_prompt_path(InputDevice::default(), step).unwrap_or_default()),
@@ -414,14 +417,15 @@ pub(crate) fn spawn_badge(
         .with_children(|badge| {
             badge.spawn(prompt(PlatformStep::Back));
 
-            // The badge's own box: one width for every console, so the prompts either side
-            // of it stand in the same place when the console changes. The two logos are
+            // The badge's own box: one size for every console, so the prompts either side of
+            // it stand in the same place when the console changes. The two logos are
             // different shapes — 168x37 and 167x31 — and a box that fitted each of them
             // would move the prompts by a pixel, which is the sort of thing that reads as
             // the interface twitching.
             badge
                 .spawn(Node {
-                    width: Val::Px(badge_box_width()),
+                    width: Val::Px(badge_box().x),
+                    height: Val::Px(badge_box().y),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     ..default()
@@ -465,17 +469,25 @@ pub(crate) fn spawn_badge(
         });
 }
 
-/// How wide the box the platform badge is centred in is.
+/// The box the platform badge is centred in: one size for every console.
 ///
-/// As wide as the widest badge, worked out from the badges themselves rather than written
+/// The badge keeps its own file's proportions inside it, so a console's artwork is never
+/// stretched — but the box itself is the same for all of them, and the two platform prompts
+/// stand either side of the *box* rather than either side of the badge. That is what keeps
+/// them still when the console changes: the logos are 168x37 and 167x31, and without a box of
+/// one size the buttons would step sideways by a pixel and up or down by six.
+///
+/// As big as the largest badge, worked out from the badges themselves rather than written
 /// down, so a console whose artwork arrives later cannot be squeezed into a number chosen
-/// before it existed. Pure, so a test can hold every badge to it.
-pub(crate) fn badge_box_width() -> f32 {
+/// before it existed. Width and height in a `Vec2`. Pure, so a test can hold every badge to
+/// it.
+pub(crate) fn badge_box() -> Vec2 {
     CONSOLES
         .iter()
         .filter_map(|console| console.badge.as_ref())
-        .map(|badge| badge.width)
-        .fold(0.0, f32::max)
+        .map(|badge| Vec2::new(badge.width, badge.height))
+        .reduce(|biggest, badge| Vec2::new(biggest.x.max(badge.x), biggest.y.max(badge.y)))
+        .unwrap_or(Vec2::ZERO)
 }
 
 pub(crate) fn setup(

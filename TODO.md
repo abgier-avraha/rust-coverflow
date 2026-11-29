@@ -224,6 +224,19 @@ keep their order — this is the thing that makes them worth doing.
       the selection: it exists only as an animation. A second step while a swipe is
       running replaces it rather than queueing — the game that was arriving becomes the
       one leaving — which is what makes walking quickly through the library continuous.
+- [x] **(S)** The prompts should not move when the console changes, and a click on one
+      should switch.
+      The vertical half of the same lesson: the box the badge is centred in is one *size*
+      rather than one width, because the two logos are 168x37 and 167x31 and the prompts are
+      centred in a row as tall as the taller of the box and themselves — so a box that fitted
+      each logo stepped them one pixel sideways and six up and down. Measured from two
+      1280x720 captures, GameCube and PS2, they now sit at identical pixels: Q at x 49..70,
+      y 52..73, and E at x 273..294, in both.
+      Both prompts are buttons, and a click on one does what the key it draws does:
+      `PlatformStep::step` is the one sign that the key, the pad's button and the click all
+      read. A click on a prompt is claimed by the prompt rather than falling through to the
+      scene, through the same `PointerOn` the row's items already use. `--console <slug>` came
+      with this, to reach the other console for those captures: nothing else can press Q.
 - [x] **(S)** The console switch's hotkeys, either side of the platform badge.
       `Q` and `E`, and the shoulder buttons on a pad, drawn as prompts from the same set the
       action row uses: one either side of the logo, gone while a game is brought forward,

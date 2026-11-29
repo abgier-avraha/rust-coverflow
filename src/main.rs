@@ -105,7 +105,16 @@ pub(crate) fn main() {
     .init_resource::<HudFade>()
     // Which console is showing, the row built for it, and the move between one
     // console and the next.
-    .init_resource::<CurrentConsole>()
+    // Which console it opens on, which is the first unless `--console <slug>` says otherwise:
+    // a capture has no way to press Q, and the other console is the other half of what there
+    // is to look at.
+    .insert_resource(CurrentConsole(args.console.as_deref().map_or(0, |slug| {
+        let index = console_by_slug(slug);
+        if index.is_none() {
+            warn!("no console called {slug:?}: expected gamecube or ps2");
+        }
+        index.unwrap_or(0)
+    })))
     .init_resource::<Row>()
     .init_resource::<ConsoleSwitch>()
     // Empty until `setup` has built the first row: `fade_row` runs from the first
