@@ -382,7 +382,9 @@ pub(crate) const IDLE_YAW_RATE: f32 = 1.13;
 /// How long the case takes to come forward and open the details, in seconds.
 ///
 /// One animation for the whole gesture: the case travels forward and the panel fades in with
-/// it, so the move reads as one thing rather than as a move followed by a screen of text.
+/// it, so the move reads as one thing rather than as a move followed by a screen of text. It
+/// leaves the row at speed and eases into place — see `detail::ease` — so most of the travel
+/// happens in the first third of this and the last of it is where the eye is.
 pub(crate) const DETAIL_SECONDS: f32 = 0.25;
 /// How far in front of the camera the case stands while its details are open, in metres.
 ///

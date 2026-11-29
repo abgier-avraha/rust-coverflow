@@ -124,6 +124,21 @@ impl DetailView {
         }
     }
 
+    /// How far along the move the case is: 0 where the row has it, 1 where its details put it.
+    ///
+    /// [`ease`] with the direction taken out of it. The point is that the case should leave
+    /// quickly and arrive slowly *both ways* — [`ease`] does that for a journey measured from its
+    /// own start, so a move being unwound gets the curve the other way up rather than the same one
+    /// mirrored, which would have the case drift out of its details and then snap back into the
+    /// row.
+    pub(crate) fn along(&self) -> f32 {
+        let progress = self.progress();
+        match self.phase {
+            DetailPhase::Closing(_) => 1.0 - ease(1.0 - progress),
+            _ => ease(progress),
+        }
+    }
+
     /// Advance by one frame, in seconds.
     pub(crate) fn advance(&mut self, dt: f32) {
         let step = dt / DETAIL_SECONDS;
@@ -210,13 +225,19 @@ pub(crate) fn blend_detail_pose(from: (Vec3, Vec3), to: (Vec3, Vec3), t: f32) ->
     )
 }
 
-/// Smoothstep: slow at both ends, quick through the middle.
+/// Ease-out: quick away from one end, and slowing into the other.
 ///
-/// Exponential decay, which the row settles with, never arrives — right for a case
-/// following the cursor, wrong for an animation with a duration.
+/// `1 - (1 - t)²`. A quarter of the way through the time, nearly half the distance is covered;
+/// the last tenth of the time covers about one per cent of it. That is the shape of a thing being
+/// picked up — it leaves at speed and settles — and it is deliberately *not* the smoothstep this
+/// was first, which started slowly, quickened through the middle and slowed again: a case that
+/// hangs before it moves.
+///
+/// Exponential decay, which the row settles with, is neither of those: it never arrives, which is
+/// right for a case following the cursor and wrong for an animation with a duration.
 pub(crate) fn ease(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+    1.0 - (1.0 - t) * (1.0 - t)
 }
 
 /// How wide the frame is in world units at the distance the brought-forward case stands.
@@ -668,7 +689,7 @@ pub(crate) fn layout_detail_case(
     // back while it is forward, exactly as it can in the row, and the drag and the stick
     // are not held back while the details are open.
     let rotation = cover.rotation() * pose_rotation;
-    let eased = ease(progress);
+    let eased = detail.along();
     // The idle sway, and where it goes in the order: on top of the hand-turned rotation and
     // *before* the floor mirrors it, so a case leaning up in the frame leans down in the
     // floor, the same way the hand-turned tilt does. Scaled by the same ease as the move, so
@@ -752,7 +773,7 @@ pub(crate) fn fade_detail(
     }
     *applied = key;
 
-    let hidden = 1.0 - ease(progress);
+    let hidden = 1.0 - detail.along();
     let slide_eased = ease(detail.slide.done);
     for (index, case) in cases.0.iter().enumerate() {
         let alpha = if index == selection.index {
@@ -1039,7 +1060,7 @@ pub(crate) fn fade_action_trim(
     mut platform: Query<&mut ImageNode, (With<PlatformPrompt>, Without<ActionPrompt>)>,
     mut rules: Query<&mut BackgroundColor, With<ActionSeparator>>,
 ) {
-    let visible = 1.0 - ease(detail.progress());
+    let visible = 1.0 - detail.along();
 
     for mut image in &mut prompts {
         image.color = PROMPT_INK.with_alpha(visible).into();
@@ -1092,7 +1113,7 @@ pub(crate) fn fade_detail_panel(
     mut images: Query<(&DetailInk, &mut ImageNode)>,
 ) {
     let progress = detail.progress();
-    let shown = ease(progress);
+    let shown = detail.along();
     let wanted = if progress > 0.0 {
         Visibility::Visible
     } else {
@@ -1129,7 +1150,7 @@ pub(crate) fn detail_button(
     mut was_pressed: Local<bool>,
     mut buttons: Query<(&Interaction, &mut BackgroundColor, &mut BorderColor), With<PlayButton>>,
 ) {
-    let shown = ease(detail.progress());
+    let shown = detail.along();
     let flash = play.strength();
     let mut pressed_now = false;
 

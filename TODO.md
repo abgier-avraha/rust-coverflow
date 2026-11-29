@@ -232,6 +232,17 @@ keep their order — this is the thing that makes them worth doing.
       `as_chunks` says the same in one call. Fixed rather than re-described, so that the next
       warning to appear is one somebody has just written rather than one of these. The seven
       left are all `too_many_arguments` on Bevy systems, which is what the README claims.
+- [x] **(S)** The move forward should start fast and slow into place.
+      It was a smoothstep — slow off the mark, quick through the middle, slow again — which is the
+      shape of something being *placed* rather than picked up. `detail::ease` is now an ease-out,
+      `1 - (1 - t)²`: a quarter of the way through the time, nearly half the ground is covered, and
+      the last tenth of the time covers about one per cent of it.
+      Turned the other way up while the view is shutting, because the same curve read backwards is
+      an ease-*in*: `DetailView::along` is the one number every part of the opening reads now — the
+      case's position and size, the slerp, and every fade — so the row leaves quickly and comes
+      back quickly, and the case settles at either end rather than snapping. The test that pinned
+      the old shape ("the move should start slowly") is replaced by one asserting the opposite, for
+      both directions.
 - [x] **(S)** The move forward was not smooth: the case seemed to hang, and then rush.
       Two causes, both in the code. The move was a straight line through the world between two
       poses 4.8 m and 1.3 m from the camera, and the case is a good deal larger on screen at one

@@ -1483,25 +1483,69 @@ fn the_wheel_moves_one_case_per_notch() {
 
 /// The view's ease: it starts and ends still, and passes through the middle.
 #[test]
-fn the_detail_animation_eases_at_both_ends() {
+/// The move starts fast and eases into place, and does the same in both directions.
+#[test]
+fn the_move_starts_fast_and_eases_into_place() {
+    // The curve where it is measured from: nothing at one end, everything at the other, and
+    // clamped, so a long frame cannot overshoot either.
     assert_eq!(ease(0.0), 0.0);
     assert_eq!(ease(1.0), 1.0);
-    assert_eq!(ease(0.5), 0.5);
+    assert_eq!(ease(-1.0), 0.0);
+    assert_eq!(ease(2.0), 1.0);
 
-    // The first and last tenth of the move cover less ground than the middle tenth,
-    // which is what stops it starting and stopping with a jolt.
+    // A quarter of the way through the time, nearly half the ground is covered. That is what
+    // "starts fast" means, and it is the opposite of the smoothstep this used to be.
+    assert!(
+        (ease(0.25) - 0.4375).abs() < 1e-6,
+        "a quarter in should be nearly half way, and is {}",
+        ease(0.25)
+    );
+
+    // The tenths: the first covers the most ground, the last almost none.
     let first = ease(0.1) - ease(0.0);
     let middle = ease(0.55) - ease(0.45);
     let last = ease(1.0) - ease(0.9);
     assert!(
-        first < middle,
-        "the move should start slowly: {first} vs {middle}"
+        first > middle,
+        "the move should start fast: {first} against {middle} through the middle"
     );
-    assert!(last < middle, "and end slowly: {last} vs {middle}");
+    assert!(
+        last < middle / 3.0,
+        "and settle into place: the last tenth is {last}, the middle one {middle}"
+    );
 
-    // Clamped, so a long frame cannot overshoot the ends.
-    assert_eq!(ease(-1.0), 0.0);
-    assert_eq!(ease(2.0), 1.0);
+    // Both journeys, not only the opening one. Ten per cent of the way through the time the case
+    // has covered far more than ten per cent of the ground, whichever way it is going — which is
+    // the whole reason the curve is turned the other way up while the view is shutting.
+    let opening = DetailView {
+        phase: DetailPhase::Opening(0.1),
+        ..default()
+    };
+    let closing = DetailView {
+        phase: DetailPhase::Closing(0.9),
+        ..default()
+    };
+    assert!(
+        opening.along() > 0.1,
+        "opening should be ahead of the clock: {}",
+        opening.along()
+    );
+    assert!(
+        closing.along() < 0.1,
+        "and closing should be nearly home: {}",
+        closing.along()
+    );
+
+    // Settled at either end, exactly.
+    assert_eq!(
+        DetailView {
+            phase: DetailPhase::Open,
+            ..default()
+        }
+        .along(),
+        1.0
+    );
+    assert_eq!(DetailView::default().along(), 0.0);
 }
 
 /// The case fills the left half of the frame and no more, at any window shape.

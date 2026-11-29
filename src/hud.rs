@@ -418,7 +418,7 @@ pub(crate) fn apply_action_row(
     mut icon_outlines: Query<(&ActionIconOutline, &mut ImageNode), Without<ActionIcon>>,
 ) {
     // The row fades with everything else the detail view is not about.
-    let visible = 1.0 - ease(detail.progress());
+    let visible = 1.0 - detail.along();
     let look = |index: usize| -> ItemLook {
         let pressed = pointer.pressed == Some(index)
             || row
@@ -474,6 +474,6 @@ pub(crate) fn fade_hud(
         // progress scales it again, because the card is not what that screen is about.
         colour.0 = ink
             .0
-            .with_alpha(ink.0.alpha() * fade.0 * (1.0 - ease(detail.progress())));
+            .with_alpha(ink.0.alpha() * fade.0 * (1.0 - detail.along()));
     }
 }
