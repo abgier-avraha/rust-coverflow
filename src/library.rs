@@ -569,6 +569,128 @@ pub(crate) fn diamond_texture() -> Image {
     image
 }
 
+/// The Play button's face: a pill with a radial gradient on it, and its rim drawn in.
+///
+/// A picture rather than a fill, for two reasons. Bevy's UI has no gradient, so the light has
+/// to be baked; and the rim is baked too, because a border the layout draws is a rectangle
+/// around a pill. The texture is the width a button is at 16:9 and is sliced at its two ends,
+/// so those keep their round shape however wide the panel makes the button.
+pub(crate) fn play_face_texture() -> Image {
+    const W: u32 = 512;
+    const H: u32 = 128;
+
+    /// Distance to a capsule's edge — negative inside it — which is the pill's shape.
+    fn capsule(x: f32, y: f32, w: f32, h: f32) -> f32 {
+        let half = h * 0.5;
+        let centre = x.clamp(half, w - half);
+        ((x - centre).powi(2) + (y - half).powi(2)).sqrt() - half
+    }
+
+    let mut data = vec![0u8; (W * H * 4) as usize];
+    // Lit near the top of the pill, deep at its foot, and the rim in a light of its own.
+    let lit = [0.66f32, 0.84, 1.0];
+    let deep = [0.06f32, 0.24, 0.78];
+    let rim = [0.86f32, 0.94, 1.0];
+
+    for y in 0..H {
+        for x in 0..W {
+            // Four samples per pixel, as everything drawn from maths here is: it is what keeps
+            // the pill's curved ends off the staircase.
+            let mut colour = [0.0f32; 3];
+            let mut covered = 0.0f32;
+            for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                let px = x as f32 + ox;
+                let py = y as f32 + oy;
+                let edge = capsule(px, py, W as f32, H as f32);
+                if edge > 0.0 {
+                    continue;
+                }
+                // The last two and a half pixels are the rim.
+                let (from, to) = if edge > -2.5 {
+                    (rim, rim)
+                } else {
+                    // The gradient: radial, from a point a third of the way up the pill,
+                    // measured in the pill's own proportions so that it follows its shape.
+                    (lit, deep)
+                };
+                let t = ((px / W as f32 - 0.5) * 1.15)
+                    .hypot((py / H as f32 - 0.30) * 1.7)
+                    .clamp(0.0, 1.0)
+                    .powf(0.85);
+                for channel in 0..3 {
+                    colour[channel] += from[channel] + (to[channel] - from[channel]) * t;
+                }
+                covered += 0.25;
+            }
+            let pixel = ((y * W + x) * 4) as usize;
+            if covered > 0.0 {
+                for channel in 0..3 {
+                    data[pixel + channel] = (colour[channel] / covered * 255.0).round() as u8;
+                }
+            }
+            data[pixel + 3] = (covered * 255.0).round() as u8;
+        }
+    }
+
+    let mut image = Image::new(
+        Extent3d {
+            width: W,
+            height: H,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = smooth_sampler();
+    image
+}
+
+/// The radius of the face's round ends, in the texture's own pixels: the slice the picture
+/// keeps unstretched at each end, so the pill stays a pill however wide the button is.
+pub(crate) const PLAY_FACE_RADIUS: f32 = 64.0;
+
+/// The glow behind the Play button: one smooth falloff rather than a stack of rings.
+///
+/// The rings it replaces were four hard steps outwards, which is a visible band per step at any
+/// size. This is a picture of the same idea with eight bits of alpha spent over forty-odd
+/// pixels, so there is no step for the eye to find — which is also why it can be faint without
+/// looking dirty: a faint stepped glow shows its steps.
+pub(crate) fn play_glow_texture() -> Image {
+    const W: u32 = 256;
+    const H: u32 = 128;
+    let mut data = vec![0u8; (W * H * 4) as usize];
+
+    for y in 0..H {
+        for x in 0..W {
+            // Elliptical, so that the falloff follows a pill rather than a circle, and taken to
+            // nothing at the texture's own edge so there is no border to it either.
+            let dx = (x as f32 + 0.5) / W as f32 * 2.0 - 1.0;
+            let dy = (y as f32 + 0.5) / H as f32 * 2.0 - 1.0;
+            let radius = (dx * dx * 0.72 + dy * dy).sqrt().clamp(0.0, 1.0);
+            let falloff = (1.0 - radius).powf(2.1);
+            let pixel = ((y * W + x) * 4) as usize;
+            data[pixel..pixel + 3].fill(255);
+            data[pixel + 3] = (falloff * 255.0).round() as u8;
+        }
+    }
+
+    let mut image = Image::new(
+        Extent3d {
+            width: W,
+            height: H,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = smooth_sampler();
+    image
+}
+
 /// The outline round one icon: the same shape as [`icon_texture`], grown by
 /// [`ICON_OUTLINE_PX`] on every side.
 ///

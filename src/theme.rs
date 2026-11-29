@@ -540,27 +540,27 @@ pub(crate) const CHIP_TEXT_INK: Srgba = Srgba::new(0.880, 0.930, 1.0, 1.0);
 /// selected the game beside its label.
 ///
 /// Filled rather than the outline it was: in the reference it is the brightest single thing
-/// on the panel and the one the eye is meant to land on, so it carries the accent as a solid
-/// and lets the bloom light its rim and the halo behind it.
+/// on the panel and the one the eye is meant to land on. The face is a *picture* — a radial
+/// gradient with its rim baked in, from `library::play_face_texture` — because Bevy's UI has no
+/// gradient of its own, and a border the layout draws is a rectangle round a pill.
 pub(crate) const DETAIL_BUTTON_HEIGHT: f32 = 64.0;
 pub(crate) const DETAIL_BUTTON_RADIUS: f32 = 32.0;
-pub(crate) const DETAIL_BUTTON_INK: Srgba = Srgba::new(0.180, 0.440, 0.960, 1.0);
-pub(crate) const DETAIL_BUTTON_EDGE: Srgba = Srgba::new(0.620, 0.860, 1.0, 0.95);
-/// The same, while the pointer is on it or just after it is pressed.
-pub(crate) const DETAIL_BUTTON_INK_LIT: Srgba = Srgba::new(0.240, 0.520, 1.0, 1.0);
+/// The face's tint. The picture is already blue, so this multiplies it: white leaves it as
+/// drawn, and past 1.0 brightens it without changing its hue.
+pub(crate) const DETAIL_BUTTON_INK: Srgba = Srgba::new(1.0, 1.0, 1.0, 1.0);
+/// The same, while the pointer is on it or just after it is pressed: past 1.0, which brightens
+/// the picture rather than merely tinting it.
+pub(crate) const DETAIL_BUTTON_INK_LIT: Srgba = Srgba::new(1.22, 1.24, 1.34, 1.0);
+/// The star's rim while the pointer is on it, which is the brightness Play's own rim reaches.
 pub(crate) const DETAIL_BUTTON_EDGE_LIT: Srgba = Srgba::new(0.920, 0.970, 1.0, 1.0);
-/// How far past the button's own edge the halo reaches, and how much of the accent each ring
-/// is worth.
+/// The glow behind the button, and how far past its edge that glow reaches.
 ///
-/// Four rings rather than one: a single ring of any strength reads as a thick border, because
-/// the step from the button to nothing is what the eye finds. Stepping down outwards — the
-/// same trick the glow round a case uses, at twelve layers — reads as light falling off.
-pub(crate) const DETAIL_BUTTON_HALO_RINGS: [(Srgba, f32); 4] = [
-    (Srgba::new(0.20, 0.46, 1.0, 0.28), 3.0),
-    (Srgba::new(0.22, 0.50, 1.0, 0.20), 6.0),
-    (Srgba::new(0.26, 0.55, 1.0, 0.12), 9.0),
-    (Srgba::new(0.30, 0.60, 1.0, 0.06), 11.0),
-];
+/// Faint on purpose. Its alpha is most of what it is worth: the bloom finds the bright face and
+/// the rim already, and this only has to soften the step from the button to the panel. It is a
+/// picture of one smooth falloff — `library::play_glow_texture` — rather than a stack of rings,
+/// because a stepped glow bands, and a faint stepped glow reads as dirt rather than as light.
+pub(crate) const DETAIL_BUTTON_GLOW: Srgba = Srgba::new(0.40, 0.66, 1.0, 0.20);
+pub(crate) const DETAIL_BUTTON_GLOW_INSET: f32 = 30.0;
 /// The Play label's size.
 pub(crate) const DETAIL_BUTTON_SIZE: f32 = 26.0;
 
@@ -572,11 +572,3 @@ pub(crate) const STAR_INK: Srgba = Srgba::new(0.120, 0.240, 0.480, 0.55);
 pub(crate) const STAR_EDGE: Srgba = Srgba::new(0.520, 0.720, 1.0, 0.70);
 pub(crate) const STAR_INK_LIT: Srgba = Srgba::new(0.220, 0.420, 0.820, 0.75);
 pub(crate) const STAR_ICON_SIZE: f32 = 26.0;
-
-/// The watermark: the console's own mark, large and nearly invisible, in the panel's bottom
-/// right. Its alpha is the whole of the effect — anything more is a logo standing on the
-/// panel rather than the panel being printed on.
-pub(crate) const WATERMARK_WIDTH: f32 = 38.0;
-pub(crate) const WATERMARK_RIGHT: f32 = -3.0;
-pub(crate) const WATERMARK_BOTTOM: f32 = 26.0;
-pub(crate) const WATERMARK_INK: Srgba = Srgba::new(1.0, 1.0, 1.0, 0.055);

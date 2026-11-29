@@ -8,6 +8,7 @@
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::input::mouse::MouseButton;
 use bevy::prelude::*;
+use bevy::ui::widget::NodeImageMode;
 use bevy::window::PrimaryWindow;
 
 use crate::gamecube::*;
@@ -876,10 +877,6 @@ pub(crate) enum DetailLine {
     Chip(usize),
 }
 
-/// The console's mark, large and nearly invisible, in the panel's bottom right.
-#[derive(Component)]
-pub(crate) struct DetailWatermark;
-
 /// The star beside the Play button.
 #[derive(Component)]
 pub(crate) struct FavouriteButton;
@@ -908,7 +905,6 @@ pub(crate) fn spawn_detail_panel(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
-    console: Res<CurrentConsole>,
 ) {
     let body = asset_server.load(FONT_REGULAR);
     let heading = asset_server.load(FONT_BOLD);
@@ -916,6 +912,10 @@ pub(crate) fn spawn_detail_panel(
     // One diamond for every chip: the shape is a mask drawn from maths, so it is made here
     // once and cloned into each chip rather than loaded from a file.
     let glyph = images.add(diamond_texture());
+    // The Play button's face and its glow, likewise drawn from maths rather than loaded: a
+    // radial gradient with its rim baked in, and a soft falloff to sit behind it.
+    let face = images.add(play_face_texture());
+    let glow = images.add(play_glow_texture());
 
     commands
         .spawn((
@@ -944,32 +944,6 @@ pub(crate) fn spawn_detail_panel(
             DetailPanel,
         ))
         .with_children(|panel| {
-            // The console's own mark, large and nearly invisible, in the panel's bottom right.
-            // Spawned before anything the panel says, so that it is behind it: this is a
-            // watermark in the sense of something the panel is printed on rather than a logo
-            // standing beside the text.
-            if let Some(badge) = console.console().badge.as_ref() {
-                panel.spawn((
-                    ImageNode {
-                        image: asset_server.load(badge.path),
-                        color: WATERMARK_INK.into(),
-                        ..default()
-                    },
-                    Node {
-                        position_type: PositionType::Absolute,
-                        right: Val::Percent(WATERMARK_RIGHT),
-                        bottom: Val::Percent(WATERMARK_BOTTOM),
-                        width: Val::Percent(WATERMARK_WIDTH),
-                        // The badge's own proportions, or a wordmark drawn into a square
-                        // comes out stretched.
-                        aspect_ratio: Some(badge.width / badge.height),
-                        ..default()
-                    },
-                    DetailInk(WATERMARK_INK),
-                    DetailWatermark,
-                ));
-            }
-
             panel.spawn((
                 Text::new(""),
                 TextFont {
@@ -1116,29 +1090,29 @@ pub(crate) fn spawn_detail_panel(
                     ..default()
                 })
                 .with_children(|row| {
-                    // The halo is a sibling *behind* the button rather than a glow on it:
-                    // spawned first, so the button draws over it, reaching a few pixels past the
-                    // button's own edge on every side. Two rings, because a single ring of any
-                    // strength reads as a thick border rather than as light: the step from the
-                    // button to nothing is what the eye finds. Bloom turns the rest into glow.
-                    for (ink, inset) in DETAIL_BUTTON_HALO_RINGS {
-                        row.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(-inset),
-                                right: Val::Px(STAR_SIZE + DETAIL_PANEL_GAP - inset),
-                                top: Val::Px(-inset),
-                                bottom: Val::Px(-inset),
-                                ..default()
-                            },
-                            BackgroundColor(ink.into()),
-                            BorderRadius::all(Val::Px(DETAIL_BUTTON_RADIUS + inset)),
-                            DetailPlate {
-                                fill: ink,
-                                edge: Srgba::new(0.0, 0.0, 0.0, 0.0),
-                            },
-                        ));
-                    }
+                    // The glow is a sibling *behind* the button rather than a glow on it:
+                    // spawned first, so the button draws over it, reaching past the button's own
+                    // edge on every side. It is a picture of a falloff rather than rings, because
+                    // a ring of any strength reads as a thick border and a step between rings
+                    // reads as a band: the falloff is smooth, so it reads as light. Faint, and
+                    // the bloom takes it from there.
+                    row.spawn((
+                        ImageNode {
+                            image: glow.clone(),
+                            color: DETAIL_BUTTON_GLOW.into(),
+                            image_mode: NodeImageMode::Stretch,
+                            ..default()
+                        },
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(-DETAIL_BUTTON_GLOW_INSET),
+                            right: Val::Px(STAR_SIZE + DETAIL_PANEL_GAP - DETAIL_BUTTON_GLOW_INSET),
+                            top: Val::Px(-DETAIL_BUTTON_GLOW_INSET),
+                            bottom: Val::Px(-DETAIL_BUTTON_GLOW_INSET),
+                            ..default()
+                        },
+                        DetailInk(DETAIL_BUTTON_GLOW),
+                    ));
 
                     row.spawn((
                         Button,
@@ -1150,38 +1124,28 @@ pub(crate) fn spawn_detail_panel(
                             align_items: AlignItems::Center,
                             justify_content: JustifyContent::Center,
                             column_gap: Val::Px(14.0),
-                            border: UiRect::all(Val::Px(2.0)),
                             ..default()
                         },
-                        BackgroundColor(DETAIL_BUTTON_INK.into()),
-                        BorderColor(DETAIL_BUTTON_EDGE.into()),
+                        // The face: a picture of a pill with a radial gradient and its rim
+                        // baked in. Sliced at its round ends, so they stay round however wide
+                        // the panel makes the button — a stretched picture would flatten them
+                        // into a lozenge.
+                        ImageNode {
+                            image: face.clone(),
+                            color: DETAIL_BUTTON_INK.into(),
+                            image_mode: NodeImageMode::Sliced(TextureSlicer {
+                                border: BorderRect {
+                                    left: PLAY_FACE_RADIUS,
+                                    right: PLAY_FACE_RADIUS,
+                                    ..default()
+                                },
+                                ..default()
+                            }),
+                            ..default()
+                        },
                         BorderRadius::all(Val::Px(DETAIL_BUTTON_RADIUS)),
                     ))
                     .with_children(|button| {
-                        // A highlight along the top of the pill. The reference's button is a
-                        // gradient — bright along the top, deeper at the foot — and a lit top
-                        // over a flat fill is what reads as one, since Bevy's UI has no
-                        // gradient of its own.
-                        button.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(1.0),
-                                right: Val::Px(1.0),
-                                top: Val::Px(1.0),
-                                height: Val::Percent(46.0),
-                                ..default()
-                            },
-                            BackgroundColor(Srgba::new(1.0, 1.0, 1.0, 0.05).into()),
-                            BorderRadius {
-                                top_left: Val::Px(DETAIL_BUTTON_RADIUS - 1.0),
-                                top_right: Val::Px(DETAIL_BUTTON_RADIUS - 1.0),
-                                ..default()
-                            },
-                            DetailPlate {
-                                fill: Srgba::new(1.0, 1.0, 1.0, 0.05),
-                                edge: Srgba::new(0.0, 0.0, 0.0, 0.0),
-                            },
-                        ));
                         let lit = ITEM_INK_STRONG;
                         button.spawn((
                             ImageNode {
@@ -1308,9 +1272,7 @@ pub(crate) fn fade_action_trim(
 pub(crate) fn update_detail_panel(
     selection: Res<Selection>,
     console: Res<CurrentConsole>,
-    asset_server: Res<AssetServer>,
     mut lines: Query<(&DetailLine, &mut Text)>,
-    mut marks: Query<&mut ImageNode, With<DetailWatermark>>,
 ) {
     if !selection.is_changed() && !console.is_changed() {
         return;
@@ -1328,15 +1290,6 @@ pub(crate) fn update_detail_panel(
                 .and_then(|game| game.meta.split('|').nth(part))
                 .map_or(String::new(), |field| field.trim().to_string()),
         };
-    }
-
-    // A console switch puts that console's mark on the panel.
-    if console.is_changed() {
-        if let Some(badge) = console.console().badge.as_ref() {
-            for mut mark in &mut marks {
-                mark.image = asset_server.load(badge.path);
-            }
-        }
     }
 }
 
@@ -1390,7 +1343,7 @@ pub(crate) fn detail_button(
     mut play: ResMut<PlayFlash>,
     mut was_pressed: Local<bool>,
     mut buttons: Query<
-        (&Interaction, &mut BackgroundColor, &mut BorderColor),
+        (&Interaction, &mut ImageNode),
         (With<PlayButton>, Without<FavouriteButton>),
     >,
     mut stars: Query<
@@ -1402,19 +1355,19 @@ pub(crate) fn detail_button(
     let flash = play.strength();
     let mut pressed_now = false;
 
-    for (interaction, mut fill, mut edge) in &mut buttons {
+    for (interaction, mut face) in &mut buttons {
         if *interaction == Interaction::Pressed {
             pressed_now = true;
         }
         // A pointer on it and a flash both read as lit; there is nothing else the
-        // button can be doing while the details are open.
-        let (ink, rim) = if *interaction != Interaction::None || flash > 0.0 {
-            (DETAIL_BUTTON_INK_LIT, DETAIL_BUTTON_EDGE_LIT)
+        // button can be doing while the details are open. The face is a picture, so the
+        // state changes its tint: the base tint leaves it as drawn, the lit one brightens it.
+        let ink = if *interaction != Interaction::None || flash > 0.0 {
+            DETAIL_BUTTON_INK_LIT
         } else {
-            (DETAIL_BUTTON_INK, DETAIL_BUTTON_EDGE)
+            DETAIL_BUTTON_INK
         };
-        fill.0 = ink.with_alpha(ink.alpha * shown).into();
-        edge.0 = rim.with_alpha(rim.alpha * shown).into();
+        face.color = ink.with_alpha(ink.alpha * shown).into();
     }
 
     // The star lights under the pointer the way Play does, and is decoration in the same
