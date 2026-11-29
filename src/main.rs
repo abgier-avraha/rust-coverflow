@@ -121,7 +121,18 @@ pub(crate) fn main() {
     .init_resource::<CoverRotation>()
     // The detail view: the selected case brought forward to the left of the frame,
     // with the game's own screen beside it. Starts shut.
-    .init_resource::<DetailView>()
+    // The detail view, shut until a case is clicked. `--detail` opens it on the game the row
+    // opens on: the row is already standing there, so `open_pending_detail` opens it on the
+    // first frame. A capture has nobody to click a case, and the view is half of what there
+    // is to look at.
+    .insert_resource(if args.detail {
+        DetailView {
+            pending: Some(0),
+            ..default()
+        }
+    } else {
+        DetailView::default()
+    })
     .init_resource::<PlayFlash>()
     .init_resource::<ActionRow>()
     .init_resource::<PointerOn>()

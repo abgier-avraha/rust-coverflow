@@ -111,19 +111,18 @@ pub(crate) const OUTLINE_METRES: f32 = 0.016;
 /// The accent: the colour the concept art gives the thing it is pointing at.
 ///
 /// The *interface's* accent — the stroke round an action while it is being
-/// pressed, which is the only time the interface raises its voice. The glow round
-/// the selected case is white instead, below: it is light catching the case
-/// rather than part of the interface, and white is what a highlight is.
-pub(crate) const OUTLINE_INK: Srgba = Srgba::new(0.45, 0.66, 1.0, 1.0);
+/// pressed, which is the only time the interface raises its voice — and the glow
+/// round the selected case, below: one blue, because the case is meant to read as
+/// part of the interface rather than as something lit by a lamp of its own.
+pub(crate) const OUTLINE_INK: Srgba = Srgba::new(0.22, 0.55, 1.0, 1.0);
 /// The colour of the glow round the selected case: plain white.
-pub(crate) const GLOW_INK: Srgba = Srgba::new(1.0, 1.0, 1.0, 1.0);
-/// How much brighter than white the case's glow burns on screen.
+pub(crate) const GLOW_INK: Srgba = Srgba::new(0.42, 0.70, 1.0, 1.0);
+/// How much brighter than the ink the case's glow burns on screen.
 ///
-/// Above 1.0 on purpose: the camera is HDR and carries `Bloom::NATURAL`, and a
-/// glow that never clears 1.0 stays a hard white line instead of spilling. 2.2
-/// puts every channel a little past 2 where the glow is, which is where the bloom
-/// pass starts to take an interest.
-pub(crate) const OUTLINE_GAIN: f32 = 2.2;
+/// Above 1.0 on purpose: the camera is HDR and carries a thresholded bloom, and a
+/// glow that never clears 1.0 stays a hard line instead of spilling. 2.2 puts green
+/// and blue past 1 where the glow is, which blooms as blue light rather than as white.
+pub(crate) const OUTLINE_GAIN: f32 = 1.1;
 /// The glow's own colour and brightness: white, turned up.
 pub(crate) const OUTLINE_EMISSIVE: LinearRgba = LinearRgba::new(
     GLOW_INK.red * OUTLINE_GAIN,
@@ -491,38 +490,93 @@ pub(crate) const PROMPT_INK: Srgba = Srgba::new(1.0, 1.0, 1.0, 1.0);
 
 /// Where the details panel sits: its left edge, and how far it reaches.
 ///
-/// Concept-art/3.png puts it from just past the middle to near the frame's right
-/// edge, and from above the middle down past the case's foot.
-pub(crate) const DETAIL_PANEL_LEFT: f32 = 49.0;
-pub(crate) const DETAIL_PANEL_WIDTH: f32 = 46.0;
-pub(crate) const DETAIL_PANEL_TOP: f32 = 15.0;
-pub(crate) const DETAIL_PANEL_HEIGHT: f32 = 68.0;
+/// Concept-art/3.png puts it from just past the middle to near the frame's right edge, and
+/// from above the middle down past the case's foot. It has been widened since: the title is
+/// the largest type in the app, and a name that runs long — "Hot Wheels: Stunt Track
+/// Challenge" does — needs the width or a second line.
+pub(crate) const DETAIL_PANEL_LEFT: f32 = 46.0;
+pub(crate) const DETAIL_PANEL_WIDTH: f32 = 52.0;
+pub(crate) const DETAIL_PANEL_TOP: f32 = 13.0;
+pub(crate) const DETAIL_PANEL_HEIGHT: f32 = 74.0;
 /// Padding inside the panel, and the gap between its lines.
-pub(crate) const DETAIL_PANEL_PAD: f32 = 34.0;
-pub(crate) const DETAIL_PANEL_GAP: f32 = 14.0;
+pub(crate) const DETAIL_PANEL_PAD: f32 = 36.0;
+pub(crate) const DETAIL_PANEL_GAP: f32 = 12.0;
 /// The panel's corner radius.
-pub(crate) const DETAIL_PANEL_RADIUS: f32 = 26.0;
-/// Its fill and its edge: a pane of glass over the backdrop rather than a solid
-/// slab, which is what the concept art draws.
-pub(crate) const DETAIL_PANEL_INK: Srgba = Srgba::new(0.07, 0.15, 0.34, 0.34);
-pub(crate) const DETAIL_PANEL_EDGE: Srgba = Srgba::new(0.55, 0.74, 1.0, 0.55);
+pub(crate) const DETAIL_PANEL_RADIUS: f32 = 20.0;
+/// Its fill and its edge: dark glass over the light, and *darker than what is behind it*.
+/// The light showing through the fill is what makes it read as glass, but the panel has to
+/// stay the darkest large thing on the screen or the light behind it reads as fog instead.
+pub(crate) const DETAIL_PANEL_INK: Srgba = Srgba::new(0.008, 0.022, 0.070, 0.80);
+pub(crate) const DETAIL_PANEL_EDGE: Srgba = Srgba::new(0.40, 0.60, 1.0, 0.40);
 
 /// The panel's type: the title, the meta line under it, and the description.
-pub(crate) const DETAIL_TITLE_SIZE: f32 = 44.0;
-pub(crate) const DETAIL_META_SIZE: f32 = 16.0;
+pub(crate) const DETAIL_TITLE_SIZE: f32 = 40.0;
+pub(crate) const DETAIL_META_SIZE: f32 = 17.0;
 pub(crate) const DETAIL_BODY_SIZE: f32 = 18.0;
 /// How wide the description is allowed to run, as a fraction of the panel.
 pub(crate) const DETAIL_BODY_WIDTH: f32 = 100.0;
 
-/// The Play button: a pill under the description, with the prompt for the key that
+/// The bar under the title: the accent, short and thick rather than a hairline across the
+/// whole panel. It reads as a mark under the name rather than as a divider between two
+/// halves of a form, which is what the reference draws.
+pub(crate) const DETAIL_RULE_WIDTH: f32 = 34.0;
+pub(crate) const DETAIL_RULE_HEIGHT: f32 = 3.0;
+pub(crate) const DETAIL_RULE_INK: Srgba = Srgba::new(0.36, 0.66, 1.0, 1.0);
+
+/// The chips: pills under the description carrying what the meta line says, one part each,
+/// drawn the way the reference draws them — a small mark and a label in a rounded box.
+pub(crate) const DETAIL_CHIPS: usize = 2;
+pub(crate) const CHIP_HEIGHT: f32 = 34.0;
+pub(crate) const CHIP_RADIUS: f32 = 17.0;
+pub(crate) const CHIP_PAD_X: f32 = 14.0;
+pub(crate) const CHIP_GAP: f32 = 10.0;
+pub(crate) const CHIP_SIZE: f32 = 15.0;
+pub(crate) const CHIP_GLYPH: f32 = 13.0;
+pub(crate) const CHIP_INK: Srgba = Srgba::new(0.100, 0.220, 0.460, 0.55);
+pub(crate) const CHIP_EDGE: Srgba = Srgba::new(0.460, 0.660, 1.0, 0.38);
+pub(crate) const CHIP_TEXT_INK: Srgba = Srgba::new(0.880, 0.930, 1.0, 1.0);
+
+/// The Play button: a *filled* pill under the description, with the prompt for the key that
 /// selected the game beside its label.
-pub(crate) const DETAIL_BUTTON_HEIGHT: f32 = 58.0;
-pub(crate) const DETAIL_BUTTON_RADIUS: f32 = 29.0;
-pub(crate) const DETAIL_BUTTON_INK: Srgba = Srgba::new(0.16, 0.34, 0.68, 0.42);
-pub(crate) const DETAIL_BUTTON_EDGE: Srgba = Srgba::new(0.62, 0.80, 1.0, 0.80);
-/// The same, while it is pressed: the interface raising its voice, the way an action
-/// in the row does.
-pub(crate) const DETAIL_BUTTON_INK_LIT: Srgba = Srgba::new(0.30, 0.52, 0.95, 0.55);
-pub(crate) const DETAIL_BUTTON_EDGE_LIT: Srgba = Srgba::new(0.92, 0.96, 1.0, 1.0);
+///
+/// Filled rather than the outline it was: in the reference it is the brightest single thing
+/// on the panel and the one the eye is meant to land on, so it carries the accent as a solid
+/// and lets the bloom light its rim and the halo behind it.
+pub(crate) const DETAIL_BUTTON_HEIGHT: f32 = 64.0;
+pub(crate) const DETAIL_BUTTON_RADIUS: f32 = 32.0;
+pub(crate) const DETAIL_BUTTON_INK: Srgba = Srgba::new(0.180, 0.440, 0.960, 1.0);
+pub(crate) const DETAIL_BUTTON_EDGE: Srgba = Srgba::new(0.620, 0.860, 1.0, 0.95);
+/// The same, while the pointer is on it or just after it is pressed.
+pub(crate) const DETAIL_BUTTON_INK_LIT: Srgba = Srgba::new(0.240, 0.520, 1.0, 1.0);
+pub(crate) const DETAIL_BUTTON_EDGE_LIT: Srgba = Srgba::new(0.920, 0.970, 1.0, 1.0);
+/// How far past the button's own edge the halo reaches, and how much of the accent each ring
+/// is worth.
+///
+/// Four rings rather than one: a single ring of any strength reads as a thick border, because
+/// the step from the button to nothing is what the eye finds. Stepping down outwards — the
+/// same trick the glow round a case uses, at twelve layers — reads as light falling off.
+pub(crate) const DETAIL_BUTTON_HALO_RINGS: [(Srgba, f32); 4] = [
+    (Srgba::new(0.20, 0.46, 1.0, 0.28), 3.0),
+    (Srgba::new(0.22, 0.50, 1.0, 0.20), 6.0),
+    (Srgba::new(0.26, 0.55, 1.0, 0.12), 9.0),
+    (Srgba::new(0.30, 0.60, 1.0, 0.06), 11.0),
+];
 /// The Play label's size.
-pub(crate) const DETAIL_BUTTON_SIZE: f32 = 24.0;
+pub(crate) const DETAIL_BUTTON_SIZE: f32 = 26.0;
+
+/// The star beside Play: the same height, round rather than a pill, and quieter than Play
+/// because it is the second thing to press.
+pub(crate) const STAR_SIZE: f32 = DETAIL_BUTTON_HEIGHT;
+pub(crate) const STAR_RADIUS: f32 = STAR_SIZE * 0.5;
+pub(crate) const STAR_INK: Srgba = Srgba::new(0.120, 0.240, 0.480, 0.55);
+pub(crate) const STAR_EDGE: Srgba = Srgba::new(0.520, 0.720, 1.0, 0.70);
+pub(crate) const STAR_INK_LIT: Srgba = Srgba::new(0.220, 0.420, 0.820, 0.75);
+pub(crate) const STAR_ICON_SIZE: f32 = 26.0;
+
+/// The watermark: the console's own mark, large and nearly invisible, in the panel's bottom
+/// right. Its alpha is the whole of the effect — anything more is a logo standing on the
+/// panel rather than the panel being printed on.
+pub(crate) const WATERMARK_WIDTH: f32 = 38.0;
+pub(crate) const WATERMARK_RIGHT: f32 = -3.0;
+pub(crate) const WATERMARK_BOTTOM: f32 = 26.0;
+pub(crate) const WATERMARK_INK: Srgba = Srgba::new(1.0, 1.0, 1.0, 0.055);

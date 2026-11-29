@@ -14,7 +14,8 @@ pub(crate) const USAGE: &str = "\
 rust-coverflow - GameCube case coverflow prototype
 
 USAGE:
-    rust-coverflow [--assets <dir>] [--capture [seconds]] [--popup <name>] [--help]
+    rust-coverflow [--assets <dir>] [--capture [seconds]] [--popup <name>]
+                   [--console <slug>] [--detail] [--help]
 
 OPTIONS:
     --assets <dir>       Assets root: the directory holding `assets/`, or the
@@ -23,6 +24,9 @@ OPTIONS:
                          then CARGO_MANIFEST_DIR.
     --capture [seconds]  Save a frame to shot.png after N seconds (default 4)
                          and print the frame rate once a second.
+    --detail             Open the details on the game the row opens on, as if its
+                         case had been clicked. For captures, which have nobody
+                         to click one.
     --popup <name>       Open one of the tuning popups at startup, as if its
                          function key had been pressed: `detail` (F4), `outline`
                          (F5) or `layout` (F6). For captures, which have nobody
@@ -56,6 +60,8 @@ pub(crate) struct Args {
     pub(crate) popup: Option<String>,
     /// The slug of a console to open on. See `library::console_by_slug`.
     pub(crate) console: Option<String>,
+    /// Whether to open the detail view at startup. See `--detail`.
+    pub(crate) detail: bool,
 }
 
 /// The command line is a desktop thing, and the web build has none: a browser has no
@@ -80,6 +86,7 @@ impl Args {
                 }
                 "--popup" => args.popup = argv.next(),
                 "--console" => args.console = argv.next(),
+                "--detail" => args.detail = true,
                 "-h" | "--help" => {
                     println!("{USAGE}");
                     std::process::exit(0);

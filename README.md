@@ -121,6 +121,7 @@ alias in `.cargo/config.toml` passes `--target x86_64-unknown-linux-gnu`.
 | `--capture [secs]` | Save a frame to `shot.png` and report the frame count and worst frame time every five seconds |
 | `--popup <name>` | Open a tuning popup at startup: `detail`, `outline` or `layout` |
 | `--console <slug>` | Open on another console: `gamecube` or `ps2` |
+| `--detail` | Open the details on the game the row opens on, as if its case had been clicked |
 | `--assets <dir>` / `--help` | Use a different assets root / print usage |
 
 The row opens on the first game in the library rather than in the middle of it: it takes

@@ -1,80 +1,54 @@
-// The backdrop: an XMB-style wave, painted in screen space.
+// The backdrop: a dark room with bands of blue light in it, painted in screen space.
 //
-// The camera sits inside a big sphere (see `backdrop::spawn_backdrop`), and this
-// paints that sphere by where a fragment lands on the *screen* rather than by
-// where it sits on the sphere. The wave is a flat sheet of light behind the
-// interface, the way the PS5's is: it does not slide sideways as the row moves,
-// it has no seam where the sphere's UVs meet, and it costs nothing to keep it
-// that way.
+// The camera sits inside a big sphere (see `backdrop::spawn_backdrop`), and this paints
+// that sphere by where a fragment lands on the *screen* rather than by where it sits on the
+// sphere. The light is a flat sheet behind the interface that way: it does not slide
+// sideways as the row moves, it has no seam where the sphere's UVs meet, and it resizes
+// with the window without being told.
 //
-// Seven ribbons. Each is a sine line across the frame, lit on one side of itself
-// and fading away on the other, so a ribbon reads as a soft edge rather than as
-// a stripe. Three broad blue ones cross the middle, three thinner cyan ones
-// lower down, and one wide faint one underneath. They are added together, and
-// the result is allowed past 1.0, which is where the camera's bloom finds it.
+// Three things make the picture, and their strengths are deliberately unequal:
 //
-// Heights are given in screen units with **y up**, so 0.50 is the middle of the
-// frame and 0.30 is the lower third, and they are read off the same way the
-// concept art's band of light is: the ribbons belong behind the row and above
-// the floor line, not at the very top of the frame.
+//   * a near-black navy field, which is most of the frame, darker at the corners;
+//   * a wide pool of blue lying on the floor behind the row — the brightest thing here,
+//     and the light the case and its reflection are seen against;
+//   * a few broad shafts crossing the upper half at a tilt, each with a bright core and a
+//     soft skirt, added on top of all of it.
+//
+// Heights are in screen units with y up: 0.0 is the bottom edge of the frame, 0.5 its
+// middle, and the floor line the row stands on is around 0.22. Colours are allowed well
+// past 1.0 on purpose — the camera is HDR and its bloom is thresholded, so a core that
+// reaches 2.0 is what makes a shaft read as light rather than as paint.
 
 #import bevy_pbr::{
     mesh_view_bindings::{view, globals},
     forward_io::VertexOutput,
 }
 
-// One ribbon: a sine of `frequency` cycles across the frame, travelling at
-// `speed`, `width` tall, lit on the side of itself that `invert` chooses and
-// cut off by `sharpness`. `amplitude` is how far the line wanders from `offset`.
-fn wave(
+/// One shaft of light: a line of the given `slope` through `height`, `width` tall where it
+/// is soft and a fraction of that where it is bright.
+///
+/// The tilt is taken about the middle of the frame, so a slope turns the shaft rather than
+/// also lifting or dropping it.
+fn shaft(
     uv: vec2<f32>,
-    time: f32,
-    speed: f32,
-    frequency: f32,
-    amplitude: f32,
-    offset: f32,
+    slope: f32,
+    height: f32,
     width: f32,
     sharpness: f32,
-    invert: bool,
-    color: vec3<f32>,
+    colour: vec3<f32>,
 ) -> vec3<f32> {
-    let angle = -time * speed * frequency
-        + uv.x * 2.0;
+    let distance = abs(uv.y - (height + slope * (uv.x - 0.5)));
 
-    let wave_y = sin(angle) * amplitude + offset;
-    let delta = wave_y - uv.y;
+    let skirt = 1.0 - smoothstep(0.0, width, distance);
+    let core = 1.0 - smoothstep(0.0, width * 0.22, distance);
 
-    var distance = abs(delta);
-
-    // Fade on one side only: quadrupling the distance on the other side puts it
-    // straight past the falloff, so that side goes dark instead of glowing.
-    if (invert && delta > 0.0) {
-        distance *= 4.0;
-    }
-
-    if (!invert && delta < 0.0) {
-        distance *= 4.0;
-    }
-
-    let falloff = 1.0 - smoothstep(
-        0.0,
-        width * 1.5,
-        distance
-    );
-
-    let intensity = pow(
-        clamp(falloff, 0.0, 1.0),
-        sharpness
-    );
-
-    return color * intensity;
+    return colour * (pow(clamp(skirt, 0.0, 1.0), sharpness) * 0.40 + core * 1.05);
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    // The fragment's own position in the render target, and the viewport in the
-    // same pixels. Both are physical pixels, so the wave is the same shape at
-    // any window size and survives a resize without being told about it.
+    // The fragment's own position in the render target, and the viewport in the same
+    // pixels. Both are physical pixels, so the light is the same shape at any window size.
     let resolution = view.viewport.zw;
     let screen = in.position.xy - view.viewport.xy;
 
@@ -82,109 +56,39 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let uv = vec2<f32>(screen.x, resolution.y - screen.y) / resolution;
     let time = globals.time;
 
-    // Deep blue base: the field every dark pixel in the frame is made of, and so
-    // the one value that decides whether the backdrop reads as a lit room or as
-    // night. It was the concept art's own sky to within a count, which left the
-    // top of the frame matching and the frame as a whole dark — 58 against the
-    // concept's 71 — because the concept's sky covers only the strip at its top
-    // while this one is behind everything. Raised here for that, in proportion
-    // across the three channels so the hue is untouched and only its level moves:
-    // the top of the frame measures 57 across it now, above the concept's 45, and
-    // the frame's median is back to 66 against the concept's 71.
-    var background = vec3<f32>(
-        0.008,
-        0.023,
-        0.085
-    );
+    // The field: almost black, and blue rather than grey, so everything added to it reads
+    // as light rather than as haze over a grey room.
+    var colour = vec3<f32>(0.002, 0.005, 0.018);
 
-    // Subtle blue atmospheric glow, low and to the left of centre, which is where
-    // the concept art's own light sits.
-    //
-    // The one value taken up rather than kept. With the shader's own glow the
-    // frame sat at 46 against the concept's 71, because the light the concept
-    // spreads over the lower half is what the cases and their reflections are seen
-    // against. See `scripts/measure_backdrop.py` for all of it.
-    //
-    // Its blue is taken down in the red and green as well, since the glow covers
-    // more of the frame than anything else here and a grey wash over the lower
-    // half is what dulls the row's own reflections. It is also half again as
-    // strong as it was, and spread more widely, at 2.1 rather than 2.5, so that its
-    // light reaches the sides and the top of the frame instead of pooling in the
-    // middle of the floor.
-    let glow = exp(
-        -length((uv - vec2<f32>(0.5, 0.35))
-        * vec2<f32>(1.0, 1.5)) * 2.1
-    );
+    // The pool: an ellipse lying low and left of centre, narrow enough that the corners of the
+    // frame stay dark — it is the light the row stands in, not a wash over the room. Breathing
+    // slowly, which is the only motion the floor has.
+    let breath = 1.0 + 0.10 * sin(time * 0.35);
+    let pool = exp(-length((uv - vec2<f32>(0.34, 0.02)) * vec2<f32>(2.2, 3.6)) * 3.0) * breath;
+    colour += vec3<f32>(0.020, 0.150, 0.660) * pool;
 
-    background += vec3<f32>(
-        0.045,
-        0.105,
-        0.45
-    ) * glow;
+    // A softer fill behind the panel, right of centre, so that the glass has light behind it
+    // rather than being a hole in the picture.
+    let fill = exp(-length((uv - vec2<f32>(0.78, 0.42)) * vec2<f32>(1.1, 1.2)) * 3.2);
+    colour += vec3<f32>(0.008, 0.038, 0.170) * fill;
 
-    var waves = vec3<f32>(0.0);
+    // Two shafts crossing the upper half, and one lying on the floor line. Light in a few
+    // places and darkness between them is what the reference has, and what a vignette alone
+    // cannot do. Both upper ones are brightest at the left and fade out to the right.
+    let drift = 0.012 * sin(time * 0.12);
+    let leftward = mix(0.30, 1.0, 1.0 - smoothstep(0.15, 0.95, uv.x));
+    colour += shaft(uv, 0.30, 0.66 + drift, 0.045, 2.4, vec3<f32>(0.090, 0.480, 1.700)) * leftward;
+    colour += shaft(uv, 0.20, 0.45 - drift, 0.030, 2.8, vec3<f32>(0.160, 0.720, 2.300)) * leftward;
 
-    // Each ribbon is a blue with as little of the other two channels as its hue
-    // can spare, which is what makes it read as light rather than as haze. The
-    // earlier set carried a good deal of red and green alongside the blue — a
-    // ribbon's own chroma measured 54 where the concept art's measures 95 — and
-    // the additive stack then summed those off-colours until the whole backdrop
-    // sat somewhere nearer grey. Brightening a ribbon cannot fix that: luminance
-    // is what a pale colour has plenty of. Only deepening its hue does, and the
-    // numbers to hold it to are the chroma rows the measuring script prints.
+    // The floor line: a soft, bright band lying where a case's feet are. It is the light the
+    // case and its reflection are standing in, so it has to sit at the feet rather than below
+    // them — 0.28 up the frame, which is where the details put the foot of the case.
+    colour += shaft(uv, 0.0, 0.28, 0.020, 2.0, vec3<f32>(0.140, 0.520, 1.300));
 
-    // Main blue wave layers.
-    waves += wave(
-        uv, time, 0.2, 0.20,
-        0.20, 0.50, 0.10, 15.0,
-        false, vec3<f32>(0.01, 0.14, 0.95)
-    );
+    // Vignette: the corners fall away, which is what keeps the field from reading as a flat
+    // sheet of navy. Centred a little above the middle, where the row is.
+    let centred = length((uv - vec2<f32>(0.5, 0.55)) * vec2<f32>(1.15, 1.0));
+    colour *= mix(1.0, 0.16, smoothstep(0.25, 1.05, centred));
 
-    waves += wave(
-        uv, time, 0.4, 0.40,
-        0.15, 0.50, 0.10, 17.0,
-        false, vec3<f32>(0.01, 0.42, 1.0)
-    );
-
-    waves += wave(
-        uv, time, 0.3, 0.60,
-        0.15, 0.50, 0.05, 23.0,
-        false, vec3<f32>(0.02, 0.68, 1.0)
-    );
-
-    // Lower flowing cyan layers.
-    waves += wave(
-        uv, time, 0.1, 0.26,
-        0.07, 0.30, 0.10, 17.0,
-        true, vec3<f32>(0.01, 0.22, 0.85)
-    );
-
-    waves += wave(
-        uv, time, 0.3, 0.36,
-        0.07, 0.30, 0.10, 17.0,
-        true, vec3<f32>(0.01, 0.58, 1.0)
-    );
-
-    waves += wave(
-        uv, time, 0.5, 0.46,
-        0.07, 0.30, 0.05, 23.0,
-        true, vec3<f32>(0.02, 0.82, 1.0)
-    );
-
-    // The wide faint one underneath, in the one hue here that is not a straight
-    // blue: carrying a little red gives it a violet cast, which is what keeps the
-    // stack from reading as one colour repeated at seven strengths.
-    waves += wave(
-        uv, time, 0.2, 0.58,
-        0.05, 0.30, 0.20, 15.0,
-        true, vec3<f32>(0.10, 0.22, 1.0)
-    );
-
-    // Additive blending with the background.
-    let final_color = background + waves;
-
-    return vec4<f32>(
-        final_color,
-        1.0
-    );
+    return vec4<f32>(colour, 1.0);
 }

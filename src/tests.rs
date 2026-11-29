@@ -114,6 +114,7 @@ fn parses_the_command_line() {
             capture: Some(4.0),
             popup: None,
             console: None,
+            detail: false,
         }
     );
     assert_eq!(
@@ -123,8 +124,12 @@ fn parses_the_command_line() {
             capture: Some(2.5),
             popup: None,
             console: None,
+            detail: false,
         }
     );
+    // And the details can be asked to open at startup, which is how a capture gets a
+    // picture of the panel: there is nobody at the keyboard to click a case.
+    assert!(Args::parse(["--detail".to_string()]).detail);
     // Unknown flags are ignored rather than fatal.
     assert_eq!(Args::parse(["--nonsense".to_string()]), Args::default());
 }

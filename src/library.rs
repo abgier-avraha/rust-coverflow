@@ -527,6 +527,48 @@ pub(crate) fn icon_texture(icon: Icon) -> Image {
     image
 }
 
+/// The mark in each of the detail panel's chips: a small diamond, drawn from maths the way
+/// the icons were, so that a chip needs no file of its own.
+pub(crate) fn diamond_texture() -> Image {
+    /// Big enough that the downscale to [`CHIP_GLYPH`] keeps a clean edge.
+    pub(crate) const SIZE: u32 = 32;
+    let mut data = vec![0u8; (SIZE * SIZE * 4) as usize];
+
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            // Four samples per pixel, as the icons are drawn: these shapes come from maths,
+            // and this is what keeps their edges off the staircase.
+            let mut covered = 0.0f32;
+            for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                let u = (x as f32 + ox) / SIZE as f32 * 2.0 - 1.0;
+                let v = (y as f32 + oy) / SIZE as f32 * 2.0 - 1.0;
+                // A square stood on its corner: a point is inside it while the distance
+                // along both axes together is inside the diamond's own.
+                if u.abs() + v.abs() <= 0.86 {
+                    covered += 0.25;
+                }
+            }
+            let pixel = ((y * SIZE + x) * 4) as usize;
+            data[pixel..pixel + 3].fill(255);
+            data[pixel + 3] = (covered * 255.0).round() as u8;
+        }
+    }
+
+    let mut image = Image::new(
+        Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = smooth_sampler();
+    image
+}
+
 /// The outline round one icon: the same shape as [`icon_texture`], grown by
 /// [`ICON_OUTLINE_PX`] on every side.
 ///

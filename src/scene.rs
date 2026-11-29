@@ -4,7 +4,8 @@
 //!
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
-use bevy::core_pipeline::bloom::Bloom;
+use bevy::core_pipeline::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
@@ -669,7 +670,32 @@ pub(crate) fn setup(
             hdr: true,
             ..default()
         },
-        Bloom::NATURAL,
+        // No tonemapping. Bevy's default, `TonyMcMapface`, is built to keep detail in the
+        // shadows — which is exactly wrong for a picture whose dark parts are meant to be
+        // dark, and it was lifting the whole backdrop into the washed blue it used to be.
+        // Without it the light is what the shader says it is: near black where nothing is
+        // lit, white where something is, and saturated blue in between.
+        Tonemapping::None,
+        // Bloom, additive and thresholded rather than the energy-conserving default.
+        //
+        // `Bloom::NATURAL` scatters *everything* — its threshold is 0.0, so the whole frame
+        // contributes to the haze and the dark parts of it stop being dark. Adding a
+        // threshold means only the light that is actually bright blooms: the shafts and the
+        // floor pool in the shader, the glow round the selection, the panel's rim and the
+        // Play button. The low-frequency boost stays low for the same reason — it is what
+        // smears a bright thing across the whole frame.
+        Bloom {
+            intensity: 0.26,
+            low_frequency_boost: 0.20,
+            low_frequency_boost_curvature: 0.90,
+            high_pass_frequency: 1.0,
+            prefilter: BloomPrefilter {
+                threshold: 0.85,
+                threshold_softness: 0.45,
+            },
+            composite_mode: BloomCompositeMode::Additive,
+            ..Bloom::NATURAL
+        },
         // The sample count, which in Bevy 0.15 is a *component on the camera* rather
         // than a resource: 4x, which is the default made explicit. The blended cases and
         // reflections need it — a blend without MSAA keeps a hard, aliased edge.

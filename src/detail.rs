@@ -871,7 +871,21 @@ pub(crate) enum DetailLine {
     Title,
     Meta,
     Body,
+    /// One part of the meta line, shown as a chip: "Action Adventure | 1 Player | 2002" has
+    /// three, and `Chip(1)` is the players.
+    Chip(usize),
 }
+
+/// The console's mark, large and nearly invisible, in the panel's bottom right.
+#[derive(Component)]
+pub(crate) struct DetailWatermark;
+
+/// The star beside the Play button.
+#[derive(Component)]
+pub(crate) struct FavouriteButton;
+
+#[derive(Component)]
+pub(crate) struct StarIcon;
 
 /// The Play button, its label, its icon and the prompt beside them.
 #[derive(Component)]
@@ -890,10 +904,18 @@ pub(crate) struct PlayPrompt;
 pub(crate) const PLAY_ICON_SIZE: f32 = 26.0;
 
 /// Build the panel, hidden: the first frame of the view's opening shows it.
-pub(crate) fn spawn_detail_panel(mut commands: Commands, asset_server: Res<AssetServer>) {
+pub(crate) fn spawn_detail_panel(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
+    console: Res<CurrentConsole>,
+) {
     let body = asset_server.load(FONT_REGULAR);
     let heading = asset_server.load(FONT_BOLD);
     let ink = DETAIL_INK;
+    // One diamond for every chip: the shape is a mask drawn from maths, so it is made here
+    // once and cloned into each chip rather than loaded from a file.
+    let glyph = images.add(diamond_texture());
 
     commands
         .spawn((
@@ -922,6 +944,32 @@ pub(crate) fn spawn_detail_panel(mut commands: Commands, asset_server: Res<Asset
             DetailPanel,
         ))
         .with_children(|panel| {
+            // The console's own mark, large and nearly invisible, in the panel's bottom right.
+            // Spawned before anything the panel says, so that it is behind it: this is a
+            // watermark in the sense of something the panel is printed on rather than a logo
+            // standing beside the text.
+            if let Some(badge) = console.console().badge.as_ref() {
+                panel.spawn((
+                    ImageNode {
+                        image: asset_server.load(badge.path),
+                        color: WATERMARK_INK.into(),
+                        ..default()
+                    },
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: Val::Percent(WATERMARK_RIGHT),
+                        bottom: Val::Percent(WATERMARK_BOTTOM),
+                        width: Val::Percent(WATERMARK_WIDTH),
+                        // The badge's own proportions, or a wordmark drawn into a square
+                        // comes out stretched.
+                        aspect_ratio: Some(badge.width / badge.height),
+                        ..default()
+                    },
+                    DetailInk(WATERMARK_INK),
+                    DetailWatermark,
+                ));
+            }
+
             panel.spawn((
                 Text::new(""),
                 TextFont {
@@ -938,18 +986,20 @@ pub(crate) fn spawn_detail_panel(mut commands: Commands, asset_server: Res<Asset
                 DetailLine::Title,
             ));
 
-            // The rule under the title, the way concept-art/3.png separates the name
-            // from the rest of the panel.
+            // The bar under the title: the accent, short and thick, which is the reference's
+            // mark under a name rather than a hairline dividing one from what follows.
             panel.spawn((
                 Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Px(1.0),
-                    margin: UiRect::vertical(Val::Px(4.0)),
+                    width: Val::Percent(DETAIL_RULE_WIDTH),
+                    height: Val::Px(DETAIL_RULE_HEIGHT),
+                    align_self: AlignSelf::FlexStart,
+                    margin: UiRect::vertical(Val::Px(8.0)),
                     ..default()
                 },
-                BackgroundColor(SEPARATOR_INK.into()),
+                BackgroundColor(DETAIL_RULE_INK.into()),
+                BorderRadius::all(Val::Px(DETAIL_RULE_HEIGHT * 0.5)),
                 DetailPlate {
-                    fill: SEPARATOR_INK,
+                    fill: DETAIL_RULE_INK,
                     edge: Srgba::new(0.0, 0.0, 0.0, 0.0),
                 },
             ));
@@ -988,6 +1038,66 @@ pub(crate) fn spawn_detail_panel(mut commands: Commands, asset_server: Res<Asset
                 DetailLine::Body,
             ));
 
+            // The chips: the genre and the players, cut from the same meta line the text above
+            // shows, drawn as the reference draws them. They cannot say anything the line does
+            // not; they are here because the panel wants the shape of a row of tags under the
+            // description, rather than two paragraphs of prose and then nothing.
+            panel
+                .spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(CHIP_GAP),
+                    height: Val::Px(CHIP_HEIGHT),
+                    margin: UiRect::top(Val::Px(10.0)),
+                    ..default()
+                })
+                .with_children(|chips| {
+                    for part in 0..DETAIL_CHIPS {
+                        chips
+                            .spawn((
+                                Node {
+                                    height: Val::Percent(100.0),
+                                    align_items: AlignItems::Center,
+                                    column_gap: Val::Px(8.0),
+                                    padding: UiRect::horizontal(Val::Px(CHIP_PAD_X)),
+                                    border: UiRect::all(Val::Px(1.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(CHIP_INK.into()),
+                                BorderColor(CHIP_EDGE.into()),
+                                BorderRadius::all(Val::Px(CHIP_RADIUS)),
+                                DetailPlate {
+                                    fill: CHIP_INK,
+                                    edge: CHIP_EDGE,
+                                },
+                            ))
+                            .with_children(|chip| {
+                                chip.spawn((
+                                    ImageNode {
+                                        image: glyph.clone(),
+                                        ..default()
+                                    },
+                                    Node {
+                                        width: Val::Px(CHIP_GLYPH),
+                                        height: Val::Px(CHIP_GLYPH),
+                                        ..default()
+                                    },
+                                    DetailInk(Srgba::new(1.0, 1.0, 1.0, 1.0)),
+                                ));
+                                chip.spawn((
+                                    Text::new(""),
+                                    TextFont {
+                                        font: heading.clone(),
+                                        font_size: CHIP_SIZE,
+                                        ..default()
+                                    },
+                                    TextColor(CHIP_TEXT_INK.into()),
+                                    DetailInk(CHIP_TEXT_INK),
+                                    DetailLine::Chip(part),
+                                ));
+                            });
+                    }
+                });
+
             // Everything above the button, so the button sits on the panel's floor
             // however long the description turns out to be.
             panel.spawn(Node {
@@ -995,69 +1105,164 @@ pub(crate) fn spawn_detail_panel(mut commands: Commands, asset_server: Res<Asset
                 ..default()
             });
 
+            // The buttons: Play as a filled pill with a halo behind it, and the star beside it,
+            // in a row of their own so that the star's circle matches Play's height exactly.
             panel
-                .spawn((
-                    Button,
-                    PlayButton,
-                    Interaction::default(),
-                    Node {
-                        width: Val::Percent(74.0),
-                        height: Val::Px(DETAIL_BUTTON_HEIGHT),
-                        align_self: AlignSelf::Center,
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        column_gap: Val::Px(14.0),
-                        border: UiRect::all(Val::Px(2.0)),
-                        ..default()
-                    },
-                    BackgroundColor(DETAIL_BUTTON_INK.into()),
-                    BorderColor(DETAIL_BUTTON_EDGE.into()),
-                    BorderRadius::all(Val::Px(DETAIL_BUTTON_RADIUS)),
-                ))
-                .with_children(|button| {
-                    let lit = ITEM_INK_STRONG;
-                    button.spawn((
-                        ImageNode {
-                            image: asset_server.load(icon_asset(Icon::Play)),
-                            color: lit.into(),
-                            ..default()
-                        },
+                .spawn(Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(DETAIL_BUTTON_HEIGHT),
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(DETAIL_PANEL_GAP),
+                    ..default()
+                })
+                .with_children(|row| {
+                    // The halo is a sibling *behind* the button rather than a glow on it:
+                    // spawned first, so the button draws over it, reaching a few pixels past the
+                    // button's own edge on every side. Two rings, because a single ring of any
+                    // strength reads as a thick border rather than as light: the step from the
+                    // button to nothing is what the eye finds. Bloom turns the rest into glow.
+                    for (ink, inset) in DETAIL_BUTTON_HALO_RINGS {
+                        row.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Px(-inset),
+                                right: Val::Px(STAR_SIZE + DETAIL_PANEL_GAP - inset),
+                                top: Val::Px(-inset),
+                                bottom: Val::Px(-inset),
+                                ..default()
+                            },
+                            BackgroundColor(ink.into()),
+                            BorderRadius::all(Val::Px(DETAIL_BUTTON_RADIUS + inset)),
+                            DetailPlate {
+                                fill: ink,
+                                edge: Srgba::new(0.0, 0.0, 0.0, 0.0),
+                            },
+                        ));
+                    }
+
+                    row.spawn((
+                        Button,
+                        PlayButton,
+                        Interaction::default(),
                         Node {
-                            width: Val::Px(PLAY_ICON_SIZE),
-                            height: Val::Px(PLAY_ICON_SIZE),
+                            flex_grow: 1.0,
+                            height: Val::Percent(100.0),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            column_gap: Val::Px(14.0),
+                            border: UiRect::all(Val::Px(2.0)),
                             ..default()
                         },
-                        DetailInk(lit),
-                        PlayIcon,
-                    ));
-                    button.spawn((
-                        Text::new("Play"),
-                        TextFont {
-                            font: heading.clone(),
-                            font_size: DETAIL_BUTTON_SIZE,
-                            ..default()
-                        },
-                        TextColor(lit.into()),
-                        DetailInk(lit),
-                        PlayLabel,
-                    ));
-                    // The prompt for the input that picked the game out of the row:
-                    // the same one starts it again from here. Its size follows the
-                    // device — the keyboard's Space cap is the tall one — and
-                    // `update_prompts` keeps both up to date if a pad is picked up.
-                    button.spawn((
-                        ImageNode {
-                            image: asset_server
-                                .load(confirm_prompt(InputDevice::default()).unwrap_or_default()),
-                            ..default()
-                        },
+                        BackgroundColor(DETAIL_BUTTON_INK.into()),
+                        BorderColor(DETAIL_BUTTON_EDGE.into()),
+                        BorderRadius::all(Val::Px(DETAIL_BUTTON_RADIUS)),
+                    ))
+                    .with_children(|button| {
+                        // A highlight along the top of the pill. The reference's button is a
+                        // gradient — bright along the top, deeper at the foot — and a lit top
+                        // over a flat fill is what reads as one, since Bevy's UI has no
+                        // gradient of its own.
+                        button.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Px(1.0),
+                                right: Val::Px(1.0),
+                                top: Val::Px(1.0),
+                                height: Val::Percent(46.0),
+                                ..default()
+                            },
+                            BackgroundColor(Srgba::new(1.0, 1.0, 1.0, 0.05).into()),
+                            BorderRadius {
+                                top_left: Val::Px(DETAIL_BUTTON_RADIUS - 1.0),
+                                top_right: Val::Px(DETAIL_BUTTON_RADIUS - 1.0),
+                                ..default()
+                            },
+                            DetailPlate {
+                                fill: Srgba::new(1.0, 1.0, 1.0, 0.05),
+                                edge: Srgba::new(0.0, 0.0, 0.0, 0.0),
+                            },
+                        ));
+                        let lit = ITEM_INK_STRONG;
+                        button.spawn((
+                            ImageNode {
+                                image: asset_server.load(icon_asset(Icon::Play)),
+                                color: lit.into(),
+                                ..default()
+                            },
+                            Node {
+                                width: Val::Px(PLAY_ICON_SIZE),
+                                height: Val::Px(PLAY_ICON_SIZE),
+                                ..default()
+                            },
+                            DetailInk(lit),
+                            PlayIcon,
+                        ));
+                        button.spawn((
+                            Text::new("Play"),
+                            TextFont {
+                                font: heading.clone(),
+                                font_size: DETAIL_BUTTON_SIZE,
+                                ..default()
+                            },
+                            TextColor(lit.into()),
+                            DetailInk(lit),
+                            PlayLabel,
+                        ));
+                        // The prompt for the input that picked the game out of the row:
+                        // the same one starts it again from here. Its size follows the
+                        // device — the keyboard's Space cap is the tall one — and
+                        // `update_prompts` keeps both up to date if a pad is picked up.
+                        button.spawn((
+                            ImageNode {
+                                image: asset_server.load(
+                                    confirm_prompt(InputDevice::default()).unwrap_or_default(),
+                                ),
+                                ..default()
+                            },
+                            Node {
+                                width: Val::Px(prompt_size(InputDevice::default(), 0).x),
+                                height: Val::Px(prompt_size(InputDevice::default(), 0).y),
+                                ..default()
+                            },
+                            PlayPrompt,
+                        ));
+                    });
+
+                    // The star: round, the height of Play, and quieter than it, because it is
+                    // the second thing to press. It has no `DetailPlate` of its own — the hover
+                    // and the fade are both `detail_button`'s business, as Play's are.
+                    row.spawn((
+                        Button,
+                        FavouriteButton,
+                        Interaction::default(),
                         Node {
-                            width: Val::Px(prompt_size(InputDevice::default(), 0).x),
-                            height: Val::Px(prompt_size(InputDevice::default(), 0).y),
+                            width: Val::Px(STAR_SIZE),
+                            height: Val::Px(STAR_SIZE),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            border: UiRect::all(Val::Px(2.0)),
                             ..default()
                         },
-                        PlayPrompt,
-                    ));
+                        BackgroundColor(STAR_INK.into()),
+                        BorderColor(STAR_EDGE.into()),
+                        BorderRadius::all(Val::Px(STAR_RADIUS)),
+                    ))
+                    .with_children(|star| {
+                        star.spawn((
+                            ImageNode {
+                                image: asset_server.load(icon_asset(Icon::Favourite)),
+                                color: ITEM_INK_STRONG.into(),
+                                ..default()
+                            },
+                            Node {
+                                width: Val::Px(STAR_ICON_SIZE),
+                                height: Val::Px(STAR_ICON_SIZE),
+                                ..default()
+                            },
+                            DetailInk(ITEM_INK_STRONG),
+                            StarIcon,
+                        ));
+                    });
                 });
         });
 }
@@ -1103,7 +1308,9 @@ pub(crate) fn fade_action_trim(
 pub(crate) fn update_detail_panel(
     selection: Res<Selection>,
     console: Res<CurrentConsole>,
+    asset_server: Res<AssetServer>,
     mut lines: Query<(&DetailLine, &mut Text)>,
+    mut marks: Query<&mut ImageNode, With<DetailWatermark>>,
 ) {
     if !selection.is_changed() && !console.is_changed() {
         return;
@@ -1111,11 +1318,25 @@ pub(crate) fn update_detail_panel(
 
     let game = console.console().games.get(selection.index);
     for (line, mut text) in &mut lines {
-        text.0 = match line {
+        text.0 = match *line {
             DetailLine::Title => game.map_or("?", |game| game.title).to_string(),
             DetailLine::Meta => game.map_or("", |game| game.meta).to_string(),
             DetailLine::Body => game.map_or("", |game| game.blurb).to_string(),
+            // A chip is one part of the meta line — "Action Adventure | 1 Player | 2002" split
+            // on its pipes — so the row of tags cannot say anything the line above it does not.
+            DetailLine::Chip(part) => game
+                .and_then(|game| game.meta.split('|').nth(part))
+                .map_or(String::new(), |field| field.trim().to_string()),
         };
+    }
+
+    // A console switch puts that console's mark on the panel.
+    if console.is_changed() {
+        if let Some(badge) = console.console().badge.as_ref() {
+            for mut mark in &mut marks {
+                mark.image = asset_server.load(badge.path);
+            }
+        }
     }
 }
 
@@ -1168,7 +1389,14 @@ pub(crate) fn detail_button(
     selection: Res<Selection>,
     mut play: ResMut<PlayFlash>,
     mut was_pressed: Local<bool>,
-    mut buttons: Query<(&Interaction, &mut BackgroundColor, &mut BorderColor), With<PlayButton>>,
+    mut buttons: Query<
+        (&Interaction, &mut BackgroundColor, &mut BorderColor),
+        (With<PlayButton>, Without<FavouriteButton>),
+    >,
+    mut stars: Query<
+        (&Interaction, &mut BackgroundColor, &mut BorderColor),
+        (With<FavouriteButton>, Without<PlayButton>),
+    >,
 ) {
     let shown = detail.along();
     let flash = play.strength();
@@ -1184,6 +1412,18 @@ pub(crate) fn detail_button(
             (DETAIL_BUTTON_INK_LIT, DETAIL_BUTTON_EDGE_LIT)
         } else {
             (DETAIL_BUTTON_INK, DETAIL_BUTTON_EDGE)
+        };
+        fill.0 = ink.with_alpha(ink.alpha * shown).into();
+        edge.0 = rim.with_alpha(rim.alpha * shown).into();
+    }
+
+    // The star lights under the pointer the way Play does, and is decoration in the same
+    // way the row's four actions are: nothing is stored, so nothing else happens.
+    for (interaction, mut fill, mut edge) in &mut stars {
+        let (ink, rim) = if *interaction != Interaction::None {
+            (STAR_INK_LIT, DETAIL_BUTTON_EDGE_LIT)
+        } else {
+            (STAR_INK, STAR_EDGE)
         };
         fill.0 = ink.with_alpha(ink.alpha * shown).into();
         edge.0 = rim.with_alpha(rim.alpha * shown).into();
