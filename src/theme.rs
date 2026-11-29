@@ -152,7 +152,14 @@ pub(crate) const OUTLINE_LAYERS_COUNT: usize = 12;
 ///
 /// The light piles up against the case and thins towards the outer edge, and this is the pile: what
 /// every layer reaching that far leaves showing, one minus the product of what they leave.
-pub(crate) const OUTLINE_INNER_ALPHA: f32 = 0.82;
+///
+/// 0.95 rather than the 0.82 the four-layer glow came to, because finer layers cost light: twelve
+/// layers carrying a seventh of the accent each step the same way four carrying a fifth did, and
+/// the peak measured a third dimmer for it — which is the difference between a glow and a grey
+/// band, and what it looked like. Raising the *emissive* to compensate was tried and measured
+/// worse, so the pile is where the brightness belongs: what the layers add up to, not how hot each
+/// one burns.
+pub(crate) const OUTLINE_INNER_ALPHA: f32 = 0.95;
 
 /// The layers the glow is drawn in, from its outer edge inwards — worked out rather than written
 /// down.
