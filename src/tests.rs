@@ -569,10 +569,7 @@ fn every_face_of_a_case_is_wound_outward() {
     }
     fn faces(mesh: &Mesh) -> Vec<[u32; 3]> {
         match mesh.indices() {
-            Some(Indices::U32(indices)) => indices
-                .chunks_exact(3)
-                .map(|face| [face[0], face[1], face[2]])
-                .collect(),
+            Some(Indices::U32(indices)) => indices.as_chunks::<3>().0.to_vec(),
             other => panic!("the mesh is not indexed triangles: {other:?}"),
         }
     }

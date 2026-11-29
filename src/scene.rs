@@ -238,13 +238,15 @@ pub(crate) fn spawn_library(
         }
     }
 
-    // Each case, and then its mirror image in the floor.
+    // Each case, and then its mirror image in the floor. Walking the materials rather than
+    // counting to the library's length and indexing: there is one of them per game and they are
+    // built together, so the count and the index were saying the same thing twice.
     for reflection in [false, true] {
-        for index in 0..library.count() {
+        for (index, materials) in per_case.iter().enumerate() {
             spawn_case(
                 commands,
                 &case,
-                &per_case[index],
+                materials,
                 console,
                 library.case,
                 selection,

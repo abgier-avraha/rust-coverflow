@@ -224,6 +224,14 @@ keep their order — this is the thing that makes them worth doing.
       the selection: it exists only as an animation. A second step while a swipe is
       running replaces it rather than queueing — the game that was arriving becomes the
       one leaving — which is what makes walking quickly through the library continuous.
+- [x] **(S)** Make `cargo lint` say what the README says it says.
+      The README has claimed clippy is "clean of everything but the systems with more than
+      seven parameters" since before that was true: it also carried four long-standing nits —
+      a doc comment with nothing to document, a `Default` written out by hand where it could be
+      derived, a loop that counted to a length it then indexed, and a `chunks_exact` where
+      `as_chunks` says the same in one call. Fixed rather than re-described, so that the next
+      warning to appear is one somebody has just written rather than one of these. The seven
+      left are all `too_many_arguments` on Bevy systems, which is what the README claims.
 - [x] **(S)** A click on a boxart shifts the row to it first, and enlarges it after.
       The case used to be pulled forward from wherever it was standing, which read as the
       click dragging it out of the row rather than as the row handing it over. Now the click

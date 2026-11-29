@@ -23,20 +23,18 @@ pub(crate) struct CaseItem {
 }
 
 /// Which case is currently centred / "selected".
-#[derive(Resource)]
+///
+/// The first game in the library, rather than its middle. Starting in the middle is the shape
+/// the row is designed to look like — cases either side of the selection, the way
+/// concept-art/1.png shows them — but the row takes that shape as soon as it is scrolled at
+/// all, and a list that opens somewhere in its middle is one you have to read to find the start
+/// of. Which is why the index starts at zero rather than being chosen: there is nothing to
+/// choose.
+#[derive(Resource, Default)]
 pub(crate) struct Selection {
+    /// Which game in the current console's library. Zero is the first one, and where every
+    /// console starts until it has been left at least once — see [`RememberedSelection`].
     pub(crate) index: usize,
-}
-
-impl Default for Selection {
-    fn default() -> Self {
-        // The first game in the library, rather than its middle. Starting in the
-        // middle is the shape the row is designed to look like — cases either side
-        // of the selection, the way concept-art/1.png shows them — but the row takes
-        // that shape as soon as it is scrolled at all, and a list that opens
-        // somewhere in its middle is one you have to read to find the start of.
-        Self { index: 0 }
-    }
 }
 
 /// Where the selection was left on each console.

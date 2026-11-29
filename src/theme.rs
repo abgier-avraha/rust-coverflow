@@ -292,8 +292,8 @@ pub(crate) const BADGE_PROMPT_GAP: f32 = 12.0;
 /// Where the first line of interface text starts, measured from the frame edge.
 pub(crate) const HUD_TEXT_INSET: f32 = HUD_MARGIN + BADGE_PADDING;
 
-/// The badge's box for each console lives with the console, in `library`, where the
-/// file it names does: the two have to agree, and a test holds them to it.
+// The badge's box for each console lives with the console, in `library`, where the file it
+// names does: the two have to agree, and a test holds them to it.
 
 /// What the fallback badge — the console's name, where a console has no artwork of
 /// its own — is set in. It is about the size a one-line badge wants, so a console
