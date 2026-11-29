@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
 use bevy::render::mesh::{Indices, VertexAttributeValues};
 use bevy::render::render_resource::Face;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
 
 use crate::backdrop::*;
@@ -1649,13 +1649,9 @@ fn the_idle_sway_is_small_smooth_and_slow() {
     let (yaw, pitch) = idle_sway(0.0);
     assert!(yaw.abs() < 1e-6 && pitch.abs() < 1e-6);
 
-    // Up and down is the larger of the two: the case leans further than it turns.
-    assert!(
-        IDLE_PITCH > IDLE_YAW,
-        "the lean should be the bigger: {IDLE_PITCH} against {IDLE_YAW}"
-    );
-    // And the two rates are not multiples of one another, nor near, so the pair does not come
-    // round together on any short beat. That is the whole of the randomness here.
+    // Up and down is the bigger of the two. And the two rates are not multiples of one
+    // another, nor near, so the pair does not come round together on any short beat: that is
+    // the whole of the randomness here.
     let ratio = IDLE_PITCH_RATE / IDLE_YAW_RATE;
     assert!(
         (ratio - ratio.round()).abs() > 0.1 && (ratio - 0.5).abs() > 0.1,
@@ -1684,6 +1680,12 @@ fn the_idle_sway_is_small_smooth_and_slow() {
         worst_pitch = worst_pitch.max(pitch.abs());
         previous = (yaw, pitch);
     }
+    // Measured from the sway itself rather than from the two constants: the lean the case
+    // actually takes should be the bigger of the two, which is what was asked for.
+    assert!(
+        worst_pitch > worst_yaw,
+        "the lean should be the bigger of the two: {worst_pitch} against {worst_yaw}"
+    );
     assert!(
         (worst_yaw - IDLE_YAW).abs() < 1e-3,
         "the turn should reach its own amplitude: {worst_yaw} against {IDLE_YAW}"
