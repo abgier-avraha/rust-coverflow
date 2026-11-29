@@ -224,6 +224,19 @@ keep their order — this is the thing that makes them worth doing.
       the selection: it exists only as an animation. A second step while a swipe is
       running replaces it rather than queueing — the game that was arriving becomes the
       one leaving — which is what makes walking quickly through the library continuous.
+- [x] **(S)** No flip on the way forward, and a slight idle sway instead.
+      The whole-turn flourish is gone: the case travels forward, turns to its pose and stops.
+      What it does instead, while it is forward and the hand is off it, is drift — a lean up
+      and down of `IDLE_PITCH` (two and a half degrees) and a turn left and right of
+      `IDLE_YAW` (half that), at two rates near the golden ratio of one another so the pair
+      does not come round again on any beat the eye can find. The phase is *held* while the
+      case is being turned rather than reset, so a drag in the middle of a sway carries on
+      from where it stopped instead of jumping.
+      Sized by what it looks like rather than by the angle: at a metre and a third, a rotation
+      of a degree moves the case's top edge by about a pixel, so the first amplitudes tried
+      were invisible even to a measurement. From two captures at the sway's opposite extremes
+      the top edge now leans 14 px and 19 px — five pixels of movement, which is what "very
+      slightly" looks like on something that close.
 - [x] **(S)** The prompts should not move when the console changes, and a click on one
       should switch.
       The vertical half of the same lesson: the box the badge is centred in is one *size*

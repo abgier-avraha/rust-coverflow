@@ -9,7 +9,6 @@ use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::input::mouse::MouseButton;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use std::f32::consts::TAU;
 
 use crate::gamecube::*;
 use crate::hud::*;
@@ -28,6 +27,15 @@ pub(crate) struct DetailView {
     /// Which game the view is showing, so that a move of the selection can be told from
     /// the state it started in.
     pub(crate) shown: usize,
+    /// How far into the idle sway the case is, in seconds.
+    ///
+    /// A phase rather than an angle, and it is only advanced while the hand is off the case:
+    /// that way a turn in the middle of a sway holds it where it was rather than starting it
+    /// again, and it carries on from there the moment the hand leaves.
+    pub(crate) sway: f32,
+    /// The hand-turned angles as they were on the last frame, so that a frame the hand moved
+    /// the case can be told from one it did not.
+    pub(crate) hand: (f32, f32),
 }
 
 /// A change of game while the details are open: which game is on its way out, which way
@@ -99,7 +107,7 @@ impl DetailView {
     /// How open it is: 0 shut, 1 open. The one number everything else reads.
     ///
     /// The phase's own counter runs the other way while the view is shutting, so this
-    /// is where it is turned around: everything downstream — the case's move, the spin
+    /// is where it is turned around: everything downstream — the case's move, the sway
     /// and the fades — only ever sees how open the view is.
     pub(crate) fn progress(&self) -> f32 {
         match self.phase {
@@ -121,15 +129,21 @@ impl DetailView {
             DetailPhase::Closing(done) => DetailPhase::Closing(done + step),
         };
     }
+}
 
-    /// How far round the case's extra turn has got, in radians.
-    ///
-    /// A whole number of turns over the whole move — see [`DETAIL_TURNS`] — so it ends
-    /// where it began and the case arrives the way up it started. Ending at any other
-    /// angle would leave it showing its back.
-    pub(crate) fn spin(&self) -> f32 {
-        ease(self.progress()) * TAU * DETAIL_TURNS
-    }
+/// Where the idle sway is, at a given phase: how far the case turns left and right and how far
+/// it leans up and down, in radians.
+///
+/// Two sines at two rates that share no short common period, so the path traced does not come
+/// round on a beat the eye can find — which is as much randomness as a case being held needs.
+/// Both are zero at phase zero: the sway belongs to the pose it is applied to, so the case
+/// arrives at that pose and leaves it without a jolt. Pure, so the shape can be checked
+/// without a clock.
+pub(crate) fn idle_sway(phase: f32) -> (f32, f32) {
+    (
+        IDLE_YAW * (phase * IDLE_YAW_RATE).sin(),
+        IDLE_PITCH * (phase * IDLE_PITCH_RATE).sin(),
+    )
 }
 
 /// Smoothstep: slow at both ends, quick through the middle.
@@ -271,24 +285,35 @@ pub(crate) fn cases_on_screen(
     found
 }
 
-/// Run the animation, and the Play button's flash with it.
+/// Run the animation, the idle sway and the Play button's flash with it.
 pub(crate) fn advance_detail(
     time: Res<Time>,
+    cover: Res<CoverRotation>,
     mut detail: ResMut<DetailView>,
     mut play: ResMut<PlayFlash>,
 ) {
+    let dt = time.delta_secs();
     play.0.tick(time.delta());
 
     if detail.slide.leaving.is_some() {
-        detail.slide.done += time.delta_secs() / DETAIL_SLIDE_SECONDS;
+        detail.slide.done += dt / DETAIL_SLIDE_SECONDS;
         if detail.slide.done >= 1.0 {
             detail.slide = DetailSlide::default();
         }
         detail.set_changed();
     }
 
+    // The idle sway, while the case is forward and the hand is off it. The phase is held while
+    // the case is being turned rather than reset to zero, so the sway carries on from where it
+    // stopped: starting it again would make the case jump every time a drag ended.
+    let hand = (cover.yaw, cover.pitch);
+    if detail.is_open() && hand == detail.hand {
+        detail.sway += dt;
+    }
+    detail.hand = hand;
+
     if detail.moving() {
-        detail.advance(time.delta_secs());
+        detail.advance(dt);
         // Told about the change either way: the step that finishes a move may not move
         // the number, and everything that reads it has to see the move end.
         detail.set_changed();
@@ -539,9 +564,14 @@ pub(crate) fn layout_detail_case(
     // are not held back while the details are open.
     let rotation = cover.rotation() * pose_rotation;
     let eased = ease(progress);
-    // The turn, applied after the blend. Slerping towards a rotation a whole turn away
-    // would travel the short way round and lose it, so it is a rotation of its own.
-    let spin = Quat::from_rotation_y(detail.spin());
+    // The idle sway, and where it goes in the order: on top of the hand-turned rotation and
+    // *before* the floor mirrors it, so a case leaning up in the frame leans down in the
+    // floor, the same way the hand-turned tilt does. Scaled by the same ease as the move, so
+    // there is nothing of it at the moment the case arrives or leaves — it is only ever
+    // swaying while it is standing there being looked at.
+    let (sway_yaw, sway_pitch) = idle_sway(detail.sway);
+    let sway = Quat::from_euler(EulerRot::YXZ, sway_yaw * eased, sway_pitch * eased, 0.0);
+    let idling = sway * rotation;
 
     // The swipe, if one is running. Both games travel the same distance in opposite
     // directions, so the change reads as one movement rather than as two: the game
@@ -574,16 +604,16 @@ pub(crate) fn layout_detail_case(
         };
 
         let (to_translation, to_rotation, to_scale) = if case.reflection {
-            reflect_in_floor((translation, rotation, scale), FLOOR_Y)
+            reflect_in_floor((translation, idling, scale), FLOOR_Y)
         } else {
-            (translation, rotation, scale)
+            (translation, idling, scale)
         };
         // Sideways is the frame's own X. A mirrored copy is mirrored in Y, so it travels
         // the same way along X as the case it belongs to.
         let to_translation = to_translation + Vec3::X * shift;
 
         transform.translation = row.translation.lerp(to_translation, blend);
-        transform.rotation = row.rotation.slerp(to_rotation, blend) * spin;
+        transform.rotation = row.rotation.slerp(to_rotation, blend);
         transform.scale = row.scale.lerp(to_scale, blend);
     }
 }

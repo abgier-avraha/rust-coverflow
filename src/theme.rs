@@ -341,17 +341,39 @@ pub(crate) const DETAIL_SLIDE_SECONDS: f32 = 0.30;
 /// is still recognisable as it comes in.
 pub(crate) const DETAIL_SLIDE: f32 = 0.28;
 
-/// How many whole turns the case makes as it comes forward.
+/// How far the brought-forward case leans up and down on its own, in radians.
 ///
-/// Whole, and it has to be: a turn that ends part way round leaves the case showing a
-/// different face from the one it was picked up by, and a half turn would leave its
-/// back to the viewer. It reads as a strength rather than as a count because it is one.
-pub(crate) const DETAIL_TURNS: f32 = 1.0;
-/// How long the case takes to spin forward and open the details, in seconds.
+/// A slow sway rather than a turn. A case that has been brought forward is being held rather
+/// than photographed, and this is the difference between the two: 0.045 rad is about two and
+/// a half degrees.
 ///
-/// One animation for the whole gesture: the case makes a full turn as it comes
-/// forward and the panel fades in with it, so the move reads as one thing rather
-/// than as a turn followed by a screen of text.
+/// Sized by what it looks like rather than by the number: the case stands a metre and a third
+/// away and fills two thirds of the frame, and a rotation of a degree moves its top edge by
+/// about a pixel there. This is near the smallest lean that reads as movement at all, which
+/// is what "very slightly" means when the thing being moved is that close.
+pub(crate) const IDLE_PITCH: f32 = 0.045;
+/// How far it turns left and right on its own, in radians: half of the lean, which is the
+/// "up and down very slightly, and left and right even more slightly" it was asked for.
+///
+/// It reads as more movement than the lean does, all the same: a turn swings the case's own
+/// edges in and out of the frame, where a lean mostly foreshortens it.
+pub(crate) const IDLE_YAW: f32 = 0.022;
+/// How fast the lean up and down runs, in radians a second: 0.70 is a period of about nine
+/// seconds, slow enough to read as a case being held and not as a wobble.
+pub(crate) const IDLE_PITCH_RATE: f32 = 0.70;
+/// How fast the turn left and right runs, in radians a second: 1.13 is a period of about five
+/// and a half seconds.
+///
+/// The two rates are deliberately not multiples of one another — 0.70 against 1.13 is close
+/// to the golden ratio, which is the least repeatable pair there is — so the case traces a
+/// path that does not come round again on any beat a person can find. That is the whole of
+/// the randomness here: two slow sines whose periods do not line up, rather than a random
+/// walk, which would need state and would jitter where this drifts.
+pub(crate) const IDLE_YAW_RATE: f32 = 1.13;
+/// How long the case takes to come forward and open the details, in seconds.
+///
+/// One animation for the whole gesture: the case travels forward and the panel fades in with
+/// it, so the move reads as one thing rather than as a move followed by a screen of text.
 pub(crate) const DETAIL_SECONDS: f32 = 0.55;
 /// How far in front of the camera the case stands while its details are open, in metres.
 ///

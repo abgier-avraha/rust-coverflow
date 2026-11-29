@@ -1642,40 +1642,61 @@ fn the_space_cap_is_drawn_taller_than_the_letters() {
     }
 }
 
-/// The case's turn is a whole number of turns, so it arrives the way up it started.
+/// The idle sway stays inside its amplitudes, moves smoothly, and is nothing at its own zero.
 #[test]
-fn the_detail_turn_ends_where_it_started() {
-    // Whole, because anything else leaves the case showing a different face from the one
-    // it was picked up by: a half turn would leave its back to the viewer.
+fn the_idle_sway_is_small_smooth_and_slow() {
+    // Nothing at phase zero, so the case arrives at its pose and leaves it without a jolt.
+    let (yaw, pitch) = idle_sway(0.0);
+    assert!(yaw.abs() < 1e-6 && pitch.abs() < 1e-6);
+
+    // Up and down is the larger of the two: the case leans further than it turns.
     assert!(
-        (DETAIL_TURNS - DETAIL_TURNS.round()).abs() < 1e-6,
-        "DETAIL_TURNS must be whole, and is {DETAIL_TURNS}"
+        IDLE_PITCH > IDLE_YAW,
+        "the lean should be the bigger: {IDLE_PITCH} against {IDLE_YAW}"
+    );
+    // And the two rates are not multiples of one another, nor near, so the pair does not come
+    // round together on any short beat. That is the whole of the randomness here.
+    let ratio = IDLE_PITCH_RATE / IDLE_YAW_RATE;
+    assert!(
+        (ratio - ratio.round()).abs() > 0.1 && (ratio - 0.5).abs() > 0.1,
+        "the rates should not be a multiple of one another, and are {ratio}"
     );
 
-    let mut detail = DetailView::default();
-    detail.open();
-    for _ in 0..600 {
-        detail.advance(1.0 / 600.0);
+    // A minute of it, sampled every 10 ms: the amplitudes are reached, and no step between two
+    // samples can be a jump. A sine this slow cannot move by more than its own amplitude times
+    // its own rate over that step, which is what the bound is.
+    let step = 0.01;
+    let (mut worst_yaw, mut worst_pitch) = (0.0f32, 0.0f32);
+    let mut previous = idle_sway(0.0);
+    for sample in 1..=6000 {
+        let (yaw, pitch) = idle_sway(sample as f32 * step);
+        assert!(
+            (yaw - previous.0).abs() <= IDLE_YAW * IDLE_YAW_RATE * step * 1.01,
+            "the turn jumped by {} in {step} s",
+            yaw - previous.0
+        );
+        assert!(
+            (pitch - previous.1).abs() <= IDLE_PITCH * IDLE_PITCH_RATE * step * 1.01,
+            "the lean jumped by {} in {step} s",
+            pitch - previous.1
+        );
+        worst_yaw = worst_yaw.max(yaw.abs());
+        worst_pitch = worst_pitch.max(pitch.abs());
+        previous = (yaw, pitch);
     }
-
     assert!(
-        (detail.spin() - TAU * DETAIL_TURNS).abs() < 1e-3,
-        "the case should turn {DETAIL_TURNS} times, and turned {}",
-        detail.spin() / TAU
+        (worst_yaw - IDLE_YAW).abs() < 1e-3,
+        "the turn should reach its own amplitude: {worst_yaw} against {IDLE_YAW}"
     );
-    // A whole number of turns is the same orientation as none at all, so what is left
-    // when the move finishes is the pose's own turn and nothing more.
-    let turned = Quat::from_rotation_y(detail.spin());
     assert!(
-        turned.angle_between(Quat::IDENTITY) < 1e-3,
-        "the case would end {} radians round from where it started",
-        turned.angle_between(Quat::IDENTITY)
+        (worst_pitch - IDLE_PITCH).abs() < 1e-3,
+        "the lean should reach its own amplitude: {worst_pitch} against {IDLE_PITCH}"
     );
 }
 
 /// The view opens, turns the case a whole way round, and shuts again.
 #[test]
-fn the_detail_view_opens_turns_and_shuts() {
+fn the_detail_view_opens_and_shuts() {
     let mut detail = DetailView::default();
     assert_eq!(detail.progress(), 0.0);
     assert!(!detail.is_open() && !detail.moving());
@@ -1690,13 +1711,6 @@ fn the_detail_view_opens_turns_and_shuts() {
     assert_eq!(detail.phase, DetailPhase::Open);
     assert_eq!(detail.progress(), 1.0);
     assert!(!detail.moving());
-    // A whole turn by the end, so the case arrives the way up it started: anything
-    // else would leave it showing its back.
-    assert!(
-        (detail.spin() - TAU).abs() < 1e-4,
-        "the case should have turned once, by {}",
-        detail.spin()
-    );
 
     // Shutting runs the same animation backwards, so the case unwinds rather than
     // jumping back to where it stood.
