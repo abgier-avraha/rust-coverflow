@@ -30,10 +30,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The version comes from rust-toolchain.toml; the wasm target is not part of it.
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          targets: wasm32-unknown-unknown
+      # The toolchain comes from rust-toolchain.toml, read here rather than repeated: the
+      # same rule the wasm-bindgen step below follows with Cargo.lock, and for the same
+      # reason — rustup resolves the file for every command in this directory, so that
+      # file is what decides the version whether or not this step agrees with it. An
+      # action cannot read it (`dtolnay/rust-toolchain` takes the version from its tag,
+      # and on `@master` wants it in `with:`), which would make the workflow a second
+      # place to write 1.100.0 and a second place to forget it. The wasm target is the
+      # one thing the file does not carry, so it is added to that same toolchain.
+      - name: toolchain
+        run: |
+          channel="$(awk -F'"' '/^channel =/ {print $2}' rust-toolchain.toml)"
+          echo "rust-toolchain.toml pins $channel"
+          rustup toolchain install "$channel" --profile minimal
+          rustup target add wasm32-unknown-unknown --toolchain "$channel"
 
       - uses: Swatinem/rust-cache@v2
 
