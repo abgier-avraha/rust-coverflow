@@ -1529,8 +1529,6 @@ fn the_wheel_moves_one_case_per_notch() {
 
 // -------------------------------- the detail view --------------------------------
 
-/// The view's ease: it starts and ends still, and passes through the middle.
-#[test]
 /// The move starts fast and eases into place, and does the same in both directions.
 #[test]
 fn the_move_starts_fast_and_eases_into_place() {
