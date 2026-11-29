@@ -13,6 +13,7 @@ use bevy::window::PrimaryWindow;
 use crate::gamecube::*;
 use crate::hud::*;
 use crate::library::*;
+use crate::outline::*;
 use crate::popup::*;
 use crate::prompts::*;
 use crate::row::*;
@@ -759,6 +760,8 @@ pub(crate) fn fade_detail(
     detail: Res<DetailView>,
     selection: Res<Selection>,
     cases: Res<RowMaterials>,
+    // The glow round the selection, which belongs to the case and has to fade with it: see below.
+    outline: Query<&MeshMaterial3d<StandardMaterial>, With<CaseOutline>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     // Everything the alphas depend on, so nothing is written twice for the same state:
     // the view's progress, the swipe's progress and direction, and which game is
@@ -798,6 +801,23 @@ pub(crate) fn fade_detail(
             if let Some(material) = materials.get_mut(handle) {
                 material.base_color = material.base_color.with_alpha(alpha);
             }
+        }
+    }
+
+    // And the glow round the selection, which is part of the case it belongs to. A case on its way
+    // in is transparent, and there is only one outline — it follows the selection, so during a swipe
+    // it is on the *arriving* case. The outline's light is its emissive and an emissive term is not
+    // scaled by the material's alpha, which is the same thing `fade_row` carries a note about: left
+    // alone, the glow arrives at full brightness around a case nobody can see yet, and what that
+    // looks like is a white box with the artwork fading in over it.
+    let arriving = if detail.slide.leaving.is_some() {
+        slide_eased
+    } else {
+        1.0
+    };
+    for handle in &outline {
+        if let Some(material) = materials.get_mut(&handle.0) {
+            material.emissive = OUTLINE_EMISSIVE * arriving;
         }
     }
 }

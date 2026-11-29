@@ -232,6 +232,23 @@ keep their order — this is the thing that makes them worth doing.
       `as_chunks` says the same in one call. Fixed rather than re-described, so that the next
       warning to appear is one somebody has just written rather than one of these. The seven
       left are all `too_many_arguments` on Bevy systems, which is what the README claims.
+- [x] **(S)** The boxarts flashed white while switching games in the enlarged view.
+      The glow round the selection follows the selection, so during a swipe it is on the *arriving*
+      case — and an outline layer's light is its emissive, which material alpha does not scale (the
+      same thing `fade_row` carries a note about). So the glow arrived at full brightness around a
+      case that was still transparent, which reads as a white box with the artwork fading in over
+      it: the model opaque, the texture fading in on it, exactly as it was reported. `fade_detail`
+      now scales the layers' emissive by the same number the arriving case's own materials fade on.
+- [x] **(S)** The glow round an outlined game was banded rather than smooth.
+      `OUTLINE_METRES` is a world width, so the stroke is two and a half pixels across at the row's
+      distance and eleven where the details put a case: four layers over eleven pixels is a ring
+      every two and a half of them, which is what the banding was. The layers are now worked out by
+      `outline_layers` from the *total* the stack should show — equal steps from
+      `OUTLINE_INNER_ALPHA` at the case down to a twelfth of it at the stroke's edge — with each
+      layer carrying the alpha that takes the total there from what the layers inside it already put
+      down. Twelve layers, a step of seven per cent of the accent rather than twenty. Measured
+      across the glow in a capture of the enlarged view, the ramp climbs from the backdrop to the
+      case's silhouette over fifteen pixels in steps of two to nine: a gradient.
 - [x] **(S)** The move forward should start fast and slow into place.
       It was a smoothstep — slow off the mark, quick through the middle, slow again — which is the
       shape of something being *placed* rather than picked up. `detail::ease` is now an ease-out,

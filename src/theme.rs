@@ -140,40 +140,61 @@ pub(crate) struct OutlineLayer {
     /// How much of the accent it puts on the screen there, where 1.0 is opaque.
     pub(crate) fade: f32,
 }
-/// The layers the case's outline is drawn in, from its outer edge inwards.
+/// How many layers the glow round the selection is drawn with.
 ///
-/// A grown shell on its own is one flat band, so its stroke stops dead at its own
-/// edge and reads as a line drawn on the picture. Stacking shells that reach
-/// different distances outward turns that band into a ramp: every layer spans the
-/// whole distance from the case's silhouette out to its own edge, so the light
-/// piles up against the case and thins towards the outer edge, which is what a
-/// fade is. It is also what makes the stroke heaviest where it meets the case and
-/// faintest where it lets go of it.
+/// The stroke is [`OUTLINE_METRES`] wide in the world, which is only a couple of pixels at the row's
+/// distance but many times that where the details put a case: four layers there was a step every
+/// few pixels, and a step every few pixels is a step — the glow read as a handful of rings round a
+/// box. Twelve puts a layer under the pixel it covers, which is what makes the falloff a gradient.
+pub(crate) const OUTLINE_LAYERS_COUNT: usize = 12;
+
+/// How much of the accent the layers put down between them right at the case.
 ///
-/// Four layers across a stroke this thin is a step every half pixel, and half a
-/// pixel of step reads as a fade rather than as a step — the same reason an
-/// anti-aliased edge does. Between them they put 0.82 of the accent at the case
-/// and 0.18 at the edge, so the stroke starts more than four times as heavy as it
-/// ends. The outermost reaches exactly [`OUTLINE_METRES`], so none of this makes
-/// the outline any thicker than it was.
-pub(crate) const OUTLINE_LAYERS: [OutlineLayer; 4] = [
-    OutlineLayer {
-        of: 1.0,
-        fade: 0.18,
-    },
-    OutlineLayer {
-        of: 0.75,
-        fade: 0.25,
-    },
-    OutlineLayer {
-        of: 0.5,
-        fade: 0.35,
-    },
-    OutlineLayer {
-        of: 0.25,
-        fade: 0.55,
-    },
-];
+/// The light piles up against the case and thins towards the outer edge, and this is the pile: what
+/// every layer reaching that far leaves showing, one minus the product of what they leave.
+pub(crate) const OUTLINE_INNER_ALPHA: f32 = 0.82;
+
+/// The layers the glow is drawn in, from its outer edge inwards — worked out rather than written
+/// down.
+///
+/// A grown shell on its own is one flat band, so its stroke stops dead at its own edge and reads as
+/// a line drawn on the picture. Stacking shells that reach different distances outward turns that
+/// band into a ramp: every layer spans the whole distance from the case's silhouette out to its own
+/// edge, so the light piles up against the case and thins towards the outer edge. The layer whose
+/// shell reaches `k` twelfths of the stroke covers everything from the case out to there, and the
+/// layers stack, so what the eye sees at any distance is whatever the layers reaching that far have
+/// put down between them — and it is *that* running total which has to be smooth, not the
+/// individual fades.
+///
+/// So the layers are chosen from the total rather than the other way round: the total runs from
+/// [`OUTLINE_INNER_ALPHA`] at the case down to its twelfth part at the stroke's edge, in equal
+/// steps, and each layer carries the alpha that takes the total there from what the layers inside it
+/// already put down. Equal steps of a total is a step of about seven per cent of the accent per
+/// layer; the four layers this used to be stepped by a fifth each, which is what the rings were.
+pub(crate) const fn outline_layers() -> [OutlineLayer; OUTLINE_LAYERS_COUNT] {
+    let mut layers = [OutlineLayer { of: 0.0, fade: 0.0 }; OUTLINE_LAYERS_COUNT];
+    let mut inside = 0.0;
+    let mut index = 0;
+    while index < OUTLINE_LAYERS_COUNT {
+        // The first layer reaches the whole stroke and the last only its own twelfth of it, so the
+        // shells nest from the edge inwards.
+        let of = 1.0 - index as f32 / OUTLINE_LAYERS_COUNT as f32;
+        // Where the running total should be by the time this layer has been laid over the ones
+        // inside it: equal steps from the edge in to the case.
+        let total = OUTLINE_INNER_ALPHA * (index + 1) as f32 / OUTLINE_LAYERS_COUNT as f32;
+        // And the alpha that gets it there from where it was.
+        layers[index] = OutlineLayer {
+            of,
+            fade: 1.0 - (1.0 - total) / (1.0 - inside),
+        };
+        inside = total;
+        index += 1;
+    }
+    layers
+}
+
+/// The layers the case's outline is drawn in, from its outer edge inwards. See [`outline_layers`].
+pub(crate) const OUTLINE_LAYERS: [OutlineLayer; OUTLINE_LAYERS_COUNT] = outline_layers();
 /// How far a text shadow's copies sit from the words they shadow, in pixels.
 pub(crate) const TEXT_SHADOW_PX: f32 = 1.1;
 /// How much of the shadow's ink each of the eight copies lays down.

@@ -1267,6 +1267,54 @@ fn every_layer_of_the_outline_is_lit_and_faded() {
     );
 }
 
+/// The glow's falloff is smooth: the ink steps by the same small amount at every layer.
+///
+/// Four layers with fades from 0.18 to 0.55 stepped the total by about a fifth of the accent each,
+/// and the stroke is a dozen pixels across where the details put a case — so each of those steps was
+/// a ring a few pixels wide. What this holds is the size of the steps: even ones, and small enough
+/// that a layer is a shade rather than a band.
+#[test]
+fn the_outline_falls_off_in_even_steps() {
+    let count = OUTLINE_LAYERS.len() as f32;
+    let mut previous = 0.0;
+    let mut steps = Vec::new();
+
+    // Sampled in the middle of each band, from the stroke's edge inwards: the total the layers
+    // reaching that far have put down between them, which piles up towards the case.
+    for band in (0..OUTLINE_LAYERS.len()).rev() {
+        let across = (2.0 * band as f32 + 1.0) / (2.0 * count);
+        let coverage = outline_coverage(across);
+        assert!(
+            coverage > previous,
+            "the total should only grow inwards, and {across:.3} of the way out it does not"
+        );
+        steps.push(coverage - previous);
+        previous = coverage;
+    }
+
+    // The whole pile, right at the case, and nothing beyond the widest layer.
+    assert!(
+        (previous - OUTLINE_INNER_ALPHA).abs() < 1e-4,
+        "the layers put down {previous:.3} of the accent at the case, not {OUTLINE_INNER_ALPHA}"
+    );
+    assert_eq!(
+        outline_coverage(1.0),
+        0.0,
+        "nothing reaches past the stroke"
+    );
+
+    let smallest = steps.iter().copied().fold(f32::MAX, f32::min);
+    let largest = steps.iter().copied().fold(0.0, f32::max);
+    assert!(
+        largest - smallest < 1e-4,
+        "the steps should be even: {smallest:.3} against {largest:.3}"
+    );
+    assert!(
+        largest < 0.1,
+        "the widest step is {largest:.3} of the accent, which is a ring rather than a shade"
+    );
+}
+
 #[test]
 fn the_outline_is_heaviest_at_the_case_and_faintest_at_its_edge() {
     // None of this makes the outline thicker than it was: the widest layer
