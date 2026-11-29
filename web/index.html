@@ -6,10 +6,18 @@
 <title>rust-coverflow — a 3D coverflow of console cases</title>
 <style>
   html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #04060f; }
-  /* The app's canvas, sized to the window: winit reads the canvas's own size and follows it, so
-     the CSS box is what decides how much of the browser the app gets. `100%` of a full-height body
-     rather than `100vh`, so a phone's address bar sliding away does not change the frame. */
-  #bevy { display: block; width: 100%; height: 100%; }
+  /* The app writes its window onto the canvas as an inline style when it starts — width, height and
+     the window's minimums — and an inline style outranks a stylesheet. Hence `!important`, minimums
+     included: with these winning, the canvas's box is the window's, and winit's ResizeObserver —
+     which reads the canvas's computed size and reports it back as the window's own — turns that
+     into an app the size of the browser rather than a 1280x720 box in the middle of it. */
+  #bevy {
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+  }
   /* Shown until the app has started; removed rather than hidden, so the canvas underneath is the
      only thing left on the page. Fixed, so it covers the canvas rather than sitting beside it. */
   #loading {
