@@ -798,7 +798,11 @@ mod tests {
             Some(VertexAttributeValues::Float32x2(uvs)) => uvs.clone(),
             other => panic!("unexpected uv data: {other:?}"),
         };
-        assert_eq!(uvs(&coloured), uvs(&plain), "the artwork's UVs must survive");
+        assert_eq!(
+            uvs(&coloured),
+            uvs(&plain),
+            "the artwork's UVs must survive"
+        );
 
         match coloured.attribute(Mesh::ATTRIBUTE_COLOR) {
             Some(VertexAttributeValues::Float32x4(colours)) => {
@@ -814,7 +818,10 @@ mod tests {
                 let lowest = colours.iter().map(|c| c[3]).fold(f32::MAX, f32::min);
                 let highest = colours.iter().map(|c| c[3]).fold(f32::MIN, f32::max);
                 assert!(lowest < 0.05, "the far end must fade out, got {lowest}");
-                assert!(highest > 0.75, "the near end must nearly show, got {highest}");
+                assert!(
+                    highest > 0.75,
+                    "the near end must nearly show, got {highest}"
+                );
             }
             other => panic!("unexpected colour data: {other:?}"),
         }

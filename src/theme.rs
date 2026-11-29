@@ -372,6 +372,20 @@ pub(crate) const DETAIL_EDGE: f32 = 0.03;
 /// Squarely facing the viewer, less a little: the spine is on the case's left, and
 /// this is the angle that shows a sliver of it the way concept-art/3.png does.
 pub(crate) const DETAIL_YAW: f32 = 0.20;
+/// How far above the floor line the brought-forward case stands, in metres.
+///
+/// Zero ships: its foot is on the line the row's own cases stand on, so its reflection
+/// meets it. Lifting it is not a cheat — the reflection is the pose mirrored in the
+/// floor, so a case standing `lift` above the line and its image part by twice that,
+/// which is exactly what something held above a mirror looks like.
+pub(crate) const DETAIL_LIFT: f32 = 0.0;
+/// How much bigger the brought-forward case is than its pose asks for.
+///
+/// The pose already sizes the case to the frame — [`DETAIL_HEIGHT`] of the height,
+/// clamped by [`DETAIL_EDGE`] at the sides — and this is the one knob on top of that.
+/// It is the knob that ignores the frame: a case asked for twice this size is twice the
+/// size the frame would have given it, and may well reach past the edges.
+pub(crate) const DETAIL_SCALE: f32 = 1.0;
 
 /// The panel's own ink: the title and the description. The two values are the title
 /// card's, so the screen reads as the same interface rather than as a second one.

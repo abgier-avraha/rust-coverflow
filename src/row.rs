@@ -220,10 +220,7 @@ impl CoverRotation {
     /// reach for first, and having it lean the other way from the stick reads as
     /// the case fighting the hand rather than answering it.
     pub(crate) fn drag_by(&mut self, delta: Vec2) {
-        self.turn_by(
-            delta.x * DRAG_YAW_PER_PIXEL,
-            delta.y * DRAG_PITCH_PER_PIXEL,
-        );
+        self.turn_by(delta.x * DRAG_YAW_PER_PIXEL, delta.y * DRAG_PITCH_PER_PIXEL);
     }
 
     /// Turn by an angle, whatever the input: a drag arrives as pixels, a stick

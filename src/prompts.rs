@@ -41,12 +41,7 @@ pub(crate) enum InputDevice {
 /// which is the whole gesture. The other three are the mnemonics. None of them is a key
 /// the rest of the interface already uses — the arrows, A/D, Tab, Enter, Escape, F3,
 /// F4, F5 and F11 are all spoken for.
-pub(crate) const KEYS: [KeyCode; 4] = [
-    KeyCode::Space,
-    KeyCode::KeyI,
-    KeyCode::KeyS,
-    KeyCode::KeyF,
-];
+pub(crate) const KEYS: [KeyCode; 4] = [KeyCode::Space, KeyCode::KeyI, KeyCode::KeyS, KeyCode::KeyF];
 
 /// Which pad button presses each action, in the row's own order.
 ///

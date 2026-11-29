@@ -112,9 +112,16 @@ pub(crate) fn main() {
     // frame, and a missing resource would be a panic rather than an empty fade.
     .init_resource::<RowFade>()
     // The popups' numbers, starting at what `theme` ships, and which of them is
-    // open — F4 for the layout, F5 for the outline.
+    // open — F4 the brought-forward case, F5 the outline, F6 the row. `--popup <name>`
+    // opens one at startup, which is how a capture gets a picture of a panel.
     .init_resource::<Tuning>()
-    .init_resource::<Popups>()
+    .insert_resource(args.popup.as_deref().map_or_else(Popups::default, |name| {
+        let open = popup_by_name(name);
+        if open.is_none() {
+            warn!("no popup called {name:?}: expected detail, outline or layout");
+        }
+        Popups { open, row: 0 }
+    }))
     // Which device the action row's hotkey prompts are drawn for, starting on the
     // keyboard: that is what a window opens with.
     .init_resource::<InputDeviceState>()

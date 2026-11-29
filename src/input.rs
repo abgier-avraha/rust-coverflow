@@ -10,6 +10,7 @@ use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
 use crate::detail::*;
 use crate::hud::*;
 use crate::library::*;
+use crate::popup::*;
 use crate::row::*;
 use crate::theme::*;
 
@@ -93,9 +94,13 @@ pub(crate) fn wheel_steps(carried: &mut f32, delta: f32) -> i32 {
 
 /// Which way the scroll keys are being held: -1, 0 or 1. Both at once is
 /// nothing, rather than whichever happens to be tested first.
-pub(crate) fn held_key_direction(keys: &ButtonInput<KeyCode>) -> i32 {
-    let left = keys.pressed(KeyCode::ArrowLeft) || keys.pressed(KeyCode::KeyA);
-    let right = keys.pressed(KeyCode::ArrowRight) || keys.pressed(KeyCode::KeyD);
+///
+/// `arrows` is false while a popup is open, because the arrow keys are the popup's own:
+/// they walk its rows and move the value on the row they are on — see `popup_keys`. A
+/// and D still scroll the library, so the row does not have to be shut to be looked at.
+pub(crate) fn held_key_direction(keys: &ButtonInput<KeyCode>, arrows: bool) -> i32 {
+    let left = keys.pressed(KeyCode::KeyA) || (arrows && keys.pressed(KeyCode::ArrowLeft));
+    let right = keys.pressed(KeyCode::KeyD) || (arrows && keys.pressed(KeyCode::ArrowRight));
     match (left, right) {
         (true, false) => -1,
         (false, true) => 1,
@@ -112,21 +117,33 @@ pub(crate) fn scroll_input(
     mut repeat: ResMut<ScrollRepeat>,
     mut carried: Local<f32>,
     console: Res<CurrentConsole>,
+    popups: Res<Popups>,
     mut selection: ResMut<Selection>,
 ) {
     // This keeps working while the details are open: stepping moves the selection, and
     // the detail view answers that with its swipe — see `track_detail_slide`.
     let mut delta: i32 = 0;
 
+    // While a popup is open the arrow keys are its own — see `popup_keys` — because they
+    // are also the keys that move the value on the row they are on, and a knob that
+    // scrolled the library behind the panel as it turned would be unusable. A and D, the
+    // wheel and a pad all still scroll, because a popup of knobs is something you tune
+    // while looking at the thing being tuned.
+    let arrows = popups.open.is_none();
+
     // A tap moves exactly one case, on the frame it is pressed, rather than
     // waiting out the repeat's delay.
-    if keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::KeyD) {
+    if arrows && keys.just_pressed(KeyCode::ArrowRight) {
         delta += 1;
     }
-    if keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA) {
+    if arrows && keys.just_pressed(KeyCode::ArrowLeft) {
         delta -= 1;
     }
-    delta += held_scroll_steps(&mut repeat, held_key_direction(&keys), time.delta_secs());
+    delta += held_scroll_steps(
+        &mut repeat,
+        held_key_direction(&keys, arrows),
+        time.delta_secs(),
+    );
 
     // The wheel scrolls the library too: up goes back through it, which is what
     // a wheel up does in every list anyone has ever used.

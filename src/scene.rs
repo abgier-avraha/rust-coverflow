@@ -295,7 +295,6 @@ pub(crate) fn spawn_library(
     inks
 }
 
-
 /// Move to another console: take the old row away, build the new one, and start
 /// its transition.
 pub(crate) fn switch_console(
@@ -363,7 +362,6 @@ pub(crate) fn switch_console(
     );
     row.console = console.0;
 }
-
 
 /// The platform badge, top-left: the console's own artwork, or its name where a
 /// console has none. No panel behind it: the interface in concept-art/1.png sits
@@ -576,7 +574,6 @@ pub(crate) fn setup(
     // `scripts/measure_concept.py`: the reflection in concept-art/1.png comes out
     // at about 0.58 of the case's brightness, which is where the 0.42 came from.
 
-
     // Camera low and fairly close, with bloom to make the glow bleed and a
     // shallow depth of field so the cases either side of the selection fall
     // slightly out of focus.
@@ -788,12 +785,8 @@ pub(crate) fn setup(
                                     ..default()
                                 },
                                 Node {
-                                    width: Val::Px(
-                                        prompt_size(InputDevice::default(), index).x,
-                                    ),
-                                    height: Val::Px(
-                                        prompt_size(InputDevice::default(), index).y,
-                                    ),
+                                    width: Val::Px(prompt_size(InputDevice::default(), index).x),
+                                    height: Val::Px(prompt_size(InputDevice::default(), index).y),
                                     ..default()
                                 },
                                 ActionPrompt(index),
@@ -810,7 +803,8 @@ pub(crate) fn setup(
                                 ..default()
                             })
                             .with_children(|icon_box| {
-                                let shadow = SCRIM_INK.with_alpha(SCRIM_INK.alpha * TEXT_SHADOW_ALPHA);
+                                let shadow =
+                                    SCRIM_INK.with_alpha(SCRIM_INK.alpha * TEXT_SHADOW_ALPHA);
                                 for (ox, oy) in TEXT_SHADOW_OFFSETS {
                                     icon_box.spawn((
                                         ImageNode {
@@ -820,12 +814,8 @@ pub(crate) fn setup(
                                         },
                                         Node {
                                             position_type: PositionType::Absolute,
-                                            left: Val::Px(
-                                                ICON_OUTLINE_PX + ox * TEXT_SHADOW_PX,
-                                            ),
-                                            top: Val::Px(
-                                                ICON_OUTLINE_PX + oy * TEXT_SHADOW_PX,
-                                            ),
+                                            left: Val::Px(ICON_OUTLINE_PX + ox * TEXT_SHADOW_PX),
+                                            top: Val::Px(ICON_OUTLINE_PX + oy * TEXT_SHADOW_PX),
                                             width: Val::Px(ICON_SIZE),
                                             height: Val::Px(ICON_SIZE),
                                             ..default()
@@ -863,7 +853,8 @@ pub(crate) fn setup(
                             // text runs a little past its own box reads better than
                             // one twice the height of its neighbours.
                             item.spawn(Node::default()).with_children(|words| {
-                                let shadow = SCRIM_INK.with_alpha(SCRIM_INK.alpha * TEXT_SHADOW_ALPHA);
+                                let shadow =
+                                    SCRIM_INK.with_alpha(SCRIM_INK.alpha * TEXT_SHADOW_ALPHA);
                                 for (ox, oy) in TEXT_SHADOW_OFFSETS {
                                     words.spawn((
                                         Text::new(*label),
@@ -927,5 +918,3 @@ pub(crate) fn setup(
         DebugOverlay,
     ));
 }
-
-

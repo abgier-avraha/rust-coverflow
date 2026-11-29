@@ -12,7 +12,7 @@ pub(crate) const USAGE: &str = "\
 rust-coverflow - GameCube case coverflow prototype
 
 USAGE:
-    rust-coverflow [--assets <dir>] [--capture [seconds]] [--help]
+    rust-coverflow [--assets <dir>] [--capture [seconds]] [--popup <name>] [--help]
 
 OPTIONS:
     --assets <dir>       Assets root: the directory holding `assets/`, or the
@@ -21,6 +21,10 @@ OPTIONS:
                          then CARGO_MANIFEST_DIR.
     --capture [seconds]  Save a frame to shot.png after N seconds (default 4)
                          and print the frame rate once a second.
+    --popup <name>       Open one of the tuning popups at startup, as if its
+                         function key had been pressed: `detail` (F4), `outline`
+                         (F5) or `layout` (F6). For captures, which have nobody
+                         at the keyboard to press it.
     -h, --help           Show this message.
 
 CONTROLS:
@@ -32,6 +36,8 @@ CONTROLS:
     Right stick          Turn the selected case, the same way and to the same
                          limits as the drag.
     F3                   Toggle the debug overlay.
+    F4 / F5 / F6         Toggle the popups: the brought-forward case's pose, the
+                         outline, and the row's layout.
 ";
 
 /// Command-line options.
@@ -41,6 +47,8 @@ pub(crate) struct Args {
     pub(crate) assets: Option<PathBuf>,
     /// Seconds to wait before writing `shot.png`.
     pub(crate) capture: Option<f32>,
+    /// The name of a tuning popup to open at startup. See `popup::popup_by_name`.
+    pub(crate) popup: Option<String>,
 }
 
 impl Args {
@@ -58,6 +66,7 @@ impl Args {
                             .unwrap_or(4.0),
                     );
                 }
+                "--popup" => args.popup = argv.next(),
                 "-h" | "--help" => {
                     println!("{USAGE}");
                     std::process::exit(0);

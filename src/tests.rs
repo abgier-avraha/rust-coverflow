@@ -4,8 +4,8 @@
 //! see everything: splitting the code up is about reading it, not hiding it.
 
 use bevy::prelude::*;
-use bevy::render::mesh::{Indices, VertexAttributeValues};
 use bevy::render::alpha::AlphaMode;
+use bevy::render::mesh::{Indices, VertexAttributeValues};
 use bevy::render::render_resource::Face;
 use std::f32::consts::{PI, TAU};
 use std::path::{Path, PathBuf};
@@ -19,6 +19,7 @@ use crate::hud::*;
 use crate::input::*;
 use crate::library::*;
 use crate::outline::*;
+use crate::popup::*;
 use crate::prompts::*;
 use crate::row::*;
 use crate::theme::*;
@@ -109,6 +110,7 @@ fn parses_the_command_line() {
         Args {
             assets: None,
             capture: Some(4.0),
+            popup: None,
         }
     );
     assert_eq!(
@@ -116,10 +118,41 @@ fn parses_the_command_line() {
         Args {
             assets: None,
             capture: Some(2.5),
+            popup: None,
         }
     );
     // Unknown flags are ignored rather than fatal.
     assert_eq!(Args::parse(["--nonsense".to_string()]), Args::default());
+}
+
+/// `--popup <name>` opens a panel at startup: a capture has nobody at the keyboard to
+/// press a function key, and a picture of the overlay is most of what a capture is for.
+#[test]
+fn the_popup_flag_names_a_panel() {
+    assert_eq!(
+        Args::parse(["--popup".to_string(), "detail".to_string()]).popup,
+        Some("detail".to_string())
+    );
+
+    assert_eq!(popup_by_name("detail"), Some(Popup::Detail));
+    assert_eq!(popup_by_name("outline"), Some(Popup::Outline));
+    assert_eq!(popup_by_name("layout"), Some(Popup::Layout));
+    assert_eq!(popup_by_name("DETAIL"), Some(Popup::Detail), "any case");
+    assert_eq!(popup_by_name("nonsense"), None);
+
+    // The names are the ones the panels wear in their own titles, so a name that opens a
+    // panel is a name that can be read off the panel.
+    for (name, popup) in [
+        ("detail", Popup::Detail),
+        ("outline", Popup::Outline),
+        ("layout", Popup::Layout),
+    ] {
+        assert!(
+            popup.title().to_ascii_lowercase().starts_with(name),
+            "{} does not start with {name}",
+            popup.title()
+        );
+    }
 }
 
 #[test]
@@ -165,8 +198,10 @@ fn a_sleeve_is_loaded_from_the_games_own_folder() {
         sleeve_asset(&CONSOLES[0], &GAMES[0]),
         "textures/gamecube/star-fox-adventures/wrap.jpg"
     );
-    assert!(sleeve_uv_path(Path::new("/tmp/root"), &CONSOLES[0], &GAMES[3])
-        .ends_with("assets/textures/gamecube/donkey-konga-2/wrap.uv"));
+    assert!(
+        sleeve_uv_path(Path::new("/tmp/root"), &CONSOLES[0], &GAMES[3])
+            .ends_with("assets/textures/gamecube/donkey-konga-2/wrap.uv")
+    );
 }
 
 #[test]
@@ -373,7 +408,10 @@ fn the_wave_shader_is_where_the_material_says_it_is() {
         "the fragment entry point takes the mesh's own vertex output"
     );
     assert!(source.contains("fn fragment("), "no fragment entry point");
-    assert!(source.contains("globals.time"), "the wave would stand still");
+    assert!(
+        source.contains("globals.time"),
+        "the wave would stand still"
+    );
 }
 
 #[test]
@@ -539,7 +577,10 @@ fn every_face_of_a_case_is_wound_outward() {
     let mut meshes = Assets::<Mesh>::default();
     let case = CaseMeshes::build(&mut meshes, &[WrapUv::FALLBACK]);
 
-    for (name, handles) in [("shell", vec![case.shell.clone()]), ("art", case.art.clone())] {
+    for (name, handles) in [
+        ("shell", vec![case.shell.clone()]),
+        ("art", case.art.clone()),
+    ] {
         for handle in handles {
             let mesh = meshes.get(&handle).expect("a case mesh");
             let points = positions(mesh);
@@ -668,7 +709,11 @@ fn every_platform_logo_is_drawn_in_a_box_of_its_own_shape() {
             continue;
         };
         let file = root.join(path);
-        assert!(file.is_file(), "{}'s badge is missing: {path}", console.name);
+        assert!(
+            file.is_file(),
+            "{}'s badge is missing: {path}",
+            console.name
+        );
 
         let bytes = std::fs::read(&file).expect("the badge should be readable");
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "{path} is not a PNG");
@@ -1340,7 +1385,10 @@ fn the_detail_animation_eases_at_both_ends() {
     let first = ease(0.1) - ease(0.0);
     let middle = ease(0.55) - ease(0.45);
     let last = ease(1.0) - ease(0.9);
-    assert!(first < middle, "the move should start slowly: {first} vs {middle}");
+    assert!(
+        first < middle,
+        "the move should start slowly: {first} vs {middle}"
+    );
     assert!(last < middle, "and end slowly: {last} vs {middle}");
 
     // Clamped, so a long frame cannot overshoot the ends.
@@ -1417,7 +1465,10 @@ fn a_click_picks_the_frontmost_case_under_it() {
         Some(3)
     );
     // And off both, the background: a click there belongs to nothing.
-    assert_eq!(case_at_cursor(Vec2::new(600.0, 500.0), &[behind, front]), None);
+    assert_eq!(
+        case_at_cursor(Vec2::new(600.0, 500.0), &[behind, front]),
+        None
+    );
     assert_eq!(case_at_cursor(Vec2::new(0.0, 0.0), &[]), None);
 }
 
@@ -1568,3 +1619,265 @@ fn the_detail_view_opens_turns_and_shuts() {
     assert_eq!(detail.phase, DetailPhase::Open);
 }
 
+/// The F4 overlay starts where the app ships: its numbers are `theme`'s own, so a knob
+/// left alone leaves the case exactly where the pose puts it.
+#[test]
+fn the_detail_overlay_starts_at_the_shipped_pose() {
+    let spec = CONSOLES[0].case;
+    let tuning = Tuning::default();
+
+    for (name, mine, shipped) in [
+        ("centre", tuning.detail_centre, DETAIL_CENTRE),
+        ("lift", tuning.detail_lift, DETAIL_LIFT),
+        ("distance", tuning.detail_distance, DETAIL_DISTANCE),
+        ("height", tuning.detail_height, DETAIL_HEIGHT),
+        ("scale", tuning.detail_scale, DETAIL_SCALE),
+        ("yaw", tuning.detail_yaw, DETAIL_YAW),
+        ("edge", tuning.detail_edge, DETAIL_EDGE),
+    ] {
+        assert!(
+            (mine - shipped).abs() < 1e-9,
+            "the popup's {name} starts at {mine}, and theme ships {shipped}"
+        );
+    }
+
+    for aspect in [16.0 / 9.0, 4.0 / 3.0, 0.5] {
+        let (shipped, shipped_rotation, shipped_scale) = detail_pose(aspect, spec);
+        let (tuned, tuned_rotation, tuned_scale) = detail_pose_in(aspect, spec, &tuning);
+        assert!(
+            shipped.abs_diff_eq(tuned, 1e-6) && shipped_scale.abs_diff_eq(tuned_scale, 1e-6),
+            "at aspect {aspect} the defaults moved the case: {shipped:?} vs {tuned:?}"
+        );
+        assert!(shipped_rotation.abs_diff_eq(tuned_rotation, 1e-6));
+        // A swipe is measured against the same frame the pose is, at the same distance.
+        assert!(
+            (detail_visible_width(aspect) - detail_visible_width_in(aspect, &tuning)).abs() < 1e-6,
+            "the frame at aspect {aspect} disagrees with the pose's own"
+        );
+    }
+}
+
+/// Opening the F4 overlay brings the case forward with it, and the row's own popups do not.
+#[test]
+fn the_detail_overlay_brings_the_case_forward() {
+    let mut popups = Popups::default();
+    let mut detail = DetailView::default();
+    assert!(
+        !overlay_opens_the_view(&popups, &detail),
+        "nothing open, so nothing to do"
+    );
+
+    popups.open = Some(Popup::Layout);
+    assert!(
+        !overlay_opens_the_view(&popups, &detail),
+        "the row's knobs are not the case's"
+    );
+    popups.open = Some(Popup::Detail);
+    assert!(overlay_opens_the_view(&popups, &detail));
+
+    detail.open();
+    assert!(
+        !overlay_opens_the_view(&popups, &detail),
+        "it is forward already"
+    );
+}
+
+/// The overlay's knobs move the brought-forward case, and move it the way their names say.
+#[test]
+fn the_detail_overlay_moves_the_case() {
+    let spec = CONSOLES[0].case;
+    let wide = 16.0 / 9.0;
+    let shipped = detail_pose(wide, spec);
+    // One knob, one step, and the pose that comes out of it.
+    let nudged = |aspect: f32, row: usize| {
+        let mut tuning = Tuning::default();
+        tuning.nudge(Popup::Detail, row, 1.0);
+        detail_pose_in(aspect, spec, &tuning)
+    };
+
+    // Across the frame.
+    assert!(
+        nudged(wide, 0).0.x > shipped.0.x,
+        "centre should move it right"
+    );
+
+    // Up off the floor line, and nothing else about it changes.
+    let raised = nudged(wide, 1);
+    assert!(raised.0.y > shipped.0.y, "lift should raise it");
+    assert!(
+        (raised.0.x - shipped.0.x).abs() < 1e-6 && (raised.0.z - shipped.0.z).abs() < 1e-6,
+        "and should move it in no other direction"
+    );
+
+    // Back from the camera — and bigger in metres, because the pose keeps the same share
+    // of the frame however far away it stands. That is what makes the two knobs
+    // independent: distance moves the case without changing how much of the frame it
+    // fills.
+    let back = nudged(wide, 2);
+    assert!(back.0.z < shipped.0.z, "distance should move it back");
+    assert!(
+        back.2.x > shipped.2.x,
+        "and the pose grows to keep its share"
+    );
+
+    // Bigger, two ways. Height asks for more of the frame — taken in a frame wide enough
+    // that the height is what limits the case — and scale multiplies what was asked for.
+    assert!(
+        nudged(4.0, 3).2.x > detail_pose(4.0, spec).2.x,
+        "height should make it bigger"
+    );
+    let doubled = Tuning {
+        detail_scale: 2.0,
+        ..Tuning::default()
+    };
+    assert!(
+        (detail_pose_in(wide, spec, &doubled).2.x - shipped.2.x * 2.0).abs() < 1e-4,
+        "scale is the knob that multiplies the pose's own size"
+    );
+
+    // Turned.
+    assert!(
+        !nudged(wide, 5).1.abs_diff_eq(shipped.1, 1e-6),
+        "yaw should turn it"
+    );
+
+    // And edge is the clamp the left margin puts on it: in a frame narrow enough for that
+    // to be what limits the case, less margin leaves room for a bigger one.
+    let narrow = 0.5;
+    let mut roomier = Tuning::default();
+    roomier.nudge(Popup::Detail, 6, -1.0);
+    assert!(roomier.detail_edge < DETAIL_EDGE, "less of a margin");
+    assert!(
+        detail_pose_in(narrow, spec, &roomier).2.x > detail_pose(narrow, spec).2.x,
+        "a smaller margin should leave room for a bigger case"
+    );
+}
+
+/// Every row the arrows can walk moves a number, and there are as many rows as the pose has
+/// numbers: a row that moved nothing would be a knob that looks broken.
+#[test]
+fn every_detail_overlay_row_moves_a_number() {
+    let rows = Tuning::default().rows(Popup::Detail).len();
+    assert_eq!(rows, 7, "the pose has seven numbers, and each is a row");
+
+    for row in 0..rows {
+        let mut tuning = Tuning::default();
+        tuning.nudge(Popup::Detail, row, 1.0);
+        assert_ne!(
+            tuning.rust_snippet(),
+            Tuning::default().rust_snippet(),
+            "row {row} moved nothing"
+        );
+    }
+}
+
+/// Lifting the case takes its reflection with it, and the two part by twice the lift: the
+/// reflection is the pose mirrored in the floor, which is what something held above a
+/// mirror looks like.
+#[test]
+fn a_lifted_case_and_its_reflection_part_by_twice_the_lift() {
+    let spec = CONSOLES[0].case;
+    let aspect = 16.0 / 9.0;
+    let mut tuning = Tuning::default();
+    tuning.nudge(Popup::Detail, 1, 4.0); // four steps up
+    assert!(tuning.detail_lift > 0.0, "the knob should have lifted it");
+
+    let (shipped, rotation, scale) = detail_pose(aspect, spec);
+    let (raised, _, _) = detail_pose_in(aspect, spec, &tuning);
+    let (shipped_mirror, _, _) = reflect_in_floor((shipped, rotation, scale), FLOOR_Y);
+    let (raised_mirror, _, _) = reflect_in_floor((raised, rotation, scale), FLOOR_Y);
+
+    // The case rises by the lift, and its image falls by it...
+    let lift = tuning.detail_lift;
+    assert!(
+        (raised.y - shipped.y - lift).abs() < 1e-4,
+        "the case rose by {}, not {lift}",
+        raised.y - shipped.y
+    );
+    assert!((shipped_mirror.y - raised_mirror.y - lift).abs() < 1e-4);
+    // ...so the gap between them opens by twice that.
+    let parted = (raised.y - raised_mirror.y) - (shipped.y - shipped_mirror.y);
+    assert!(
+        (parted - 2.0 * lift).abs() < 1e-4,
+        "they parted by {parted}, not {}",
+        2.0 * lift
+    );
+}
+
+/// Copy carries the pose: the numbers come back as the constants they came from, ready to
+/// paste into `theme.rs`.
+#[test]
+fn the_copied_config_carries_the_detail_pose() {
+    let config = Tuning::default().rust_snippet();
+    for (name, value) in [
+        ("DETAIL_CENTRE", DETAIL_CENTRE),
+        ("DETAIL_LIFT", DETAIL_LIFT),
+        ("DETAIL_DISTANCE", DETAIL_DISTANCE),
+        ("DETAIL_HEIGHT", DETAIL_HEIGHT),
+        ("DETAIL_SCALE", DETAIL_SCALE),
+        ("DETAIL_EDGE", DETAIL_EDGE),
+    ] {
+        let line = format!("{name}: f32 = {value:.2}");
+        assert!(
+            config.contains(&line),
+            "the config is missing `{line}`:\n{config}"
+        );
+    }
+    // Yaw to a thousandth, which is the step its own knob moves in.
+    assert!(config.contains(&format!("DETAIL_YAW: f32 = {DETAIL_YAW:.3}")));
+
+    // And what comes out is what is on screen, not the number it started at.
+    let mut tuning = Tuning::default();
+    tuning.nudge(Popup::Detail, 0, 5.0);
+    assert!(tuning
+        .rust_snippet()
+        .contains(&format!("DETAIL_CENTRE: f32 = {:.2}", tuning.detail_centre)));
+}
+
+/// The three popups have a key each, and nothing else opens one.
+#[test]
+fn the_popup_keys_are_distinct() {
+    assert_eq!(popup_for_key(KeyCode::F4), Some(Popup::Detail));
+    assert_eq!(popup_for_key(KeyCode::F5), Some(Popup::Outline));
+    assert_eq!(popup_for_key(KeyCode::F6), Some(Popup::Layout));
+    assert_eq!(popup_for_key(KeyCode::F3), None, "F3 is the readout");
+    assert_eq!(
+        popup_for_key(KeyCode::Escape),
+        None,
+        "Escape only closes them"
+    );
+}
+
+/// The case's overlay sits clear of the case: pinned to the right, where the details panel
+/// is, rather than across the artwork it is being used to look at.
+#[test]
+fn the_detail_overlay_sits_clear_of_the_case() {
+    // The panels' own numbers, and a window the size of the one the captures are taken in.
+    let frame = 1280.0;
+    let (width, _) = match Popup::Detail.panel_node().width {
+        Val::Px(px) => (px, ()),
+        other => panic!("the panel should have a width in pixels, got {other:?}"),
+    };
+    assert!(
+        matches!(Popup::Detail.panel_node().right, Val::Px(_)),
+        "the case's panel hangs off the right edge"
+    );
+    assert!(
+        matches!(Popup::Layout.panel_node().left, Val::Px(_)),
+        "the row's panel stays on the left, where it was"
+    );
+
+    // How far the brought-forward case reaches, as a fraction of the frame, at the aspect
+    // the captures are taken in.
+    let aspect = 16.0 / 9.0;
+    let (_, _, scale) = detail_pose(aspect, CONSOLES[0].case);
+    let case_right =
+        (DETAIL_CENTRE + 0.5 * scale.x * CASE_W / detail_visible_width(aspect)) * frame;
+    let panel_left = frame - HUD_MARGIN - width;
+
+    assert!(
+        panel_left > case_right,
+        "the panel starts at {panel_left} and the case reaches {case_right}: the knobs would \
+         be moving something the panel is covering"
+    );
+}

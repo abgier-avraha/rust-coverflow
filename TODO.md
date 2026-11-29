@@ -224,6 +224,26 @@ keep their order — this is the thing that makes them worth doing.
       the selection: it exists only as an animation. A second step while a swipe is
       running replaces it rather than queueing — the game that was arriving becomes the
       one leaving — which is what makes walking quickly through the library continuous.
+- [ ] **(S)** The brought-forward case is taller than the frame at 16:9.
+      A capture with the F4 overlay (`--popup detail --capture 5`) shows the sleeve's top
+      cut off: the floor line lands at about 65% of the frame's height, and a case standing
+      on it asked for `DETAIL_HEIGHT` of the frame — 0.76 — reaches above the top edge. The
+      pose should keep what it can: either give up the height it cannot have, or bring the
+      floor line down. Worth a capture at a second aspect ratio first — a 4:3 window has
+      more room above the line, so this may be a 16:9 shape only.
+- [x] **(M)** An overlay for the brought-forward case, and a copy button for it.
+      `F4` opens a panel of live knobs for the artwork that is forward — where it stands
+      across the frame and above the floor line, how far in front of the camera it is,
+      how much of the frame's height it fills, a size multiplier, its turn and the margin
+      it keeps from the left edge — every one of them moving the case as it is nudged.
+      Opening the overlay brings the case forward, because the knobs are for it; while it
+      is open it has the arrows (`A`/`D` still scroll) and the pointer. Done as
+      `Popup::Detail` in the popups' own family: `detail_pose_in` and
+      `detail_visible_width_in` take the numbers from `Tuning`, and `detail_pose` is those
+      at the shipped values, so the tests that pin the arrangement down are still testing
+      what the app is built with. **Copy** hands the pose back as the `DETAIL_*` constants
+      they came from, ready to paste into `theme.rs`.
+      The layout popup moved to `F6` to give `F4` to this: `F5` is still the outline.
 - [x] **(S)** A click brings a game forward; a drag turns the case.
       The two share the left button, so they have to be told apart: the press is
       remembered where it happened and the release compared with it, and only a release

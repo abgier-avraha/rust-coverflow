@@ -2,11 +2,11 @@
 //!
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
-use bevy::prelude::*;
 use bevy::pbr::{
     Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin, NotShadowCaster,
     NotShadowReceiver,
 };
+use bevy::prelude::*;
 use bevy::reflect::TypePath;
 use bevy::render::mesh::MeshVertexBufferLayoutRef;
 use bevy::render::render_resource::{

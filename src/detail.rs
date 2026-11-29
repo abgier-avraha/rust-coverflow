@@ -14,6 +14,7 @@ use std::f32::consts::TAU;
 use crate::gamecube::*;
 use crate::hud::*;
 use crate::library::*;
+use crate::popup::*;
 use crate::prompts::*;
 use crate::row::*;
 use crate::theme::*;
@@ -144,8 +145,21 @@ pub(crate) fn ease(t: f32) -> f32 {
 ///
 /// What the detail pose and a swipe's travel are both measured against: the same
 /// fraction of the frame whatever shape the window is. Pure.
+///
+/// The app lays the case out through [`detail_visible_width_in`], because the distance
+/// comes from the popup; this is that at the shipped values, and it is what the tests
+/// hold the arrangement with.
+#[allow(dead_code)]
 pub(crate) fn detail_visible_width(aspect: f32) -> f32 {
-    2.0 * DETAIL_DISTANCE * (CAMERA_FOV * 0.5).tan() * aspect.max(0.05)
+    detail_visible_width_in(aspect, &Tuning::default())
+}
+
+/// The same, at the distance the debug popup asks for rather than the one that ships.
+/// `detail_visible_width` is this at the shipped values, so what the tests hold is what
+/// the app is built with — and a swipe's travel and the pose it belongs to are measured
+/// against the same frame.
+pub(crate) fn detail_visible_width_in(aspect: f32, tuning: &Tuning) -> f32 {
+    2.0 * tuning.detail_distance * (CAMERA_FOV * 0.5).tan() * aspect.max(0.05)
 }
 
 /// Where the selected case stands and how big it is while the details are open:
@@ -156,25 +170,39 @@ pub(crate) fn detail_visible_width(aspect: f32) -> f32 {
 /// aspect ratio: the height is what it would like to be and the width is what it may
 /// be, and the smaller wins, so a narrow frame shrinks the case rather than pushing it
 /// off the side.
+/// The same wrapper for the pose: what the app ships, which is what the tests pin the
+/// brought-forward case down with. The app itself goes through [`detail_pose_in`].
+#[allow(dead_code)]
 pub(crate) fn detail_pose(aspect: f32, spec: CaseSpec) -> (Vec3, Quat, Vec3) {
-    let visible_width = detail_visible_width(aspect);
+    detail_pose_in(aspect, spec, &Tuning::default())
+}
+
+/// The same, with the numbers taken from the debug popup rather than from
+/// [`crate::theme`]. `detail_pose` is this at the shipped values, so the tests that pin
+/// the brought-forward case down are testing what the app is built with.
+pub(crate) fn detail_pose_in(aspect: f32, spec: CaseSpec, tuning: &Tuning) -> (Vec3, Quat, Vec3) {
+    let visible_width = detail_visible_width_in(aspect, tuning);
     let visible_height = visible_width / aspect.max(0.05);
 
-    let size = (DETAIL_HEIGHT * visible_height / CASE_H)
-        .min(2.0 * (DETAIL_CENTRE - DETAIL_EDGE) * visible_width / CASE_W);
+    let size = (tuning.detail_height * visible_height / CASE_H)
+        .min(2.0 * (tuning.detail_centre - tuning.detail_edge) * visible_width / CASE_W);
+    // The last say on how big it is, and the only one that ignores the frame: what the
+    // pose asked for, multiplied.
+    let size = size * tuning.detail_scale;
 
-    // Standing on the floor line the row's own cases stand on, so its reflection
-    // still meets its foot: only X and Z move, and only the size changes.
-    let foot = FLOOR_Y + 0.015;
+    // Standing on the floor line the row's own cases stand on, so its reflection still
+    // meets its foot: only X and Z move, and only the size changes — unless the lift knob
+    // has been moved, which floats the case and takes its reflection with it.
+    let foot = FLOOR_Y + 0.015 + tuning.detail_lift;
     let translation = Vec3::new(
-        (DETAIL_CENTRE - 0.5) * visible_width,
+        (tuning.detail_centre - 0.5) * visible_width,
         foot + 0.5 * spec.height * size,
-        CAMERA_Z - DETAIL_DISTANCE,
+        CAMERA_Z - tuning.detail_distance,
     );
 
     (
         translation,
-        Quat::from_rotation_y(DETAIL_YAW),
+        Quat::from_rotation_y(tuning.detail_yaw),
         Vec3::splat(size) * spec.scale(),
     )
 }
@@ -301,6 +329,18 @@ pub(crate) fn released_in_place(pressed: Option<Vec2>, released: Option<Vec2>) -
     }
 }
 
+/// Whether opening a popup should bring the case forward with it.
+///
+/// The F4 overlay is a set of knobs for the brought-forward case, so opening it brings the
+/// case forward: a knob that moves something nobody can see reads as a broken knob. The
+/// row's own popups do no such thing — the row is laid out whether or not the details are
+/// open, and it is not what they are about.
+///
+/// Pure, so the rule can be held by a test without a popup or a view.
+pub(crate) fn overlay_opens_the_view(popups: &Popups, detail: &DetailView) -> bool {
+    popups.open == Some(Popup::Detail) && !detail.is_open()
+}
+
 /// The click that picks a case, and the keys that open and shut the view.
 ///
 /// A click anywhere on a case brings that game forward: the row shifts it to the middle
@@ -309,6 +349,10 @@ pub(crate) fn released_in_place(pressed: Option<Vec2>, released: Option<Vec2>) -
 /// up, and plays it once the details are open — the same key, doing the same job on the
 /// far side of the transition, which is what makes it learnable. Escape, the right
 /// button or a pad's east button shuts the view.
+///
+/// While a popup is open this stands down altogether: the F4 overlay is for the case that
+/// is forward, so it hands it the keyboard and the pointer rather than fighting it for
+/// them.
 pub(crate) fn detail_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -318,6 +362,7 @@ pub(crate) fn detail_input(
     console: Res<CurrentConsole>,
     switching: Res<ConsoleSwitch>,
     pointer: Res<PointerOn>,
+    popups: Res<Popups>,
     mut detail: ResMut<DetailView>,
     mut selection: ResMut<Selection>,
     mut play: ResMut<PlayFlash>,
@@ -325,6 +370,22 @@ pub(crate) fn detail_input(
     mut pressed_at: Local<Option<Vec2>>,
 ) {
     let pad = gamepads.iter().next();
+
+    // The F4 overlay is a set of knobs for the brought-forward case, so opening it brings
+    // the case forward: see `overlay_opens_the_view`.
+    if overlay_opens_the_view(&popups, &detail) && !switching.moving() {
+        detail.shown = selection.index;
+        detail.slide = DetailSlide::default();
+        detail.open();
+    }
+
+    // While a popup is open it has the keyboard and the pointer: Escape closes the popup
+    // rather than the view behind it, and a click on one of its buttons is a click on the
+    // button rather than a press of the case underneath.
+    if popups.open.is_some() {
+        return;
+    }
+
     let window = windows.get_single().ok();
     let cursor = window.and_then(|window| window.cursor_position());
 
@@ -362,9 +423,8 @@ pub(crate) fn detail_input(
             || keys.just_pressed(KeyCode::Enter)
             || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::South));
         let clicked_the_case = clicked_in_place
-            && window.is_some_and(|window| {
-                cursor.is_some_and(|cursor| cursor.x < window.width() * 0.5)
-            });
+            && window
+                .is_some_and(|window| cursor.is_some_and(|cursor| cursor.x < window.width() * 0.5));
         if confirm || clicked_the_case {
             let title = console
                 .console()
@@ -430,22 +490,18 @@ pub(crate) fn detail_input(
             .map(|(case, transform)| (case.index, transform.translation(), transform.scale())),
     );
 
-    match case_at_cursor(cursor, &found) {
-        // Any case the pointer lands on is brought forward. If it was not the one in
-        // the middle the row shifts it there on the way, so the click picks the game
-        // and opens it in one gesture rather than needing a second click on the case
-        // once it has arrived.
-        Some(index) => {
-            if index != selection.index {
-                selection.index = index;
-            }
-            if !switching.moving() {
-                detail.shown = index;
-                detail.slide = DetailSlide::default();
-                detail.open();
-            }
+    // Any case the pointer lands on is brought forward. If it was not the one in the
+    // middle the row shifts it there on the way, so the click picks the game and opens it
+    // in one gesture rather than needing a second click on the case once it has arrived.
+    if let Some(index) = case_at_cursor(cursor, &found) {
+        if index != selection.index {
+            selection.index = index;
         }
-        None => {}
+        if !switching.moving() {
+            detail.shown = index;
+            detail.slide = DetailSlide::default();
+            detail.open();
+        }
     }
 }
 
@@ -464,6 +520,7 @@ pub(crate) fn layout_detail_case(
     console: Res<CurrentConsole>,
     selection: Res<Selection>,
     cover: Res<CoverRotation>,
+    tuning: Res<Tuning>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut cases: Query<(&CaseItem, &RowPose, &mut Transform)>,
 ) {
@@ -475,7 +532,8 @@ pub(crate) fn layout_detail_case(
         return;
     };
     let aspect = window.width() / window.height().max(1.0);
-    let (translation, pose_rotation, scale) = detail_pose(aspect, console.console().case);
+    let (translation, pose_rotation, scale) =
+        detail_pose_in(aspect, console.console().case, &tuning);
     // Whatever the hand has done to it comes along: the case can be turned to read its
     // back while it is forward, exactly as it can in the row, and the drag and the stick
     // are not held back while the details are open.
@@ -492,7 +550,7 @@ pub(crate) fn layout_detail_case(
     let slide = detail.slide;
     let sliding = slide.leaving.is_some();
     let slide_eased = ease(slide.done);
-    let travel = DETAIL_SLIDE * detail_visible_width(aspect);
+    let travel = DETAIL_SLIDE * detail_visible_width_in(aspect, &tuning);
     let arriving_shift = if sliding {
         slide.way * travel * (1.0 - slide_eased)
     } else {
@@ -509,7 +567,11 @@ pub(crate) fn layout_detail_case(
         // A game on its way out is already standing where the details put it: it has
         // nowhere left to blend from, only somewhere to slide to.
         let blend = if departing { 1.0 } else { eased };
-        let shift = if departing { leaving_shift } else { arriving_shift };
+        let shift = if departing {
+            leaving_shift
+        } else {
+            arriving_shift
+        };
 
         let (to_translation, to_rotation, to_scale) = if case.reflection {
             reflect_in_floor((translation, rotation, scale), FLOOR_Y)
@@ -802,9 +864,8 @@ pub(crate) fn spawn_detail_panel(mut commands: Commands, asset_server: Res<Asset
                     // `update_prompts` keeps both up to date if a pad is picked up.
                     button.spawn((
                         ImageNode {
-                            image: asset_server.load(
-                                confirm_prompt(InputDevice::default()).unwrap_or_default(),
-                            ),
+                            image: asset_server
+                                .load(confirm_prompt(InputDevice::default()).unwrap_or_default()),
                             ..default()
                         },
                         Node {
@@ -836,7 +897,9 @@ pub(crate) fn fade_action_trim(
         image.color = PROMPT_INK.with_alpha(visible).into();
     }
     for mut rule in &mut rules {
-        rule.0 = SEPARATOR_INK.with_alpha(SEPARATOR_INK.alpha * visible).into();
+        rule.0 = SEPARATOR_INK
+            .with_alpha(SEPARATOR_INK.alpha * visible)
+            .into();
     }
 }
 

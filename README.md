@@ -615,7 +615,11 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | L1 / R1 | The same two on a pad: Bevy's `GamepadButton::LeftTrigger` and `RightTrigger` |
 | `F11` | Toggle borderless fullscreen |
 | `F3` | Toggle the debug overlay (hidden to begin with) |
+| `F4` | Toggle the overlay for the **brought-forward case** — where it stands and how big it is. Opening it brings the case forward if it was not already |
+| `F5` | Toggle the **outline** popup: the stroke round the selected case |
+| `F6` | Toggle the **layout** popup: the arc's step and radius, and the size of a case |
 | `--capture [secs]` | CLI flag: save a frame to `shot.png` (next to the exe) and print the frame rate once a second |
+| `--popup <name>` | CLI flag: open a tuning popup at startup — `detail`, `outline` or `layout` — so a capture can show one |
 | `--assets <dir>` | CLI flag: use a different assets root |
 | `--help` | CLI flag: print usage |
 
@@ -643,19 +647,69 @@ presentation to the display refresh rate. An FPS reading that settles at ~60
 (or 144, …) is therefore the cap working, not a performance ceiling. Switch to
 `PresentMode::AutoNoVsync` in `main.rs` for uncapped frames while profiling.
 
+## Tuning popups
+
+Three panels of live knobs, each opened by its own function key and closed by pressing
+that key again or by `Esc`. Up/down walk the rows; left/right (or `-`/`=`) move the number
+on the row they are on, and the `-`, `+` and **Copy** buttons do the same with the pointer.
+
+| Key | Popup | What it moves |
+| --- | --- | --- |
+| `F4` | `DETAIL CASE` | The brought-forward case: its centre across the frame, how far above the floor line it stands, how far forward it is, how much of the frame's height it fills, an extra size multiplier, its turn, and the margin it keeps from the frame's left edge |
+| `F5` | `OUTLINE` | The stroke round the selected case: its thickness, the accent's gain, the fade of each layer, and the two stroke widths that are baked in at startup |
+| `F6` | `LAYOUT` | The row: the size of a case, the step between cases, the arc's radius, and how far the selection comes forward |
+
+The `DETAIL CASE` panel sits on the right, below the counter, because the case fills the
+left half of the frame: a panel across its middle would be a panel across the thing the
+knobs are being used to look at. The other two sit at the top left, where the eye already
+reads the interface.
+
+While a popup is open it owns the arrow keys and the pointer: the arrows walk its rows
+rather than scrolling the library (`A`/`D`, the wheel and a pad still scroll), and a click
+on a button is a click on the button rather than on the case behind it. `F4` is the one
+that also brings the artwork forward as it opens — there is nothing to tune while the view
+is shut. Closing a popup leaves the numbers where they were, so the pose can be looked at
+with the panel out of the way and then carried on being tuned.
+
+**Copy** puts the numbers on the clipboard as the constants they came from, written as
+Rust so they can be pasted straight back:
+
+```rust
+pub(crate) const CASE_SCALE: f32 = 0.63;
+…
+pub(crate) const DETAIL_CENTRE: f32 = 0.25;
+pub(crate) const DETAIL_LIFT: f32 = 0.00;
+pub(crate) const DETAIL_DISTANCE: f32 = 3.40;
+pub(crate) const DETAIL_HEIGHT: f32 = 0.76;
+pub(crate) const DETAIL_SCALE: f32 = 1.00;
+pub(crate) const DETAIL_YAW: f32 = 0.200;
+pub(crate) const DETAIL_EDGE: f32 = 0.03;
+```
+
+Windows ships `clip.exe`, so the clipboard needs no crate; anywhere else — or if that
+fails — the config is written to `coverflow-config.txt` beside the executable, and the log
+carries it either way. Arriving at a pose worth keeping means: tune with `F4`, copy, paste
+the `DETAIL_*` lines over the ones in `theme.rs`, and the app is then built with those
+numbers — `detail_pose` and `detail_pose_in` are the same function at the shipped values
+and at the popup's, so nothing about the arrangement changes on the way in.
+
 ## Test / lint
 
 Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 48 tests: geometry, coverflow layout and how much of it fits,
+cargo test-host   # 74 tests: geometry, coverflow layout and how much of it fits,
                   #            how much of it the camera can see, the action row's
                   #            four states and its focus order, the scrim, the
                   #            icons, drag and stick maths, frame-rate
                   #            independence, asset lookup, the wave's shader, which
-                  #            family a pad is and that all twenty prompts exist
-cargo lint        # clippy against the Windows target, and it is expected to be clean
+                  #            family a pad is, that all twenty prompts exist, and
+                  #            the brought-forward pose's own knobs
+cargo lint        # clippy against the Windows target: clean of everything but the
+                  # systems with more than seven parameters, which Bevy's own
+                  # systems run into as soon as they need the window, the camera
+                  # and the input at once
 cargo fmt
 ```
 

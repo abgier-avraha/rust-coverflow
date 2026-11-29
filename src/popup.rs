@@ -1,9 +1,10 @@
-//! The debug popups: live knobs for the layout and the outline, and the config
-//! they add up to, ready to copy.
+//! The debug popups: live knobs for the row, the outline and the brought-forward case,
+//! and the config they add up to, ready to copy.
 //!
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
 use bevy::prelude::*;
+use std::f32::consts::PI;
 use std::path::PathBuf;
 
 use crate::theme::*;
@@ -15,25 +16,86 @@ pub(crate) enum Popup {
     Layout,
     /// The stroke round the selected case.
     Outline,
+    /// Where the brought-forward case stands and how big it is.
+    Detail,
 }
 
 impl Popup {
     pub(crate) fn title(self) -> &'static str {
         match self {
-            Self::Layout => "LAYOUT  (F4 to hide)",
+            Self::Layout => "LAYOUT  (F6 to hide)",
             Self::Outline => "OUTLINE  (F5 to hide)",
+            Self::Detail => "DETAIL CASE  (F4 to hide)",
         }
+    }
+
+    /// The panel's own box: the same for all three but for where it is pinned.
+    ///
+    /// The row's two sit at the top left, where the eye already reads the interface. The
+    /// brought-forward case's sits on the right, below the counter — because the case
+    /// fills the left half of the frame, and a panel across its middle would be a panel
+    /// across the very thing the knobs are being used to look at.
+    pub(crate) fn panel_node(self) -> Node {
+        let (left, right, top) = match self {
+            Self::Detail => (
+                Val::Auto,
+                Val::Px(HUD_MARGIN),
+                // Clear of the counter above it, which is a line of text at the margin.
+                Val::Px(HUD_MARGIN + 28.0),
+            ),
+            _ => (Val::Px(HUD_MARGIN), Val::Auto, Val::Px(HUD_MARGIN)),
+        };
+        Node {
+            position_type: PositionType::Absolute,
+            left,
+            right,
+            top,
+            width: Val::Px(340.0),
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::all(Val::Px(12.0)),
+            row_gap: Val::Px(4.0),
+            // Hidden until its key opens it.
+            display: Display::None,
+            ..default()
+        }
+    }
+}
+
+/// Which popup a function key opens, if any.
+///
+/// Pure, so the keys can be checked without a keyboard. F4 is the brought-forward case,
+/// which is the one that is looked at most while it is being got right; F5 is the
+/// outline and F6 the row.
+pub(crate) fn popup_for_key(key: KeyCode) -> Option<Popup> {
+    match key {
+        KeyCode::F4 => Some(Popup::Detail),
+        KeyCode::F5 => Some(Popup::Outline),
+        KeyCode::F6 => Some(Popup::Layout),
+        _ => None,
+    }
+}
+
+/// The same for a name, which is how `--popup <name>` opens one at startup: a capture has
+/// nobody at the keyboard to press a function key.
+///
+/// The names are the lower-case words in the panels' own titles. Pure, and tested.
+pub(crate) fn popup_by_name(name: &str) -> Option<Popup> {
+    match name.to_ascii_lowercase().as_str() {
+        "detail" | "case" => Some(Popup::Detail),
+        "outline" => Some(Popup::Outline),
+        "layout" | "row" => Some(Popup::Layout),
+        _ => None,
     }
 }
 
 /// Every number the popups can move, and what the app is running with right now.
 ///
 /// [`crate::theme`] holds what ships; this holds what is on screen. Everything
-/// here is read by the systems that lay the row out, so a knob is a preview
-/// rather than a form to fill in and restart — except the two stroke thicknesses
-/// at the end, which are baked into textures and text nodes when the app starts.
-/// Those are listed and copied anyway: arriving at a config worth shipping is
-/// what the popup is for.
+/// here is read by the systems that lay the row and the brought-forward case out,
+/// so a knob is a preview rather than a form to fill in and restart — except the two
+/// stroke thicknesses at the end, which are baked into textures and text nodes when
+/// the app starts. Those are listed and copied anyway: arriving at a config worth
+/// shipping is what the popup is for.
 #[derive(Resource, Clone)]
 pub(crate) struct Tuning {
     /// Size of a case, as a fraction of a real one. [`CASE_SCALE`].
@@ -44,6 +106,22 @@ pub(crate) struct Tuning {
     pub(crate) arc_radius: f32,
     /// How far the selected case stands in front of the arc. [`SELECT_FORWARD`].
     pub(crate) select_forward: f32,
+    /// Where the brought-forward case is centred across the frame, as a fraction of its
+    /// width. [`DETAIL_CENTRE`].
+    pub(crate) detail_centre: f32,
+    /// How far above the floor line it stands, in metres. [`DETAIL_LIFT`].
+    pub(crate) detail_lift: f32,
+    /// How far in front of the camera it stands, in metres. [`DETAIL_DISTANCE`].
+    pub(crate) detail_distance: f32,
+    /// How much of the frame's height it fills there. [`DETAIL_HEIGHT`].
+    pub(crate) detail_height: f32,
+    /// How much bigger it is than the pose asks for. [`DETAIL_SCALE`].
+    pub(crate) detail_scale: f32,
+    /// How far it is turned, in radians. [`DETAIL_YAW`].
+    pub(crate) detail_yaw: f32,
+    /// The margin it keeps from the frame's left edge, as a fraction of its width.
+    /// [`DETAIL_EDGE`].
+    pub(crate) detail_edge: f32,
     /// Thickness of the case's outline, in metres. [`OUTLINE_METRES`].
     pub(crate) outline_metres: f32,
     /// How far past 1.0 the outline's accent burns. [`OUTLINE_GAIN`].
@@ -67,6 +145,13 @@ impl Default for Tuning {
             arc_step: ARC_STEP,
             arc_radius: ARC_RADIUS,
             select_forward: SELECT_FORWARD,
+            detail_centre: DETAIL_CENTRE,
+            detail_lift: DETAIL_LIFT,
+            detail_distance: DETAIL_DISTANCE,
+            detail_height: DETAIL_HEIGHT,
+            detail_scale: DETAIL_SCALE,
+            detail_yaw: DETAIL_YAW,
+            detail_edge: DETAIL_EDGE,
             outline_metres: OUTLINE_METRES,
             outline_gain: OUTLINE_GAIN,
             outline_fades,
@@ -96,6 +181,17 @@ impl Tuning {
                 ("fade_4", format!("{:.2}", self.outline_fades[3])),
                 ("text_px", format!("{:.2}", self.text_outline)),
                 ("icon_px", format!("{:.2}", self.icon_outline)),
+            ],
+            // Pose first, size second, then the two that are neither: the order they are
+            // worth walking in, which is also the order they are read off in.
+            Popup::Detail => vec![
+                ("centre", format!("{:.2}", self.detail_centre)),
+                ("lift", format!("{:.2}", self.detail_lift)),
+                ("distance", format!("{:.2}", self.detail_distance)),
+                ("height", format!("{:.2}", self.detail_height)),
+                ("scale", format!("{:.2}", self.detail_scale)),
+                ("yaw", format!("{:.3}", self.detail_yaw)),
+                ("edge", format!("{:.2}", self.detail_edge)),
             ],
         }
     }
@@ -134,6 +230,31 @@ impl Tuning {
             (Popup::Outline, 7) => {
                 self.icon_outline = (self.icon_outline + direction * 0.25).clamp(0.0, 6.0)
             }
+            // The brought-forward case. `centre` and `edge` are fractions of the frame's
+            // width, `lift` and `distance` are metres, and `height` and `scale` are the two
+            // ways of asking for a bigger case: how much of the frame it should fill, and
+            // how much bigger than that it should be.
+            (Popup::Detail, 0) => {
+                self.detail_centre = (self.detail_centre + direction * 0.01).clamp(0.05, 0.95)
+            }
+            (Popup::Detail, 1) => {
+                self.detail_lift = (self.detail_lift + direction * 0.05).clamp(-1.5, 3.0)
+            }
+            (Popup::Detail, 2) => {
+                self.detail_distance = (self.detail_distance + direction * 0.1).clamp(1.0, 12.0)
+            }
+            (Popup::Detail, 3) => {
+                self.detail_height = (self.detail_height + direction * 0.02).clamp(0.1, 1.6)
+            }
+            (Popup::Detail, 4) => {
+                self.detail_scale = (self.detail_scale + direction * 0.02).clamp(0.1, 4.0)
+            }
+            (Popup::Detail, 5) => {
+                self.detail_yaw = (self.detail_yaw + direction * 0.02).clamp(-PI, PI)
+            }
+            (Popup::Detail, 6) => {
+                self.detail_edge = (self.detail_edge + direction * 0.01).clamp(0.0, 0.45)
+            }
             _ => {}
         }
     }
@@ -152,7 +273,14 @@ impl Tuning {
              pub(crate) const OUTLINE_GAIN: f32 = {gain:.2};\n\
              pub(crate) const OUTLINE_LAYERS: [OutlineLayer; {layers}] = [\n{fades}];\n\
              pub(crate) const TEXT_OUTLINE_PX: f32 = {text:.2};\n\
-             pub(crate) const ICON_OUTLINE_PX: f32 = {icon:.2};\n",
+             pub(crate) const ICON_OUTLINE_PX: f32 = {icon:.2};\n\n\
+             pub(crate) const DETAIL_CENTRE: f32 = {detail_centre:.2};\n\
+             pub(crate) const DETAIL_LIFT: f32 = {detail_lift:.2};\n\
+             pub(crate) const DETAIL_DISTANCE: f32 = {detail_distance:.2};\n\
+             pub(crate) const DETAIL_HEIGHT: f32 = {detail_height:.2};\n\
+             pub(crate) const DETAIL_SCALE: f32 = {detail_scale:.2};\n\
+             pub(crate) const DETAIL_YAW: f32 = {detail_yaw:.3};\n\
+             pub(crate) const DETAIL_EDGE: f32 = {detail_edge:.2};\n",
             art = self.art,
             arc_step = self.arc_step,
             arc_radius = self.arc_radius,
@@ -171,6 +299,13 @@ impl Tuning {
                 .collect::<String>(),
             text = self.text_outline,
             icon = self.icon_outline,
+            detail_centre = self.detail_centre,
+            detail_lift = self.detail_lift,
+            detail_distance = self.detail_distance,
+            detail_height = self.detail_height,
+            detail_scale = self.detail_scale,
+            detail_yaw = self.detail_yaw,
+            detail_edge = self.detail_edge,
         )
     }
 }
@@ -203,15 +338,14 @@ pub(crate) enum PopupButton {
 #[derive(Component)]
 pub(crate) struct PopupStatus;
 
-/// F4 and F5 open the two popups; Escape closes whichever is open.
+/// F4, F5 and F6 open the three popups; Escape closes whichever is open.
 pub(crate) fn toggle_popups(keys: Res<ButtonInput<KeyCode>>, mut popups: ResMut<Popups>) {
-    let wanted = if keys.just_pressed(KeyCode::F4) {
-        Some(Popup::Layout)
-    } else if keys.just_pressed(KeyCode::F5) {
-        Some(Popup::Outline)
-    } else {
-        None
-    };
+    // The three keys are distinct, so walking them in order only decides anything if a
+    // hand manages to press two in the same frame.
+    let wanted = [KeyCode::F4, KeyCode::F5, KeyCode::F6]
+        .into_iter()
+        .find(|key| keys.just_pressed(*key))
+        .and_then(popup_for_key);
 
     if let Some(wanted) = wanted {
         // Pressing the key of the open popup closes it, the way F3 does.
@@ -347,7 +481,7 @@ pub(crate) fn copy_config(config: &str) -> String {
     }
 }
 
-/// Spawn both popups, hidden, along the left edge of the frame.
+/// Spawn all three popups, hidden, along the left edge of the frame.
 ///
 /// One panel per popup rather than one panel in two modes: the rows differ, and
 /// hiding the one that is not open is what `Display::None` is for. The panel is
@@ -355,23 +489,19 @@ pub(crate) fn copy_config(config: &str) -> String {
 pub(crate) fn spawn_popups(mut commands: Commands, asset_server: Res<AssetServer>) {
     let font = asset_server.load(FONT_REGULAR);
 
-    for popup in [Popup::Layout, Popup::Outline] {
+    for popup in [Popup::Layout, Popup::Outline, Popup::Detail] {
         let rows = Tuning::default().rows(popup).len();
         commands
             .spawn((
                 PopupPanel(popup),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(HUD_MARGIN),
-                    top: Val::Px(HUD_MARGIN),
-                    width: Val::Px(340.0),
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect::all(Val::Px(12.0)),
-                    row_gap: Val::Px(4.0),
-                    display: Display::None,
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.02, 0.03, 0.06, 0.9)),
+                popup.panel_node(),
+                // Over the details panel, which is spawned after these and would otherwise
+                // draw its title and its Play button across the rows and the buttons.
+                ZIndex(2),
+                // Nearly opaque rather than mostly: the case's panel sits over the details
+                // panel, whose title and body are large and light enough to read through a
+                // tenth of a gap and make the numbers harder to read than they should be.
+                BackgroundColor(Color::srgba(0.02, 0.03, 0.06, 0.97)),
             ))
             .with_children(|panel| {
                 panel.spawn((
