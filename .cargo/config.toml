@@ -38,3 +38,10 @@ rustflags = ["-C", "link-arg=-Wl,--stack,16777216"]
 # No `runner` entry is needed: WSL's binfmt interop executes the built .exe on
 # the Windows host directly, so `cargo run` opens the app on the desktop and
 # pipes its console output back here.
+
+[target.wasm32-unknown-unknown]
+# The backend `getrandom` should use in a browser, named as a cfg as well as the
+# feature in Cargo.toml: the crate asks for both and will not compile on wasm without
+# them. Only the web build is affected — `scripts/build-wasm.sh` — and the flag is
+# scoped to the target so nothing else grows a rustflags set of its own.
+rustflags = ['--cfg', 'getrandom_backend="wasm_js"']

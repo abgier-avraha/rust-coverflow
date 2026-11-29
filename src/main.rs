@@ -50,7 +50,13 @@ use crate::row::*;
 use crate::scene::*;
 
 pub(crate) fn main() {
+    // On the web there are no arguments to parse — `std::env::args` is not something the browser
+    // has — and nowhere to look for `assets/` either: the page fetches them from beside itself. See
+    // `scripts/build-wasm.sh`.
+    #[cfg(not(target_arch = "wasm32"))]
     let args = Args::parse(std::env::args().skip(1));
+    #[cfg(target_arch = "wasm32")]
+    let args = Args::default();
 
     // Bevy resolves `assets/` against the executable's own directory, which is
     // not where they live when the exe is run straight out of `target/`. Locate
@@ -234,7 +240,10 @@ pub(crate) fn main() {
             .chain(),
     );
 
-    // Logged after `DefaultPlugins`, so the logger is already installed.
+    // Logged after `DefaultPlugins`, so the logger is already installed. Not on the web: there is
+    // no filesystem there to have found the artwork on, and the warning would only be noise in a
+    // browser console.
+    #[cfg(not(target_arch = "wasm32"))]
     report_asset_root(asset_root.as_deref());
 
     // `--capture [seconds]` saves a frame and prints the frame rate once a

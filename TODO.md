@@ -232,6 +232,20 @@ keep their order — this is the thing that makes them worth doing.
       `as_chunks` says the same in one call. Fixed rather than re-described, so that the next
       warning to appear is one somebody has just written rather than one of these. The seven
       left are all `too_many_arguments` on Bevy systems, which is what the README claims.
+- [x] **(M)** A web demo, on GitHub Pages.
+      `https://abgier-avraha.github.io/rust-coverflow/`, built by `scripts/build-wasm.sh` and
+      published by `.github/workflows/pages.yml` on every push to `main`. The demo is built in the
+      workflow rather than committed: it is the app, 45 MB of artwork and a wasm of the same order,
+      and none of that belongs in git's history. The one-time setup is a repository setting:
+      Pages -> Build and deployment -> Source: GitHub Actions.
+      What it took, none of it guessable: the `wasm32-unknown-unknown` target; a `wasm-bindgen` CLI
+      whose version matches the one the build resolves, read out of `Cargo.lock` and checked rather
+      than assumed; `getrandom` told about the browser in a feature *and* a `--cfg`, as its own error
+      insists; the command line gated out of the web build, since a browser has no arguments and no
+      `shot.png` to write; the `webgl2` feature, without which a browser that has no WebGPU draws
+      nothing; and the trap that stripping the wasm in cargo removes the `target_features` section
+      wasm-bindgen reads to decide which wasm features to enable, so the strip is `debuginfo` and
+      `wasm-opt` takes the symbols off afterwards — 74 MB, 45 MB, smaller again.
 - [x] **(S)** The boxarts flashed white while switching games in the enlarged view.
       The glow round the selection follows the selection, so during a swipe it is on the *arriving*
       case — and an outline layer's light is its emissive, which material alpha does not scale (the

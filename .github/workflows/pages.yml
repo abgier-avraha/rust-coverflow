@@ -1,0 +1,71 @@
+# Build the web demo and publish it to GitHub Pages, which is where the URL in the
+# README points: https://abgier-avraha.github.io/rust-coverflow/
+#
+# The demo is built here rather than committed: it is the app, 45 MB of artwork and a
+# few megabytes of wasm, and none of that belongs in git's history. The artifact this
+# uploads is what Pages serves.
+#
+# One-time setup on the repository: Settings -> Pages -> Build and deployment ->
+# Source: GitHub Actions. Nothing else.
+name: pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time, and a newer push should not wait for an older one.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version comes from rust-toolchain.toml; the wasm target is not part of it.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The CLI has to match the wasm-bindgen the build resolves, so this reads the
+      # version from Cargo.lock and fetches that release — the same check the build
+      # script makes, made here so the script can fail fast on a mismatch.
+      - name: wasm-bindgen-cli
+        run: |
+          version="$(grep -A 1 '^name = "wasm-bindgen"$' Cargo.lock | awk 'NR==2 {print $3}' | tr -d '"')"
+          echo "wasm-bindgen $version"
+          curl -sSL -o /tmp/wasm-bindgen.tar.gz \
+            "https://github.com/rustwasm/wasm-bindgen/releases/download/${version}/wasm-bindgen-${version}-x86_64-unknown-linux-musl.tar.gz"
+          tar -xzf /tmp/wasm-bindgen.tar.gz -C /tmp
+          install -m 755 "/tmp/wasm-bindgen-${version}-x86_64-unknown-linux-musl/wasm-bindgen" "$HOME/.cargo/bin/"
+
+      # Naming the output directory explicitly: `.cargo/config.toml` sets the default
+      # target to the Windows one this project builds for on the desktop.
+      - name: build the demo
+        run: scripts/build-wasm.sh web/dist
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

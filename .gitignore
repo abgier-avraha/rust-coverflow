@@ -25,3 +25,6 @@ Thumbs.db
 
 # Python bytecode from the measurement scripts.
 __pycache__/
+
+# The web demo is built, not committed: see scripts/build-wasm.sh.
+web/dist/

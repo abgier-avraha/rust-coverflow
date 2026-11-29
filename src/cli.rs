@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use crate::gamecube::*;
 use crate::library::*;
 
+/// Only the desktop build has a command line to describe. See [`Args`].
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const USAGE: &str = "\
 rust-coverflow - GameCube case coverflow prototype
 
@@ -56,6 +58,11 @@ pub(crate) struct Args {
     pub(crate) console: Option<String>,
 }
 
+/// The command line is a desktop thing, and the web build has none: a browser has no
+/// arguments to give a wasm module and nowhere to write a `shot.png`. The struct above stays — the
+/// app is built from `Args::default()` there, but everything that reads or describes a command
+/// line is left out of the web build rather than warning that nothing calls it.
+#[cfg(not(target_arch = "wasm32"))]
 impl Args {
     pub(crate) fn parse(argv: impl IntoIterator<Item = String>) -> Self {
         let mut args = Args::default();
@@ -87,6 +94,7 @@ impl Args {
 
 /// Accept either the directory that holds `assets/` or the `assets` directory
 /// itself, since both are natural things to type.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn as_asset_root(path: PathBuf) -> PathBuf {
     if path.join("assets").is_dir() {
         return path;
@@ -196,7 +204,9 @@ pub(crate) fn locate_asset_root(
         .map(Path::to_path_buf)
 }
 
-/// Say where the artwork came from, and flag the common failure modes.
+/// Say where the artwork came from, and flag the common failure modes. See [`Args`]: there is no
+/// artwork on a disk to have found on the web, so nothing is said there.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn report_asset_root(root: Option<&Path>) {
     match root {
         Some(root) if artwork_marker(root).is_file() => {

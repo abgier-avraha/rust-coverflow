@@ -699,6 +699,50 @@ the `DETAIL_*` lines over the ones in `theme.rs`, and the app is then built with
 numbers — `detail_pose` and `detail_pose_in` are the same function at the shipped values
 and at the popup's, so nothing about the arrangement changes on the way in.
 
+## Web demo
+
+The same app built for the browser, published to GitHub Pages:
+
+**https://abgier-avraha.github.io/rust-coverflow/**
+
+`scripts/build-wasm.sh` does the whole job — the wasm build, the JavaScript that starts it, and the
+artwork — into `web/dist/`, which is a folder that can be served as it stands:
+
+```bash
+rustup target add wasm32-unknown-unknown            # one-time
+scripts/build-wasm.sh
+python3 -m http.server --directory web/dist 8080    # then http://localhost:8080/
+```
+
+`.github/workflows/pages.yml` runs that script on every push to `main` and publishes what it makes,
+so the URL above is whatever `main` is. The one-time setup is **Settings → Pages → Build and
+deployment → Source: GitHub Actions**.
+
+Four things about the web build are worth knowing, because none of them are obvious:
+
+* **`getrandom` has to be told about the browser**, and asks for it in two places: the `wasm_js`
+  feature in `Cargo.toml` and a matching `--cfg` in `.cargo/config.toml`. Nothing in the app uses it
+  directly — it is in the graph under `ahash` and `uuid` — but the web build will not compile until
+  both are there.
+* **The command line is left out.** A browser has no arguments to give a wasm module and nowhere to
+  write a `shot.png`, so `Args`' parser, its usage text and the asset-root hunt are all
+  `#[cfg(not(target_arch = "wasm32"))]` and the web app starts from `Args::default()`.
+* **The assets are fetched from beside the page.** Bevy's wasm reader joins `assets/…` onto the
+  page's own URL rather than onto an origin, which is what lets the demo work from a project
+  subpath like `/rust-coverflow/` — and why the assets sit next to `index.html` in the output.
+* **Do not strip the wasm in `cargo`.** Stripping everything takes the `target_features` custom
+  section with it, and `wasm-bindgen` reads that to decide which wasm features to enable; it warns,
+  and then cannot be sure the module will instantiate. `strip = "debuginfo"` keeps it, and
+  `wasm-opt` — when it is on the PATH — is what takes the symbols off afterwards, which is the step
+  `wasm-bindgen` says to use instead. That sequence is 74 MB → 45 MB → smaller again.
+
+It is a heavy first load: about 45 MB of artwork and a wasm of the same order, because the whole
+library ships with it. The artwork is the easier half of that if it ever matters.
+
+And one thing the web build does not have: the sleeve panel boundaries come from `wrap.uv` sidecars
+that the app reads with `std::fs`, which a browser has no equivalent of. There it falls back to the
+even split in `WrapUv::FALLBACK`, so a spine may be a percent or two off what the desktop draws.
+
 ## Test / lint
 
 Tests run natively on Linux, because a Windows `.exe` cannot serve as a test

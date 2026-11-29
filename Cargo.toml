@@ -15,8 +15,17 @@ license = "MIT OR Apache-2.0"
 # set so the binary can present a window on Wayland-only setups (e.g. WSLg),
 # where the X11 backend would otherwise need libxkbcommon-x11 installed. `jpeg`
 # is needed for the sleeve textures: scanned box art compresses to roughly a
-# tenth of the size as JPEG, and twelve of them are loaded at once.
-bevy = { version = "0.15.3", features = ["wayland", "jpeg"] }
+# tenth of the size as JPEG, and twelve of them are loaded at once. `webgl2` is
+# for the web build: it is what lets a browser without WebGPU (Firefox as of
+# writing it, and Safari's older releases) draw the demo at all, and it does
+# nothing on a desktop build. See `scripts/build-wasm.sh`.
+bevy = { version = "0.15.3", features = ["wayland", "jpeg", "webgl2"] }
+
+# `getrandom` has no way to reach the browser's randomness on wasm32-unknown-unknown until it is
+# told to, and refuses to compile there without being told. Nothing here uses it directly: it is in
+# the graph under `ahash` and `uuid`, and the web build is what needs the feature. It wants a `--cfg`
+# as well, and says so in its own error message — that half is in `.cargo/config.toml`.
+getrandom = { version = "0.3", features = ["wasm_js"] }
 
 # Standard Bevy guidance: optimise dependencies even in dev builds, but keep
 # our own code compiling fast. Gives a large runtime FPS improvement.
