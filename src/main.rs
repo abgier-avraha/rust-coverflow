@@ -139,6 +139,9 @@ pub(crate) fn main() {
     // Hidden to begin with: F3 is a development readout, not part of the
     // interface, and it should not be in the way of one.
     .insert_resource(DebugOverlayVisible(false))
+    // The worst frame of the session, which the overlay shows: a smoothed frame rate hides the
+    // single slow frame that makes an animation look skippy.
+    .init_resource::<WorstFrame>()
     .insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref())))
     .add_systems(
         Startup,
@@ -146,8 +149,13 @@ pub(crate) fn main() {
     )
     // A switch reads the keys and the pad, changes the console, and rebuilds the
     // row before anything lays it out. Registered on its own because the tuple
-    // below is already at the twenty systems Bevy's tuples stop at.
-    .add_systems(Update, (switch_input, switch_console, fade_row).chain())
+    // below is already at the twenty systems Bevy's tuples stop at — and the
+    // worst-frame record rides with it for that reason alone: it reads the clock and
+    // writes one resource, so where it runs makes no difference to anything.
+    .add_systems(
+        Update,
+        (switch_input, switch_console, fade_row, track_worst_frame).chain(),
+    )
     .add_systems(
         Update,
         (
@@ -233,7 +241,10 @@ pub(crate) fn main() {
     // second, so a build can be checked without a human at the keyboard.
     if let Some(seconds) = args.capture {
         app.insert_resource(CaptureTimer(Timer::from_seconds(seconds, TimerMode::Once)))
-            .insert_resource(PerfTrace(Timer::from_seconds(1.0, TimerMode::Repeating)))
+            // Five seconds between readings rather than one: the line is a write to the console
+            // over the WSL pipe, and that costs a frame or three — an instrument that fires once
+            // a second puts a hitch in every second it measures.
+            .insert_resource(PerfTrace(Timer::from_seconds(5.0, TimerMode::Repeating)))
             .add_systems(Update, (take_capture_screenshot, trace_perf));
     }
 

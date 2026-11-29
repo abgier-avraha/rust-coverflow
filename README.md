@@ -622,7 +622,7 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | `F4` | Toggle the overlay for the **brought-forward case** — where it stands and how big it is. Opening it brings the case forward if it was not already |
 | `F5` | Toggle the **outline** popup: the stroke round the selected case |
 | `F6` | Toggle the **layout** popup: the arc's step and radius, and the size of a case |
-| `--capture [secs]` | CLI flag: save a frame to `shot.png` (next to the exe) and print the frame rate once a second |
+| `--capture [secs]` | CLI flag: save a frame to `shot.png` (next to the exe) and print the frame count and the worst frame time every five seconds |
 | `--popup <name>` | CLI flag: open a tuning popup at startup — `detail`, `outline` or `layout` — so a capture can show one |
 | `--console <slug>` | CLI flag: open on another console — `gamecube`, `ps2` — so a capture can show one, which there is otherwise no way to reach without pressing `Q` |
 | `--assets <dir>` | CLI flag: use a different assets root |
@@ -643,6 +643,7 @@ The overlay sits in the top-right corner and shows live values:
 | --- | --- |
 | `FPS` | Smoothed frames per second |
 | `Frame time` | Smoothed milliseconds per frame |
+| `Worst` | The worst frame time since the app started (the first frame, which carries the startup, is left out) — the number that says whether an animation is even. A smoothed frame rate hides a single slow frame, and one slow frame in fifty is exactly what makes an animation look skippy |
 | `Entities` | Live ECS entity count (catches entity leaks) |
 | `Present` | The window's `PresentMode` — `Fifo` means vsync is on |
 | `Window` | Physical framebuffer size |

@@ -1196,22 +1196,34 @@ fn a_reflection_lands_below_the_floor_and_is_mirrored() {
 
 #[test]
 fn debug_text_shows_placeholders_before_measurements_exist() {
-    let text = format_debug_text(None, None, None, "Fifo", "1280x720");
-    assert_eq!(text.lines().count(), 6, "got: {text}");
+    let text = format_debug_text(None, None, None, 0.0, "Fifo", "1280x720");
+    assert_eq!(text.lines().count(), 7, "got: {text}");
     assert!(text.contains("---"), "got: {text}");
     assert!(text.contains("Fifo"), "got: {text}");
     assert!(text.contains("1280x720"), "got: {text}");
-    // No FPS/frame-time/entity numbers should be rendered yet.
-    assert!(!text.contains("0.0"), "got: {text}");
+    // The frame rate, the frame time and the entity count have nothing to show yet. The worst
+    // frame is measured here rather than read from the diagnostics store, so it always has a
+    // number — zero until the app's second frame.
+    assert!(text.contains("Worst"), "got: {text}");
+    assert!(text.contains("0.00 ms"), "got: {text}");
 }
 
 #[test]
 fn debug_text_formats_measurements() {
-    let text = format_debug_text(Some(59.94), Some(16.68), Some(27.0), "Fifo", "2560x1440");
-    assert_eq!(text.lines().count(), 6, "got: {text}");
+    let text = format_debug_text(
+        Some(59.94),
+        Some(16.68),
+        Some(27.0),
+        33.02,
+        "Fifo",
+        "2560x1440",
+    );
+    assert_eq!(text.lines().count(), 7, "got: {text}");
     assert!(text.contains("59.9"), "got: {text}");
     assert!(text.contains("16.68 ms"), "got: {text}");
     assert!(text.contains("27"), "got: {text}");
+    // The worst frame of the session is the number that says whether an animation is even.
+    assert!(text.contains("33.02 ms"), "got: {text}");
     assert!(text.contains("Fifo"), "got: {text}");
     assert!(text.contains("2560x1440"), "got: {text}");
 }

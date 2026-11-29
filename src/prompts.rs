@@ -435,7 +435,7 @@ pub(crate) fn track_input_device(
     gamepads: Query<(Entity, &Gamepad)>,
     mut state: ResMut<InputDeviceState>,
 ) {
-    if keyboard.used() {
+    if keyboard.used() && state.device != InputDevice::Keyboard {
         state.device = InputDevice::Keyboard;
     }
 
@@ -481,7 +481,13 @@ pub(crate) fn track_input_device(
                 .get(&entity)
                 .copied()
                 .unwrap_or(InputDevice::Xbox);
-            state.device = family;
+            // Written only when it really changes, and the same above: the prompts repaint on
+            // `InputDeviceState` being *changed*, and writing the family it already holds marks
+            // it changed — which had every prompt in the interface repainted, and its texture
+            // looked up again, on every frame the mouse twitched or a stick drifted.
+            if state.device != family {
+                state.device = family;
+            }
         }
     }
 }

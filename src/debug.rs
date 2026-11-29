@@ -8,7 +8,7 @@ use bevy::diagnostic::{
 use bevy::ecs::entity::Entities;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-use bevy::window::PrimaryWindow;
+use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow};
 use std::path::PathBuf;
 
 /// Marker for the debug overlay (top-right).
@@ -45,26 +45,85 @@ pub(crate) fn take_capture_screenshot(
 #[derive(Resource)]
 pub(crate) struct PerfTrace(pub(crate) Timer);
 
+/// The worst frame time of the session so far, in milliseconds.
+///
+/// A smoothed frame rate hides the one thing that makes an animation look skippy: a frame in
+/// fifty taking three times as long as the frames around it. This is what the overlay shows
+/// instead — and the first frame is left out of it, because that one carries the startup rather
+/// than anything that is being animated.
+#[derive(Resource, Default)]
+pub(crate) struct WorstFrame(pub(crate) f32);
+
+/// Keep the worst frame time of the session, for the overlay to show.
+pub(crate) fn track_worst_frame(
+    time: Res<Time>,
+    mut worst: ResMut<WorstFrame>,
+    mut first: Local<bool>,
+) {
+    if !*first {
+        *first = true;
+        return;
+    }
+    let ms = time.delta_secs() * 1000.0;
+    if ms > worst.0 {
+        worst.0 = ms;
+    }
+}
+
+/// Print the frame rate, the display's refresh rate, and the frame-time spread, every few seconds.
+///
+/// Not every second, which is what this did first: the line goes to the console over the WSL
+/// pipe to Windows, and that write costs a frame or three — so an instrument firing once a second
+/// was putting a 30 ms hitch into every second it measured, which is 3x the frame time and reads
+/// as a skip. Five seconds is resolution enough for a checklist and cheap enough that what it
+/// reports is what the app is doing.
+///
+/// The three frame times are the point of the rest: `min` is what the app costs when nothing
+/// holds it back, `mean` is what it settles at, and `worst` is the hitch. A mean far above the
+/// minimum means the app is being *paced* rather than limited by its own cost, and a frame rate
+/// that is not a multiple of the display's refresh rate is what judder is.
 pub(crate) fn trace_perf(
     time: Res<Time>,
     entities: &Entities,
+    monitor: Query<&Monitor, With<PrimaryMonitor>>,
     mut timer: ResMut<PerfTrace>,
     mut frames: Local<u32>,
+    mut sum: Local<f32>,
+    mut min: Local<f32>,
+    mut worst: Local<f32>,
 ) {
     *frames += 1;
+    let ms = time.delta_secs() * 1000.0;
+    *sum += ms;
+    *worst = worst.max(ms);
+    *min = if *frames == 1 { ms } else { min.min(ms) };
     if !timer.0.tick(time.delta()).just_finished() {
         return;
     }
 
-    // Ground truth: how many frames actually ran in the last window, plus the
-    // live entity count so a checklist run can confirm what was spawned.
+    // The rate over the window it was counted in, never "per second": assuming the interval was
+    // one second is how this came to report 476 frames/s for an app running at 95.
+    let window_secs = timer.0.duration().as_secs_f32().max(1e-3);
+    let rate = *frames as f32 / window_secs;
+    let mean = *sum / *frames as f32;
+    let refresh = monitor
+        .get_single()
+        .ok()
+        .and_then(|monitor| monitor.refresh_rate_millihertz)
+        .map_or("-".to_string(), |milli| {
+            format!("{:.2} Hz", milli as f32 / 1000.0)
+        });
+
     info!(
-        "perf: {} frames/s, {} entities (last delta {:.2} ms)",
-        *frames,
+        "perf: {rate:.0} frames/s over {window_secs:.1} s, {} entities, display {refresh} \
+         (frame ms: min {min:.2}, mean {mean:.2}, worst {worst:.2})",
         entities.len(),
-        time.delta_secs() * 1000.0
+        min = *min,
+        worst = *worst,
     );
     *frames = 0;
+    *sum = 0.0;
+    *worst = 0.0;
 }
 
 /// Whether the debug overlay is currently shown (toggled with F3).
@@ -85,7 +144,9 @@ pub(crate) fn toggle_debug_overlay(
 pub(crate) fn update_debug_overlay(
     diagnostics: Res<DiagnosticsStore>,
     visible: Res<DebugOverlayVisible>,
+    worst: Res<WorstFrame>,
     window: Query<&Window, With<PrimaryWindow>>,
+    monitor: Query<&Monitor, With<PrimaryMonitor>>,
     mut overlay: Query<(&mut Text, &mut Node), With<DebugOverlay>>,
 ) {
     let Ok((mut text, mut node)) = overlay.get_single_mut() else {
@@ -112,16 +173,26 @@ pub(crate) fn update_debug_overlay(
     let (present_mode, size) = match window.get_single() {
         Ok(w) => (
             format!("{:?}", w.present_mode),
+            // What the display is running at, because a frame rate that is not a multiple of the
+            // refresh rate is what judder is: the frames are even and the presenting is not.
             format!(
-                "{}x{}",
+                "{}x{} @ {}",
                 w.resolution.physical_width(),
-                w.resolution.physical_height()
+                w.resolution.physical_height(),
+                monitor
+                    .get_single()
+                    .ok()
+                    .and_then(|monitor| monitor.refresh_rate_millihertz)
+                    .map_or("-".to_string(), |milli| format!(
+                        "{:.2} Hz",
+                        milli as f32 / 1000.0
+                    )),
             ),
         ),
         Err(_) => ("-".to_string(), "-".to_string()),
     };
 
-    text.0 = format_debug_text(fps, frame_ms, entities, &present_mode, &size);
+    text.0 = format_debug_text(fps, frame_ms, entities, worst.0, &present_mode, &size);
 }
 
 /// Build the debug overlay's text. Split out so it can be unit-tested without
@@ -130,6 +201,7 @@ pub(crate) fn format_debug_text(
     fps: Option<f64>,
     frame_ms: Option<f64>,
     entities: Option<f64>,
+    worst_ms: f32,
     present_mode: &str,
     size: &str,
 ) -> String {
@@ -145,11 +217,15 @@ pub(crate) fn format_debug_text(
         Some(v) => format!("{v:6.0}"),
         None => "   ---".to_string(),
     };
+    // The worst frame of the session, and never a placeholder: it is measured here rather than
+    // from the diagnostics store, so it is zero only before the second frame of the app.
+    let worst_ms = format!("{worst_ms:6.2} ms");
 
     format!(
         "DEBUG  (F3 to hide)\n\
          FPS        {fps}\n\
          Frame time {frame_ms}\n\
+         Worst      {worst_ms}\n\
          Entities   {entities}\n\
          Present    {present_mode}\n\
          Window     {size}"
