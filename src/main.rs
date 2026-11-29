@@ -188,11 +188,20 @@ pub(crate) fn main() {
             // After the row is painted, so the case the detail view is about keeps its
             // own materials while every other one goes.
             fade_detail,
-            // After the row has been painted, and only when the device changes.
-            update_prompts,
-            // Last of the row, because a device change replaces the prompts' pictures
-            // and this is what decides how much of them shows.
-            fade_action_trim,
+            // After the row has been painted, and only when the device changes. The prompts are
+            // a group of their own because the tuple here is at the twenty systems Bevy's
+            // tuples stop at: a group counts as one, and it keeps this lot in the order they
+            // need anyway — the fade goes last, since it is what decides how much of the
+            // pictures the three of them put there shows.
+            (
+                update_prompts,
+                update_play_prompt,
+                update_platform_prompts,
+                // Last of the row, because a device change replaces the prompts' pictures
+                // and this is what decides how much of them shows.
+                fade_action_trim,
+            )
+                .chain(),
         )
             .chain(),
     )

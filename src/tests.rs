@@ -1718,12 +1718,10 @@ fn the_details_wait_for_the_row_to_arrive() {
     assert!(!arrived(middle + Vec3::X * 0.5, middle));
     assert!(!arrived(middle + Vec3::X * ARC_RADIUS * ARC_STEP, middle));
 
-    // The threshold is well inside a case's own width, so a case that has visibly not arrived
-    // cannot be taken for one that has.
-    assert!(
-        DETAIL_ARRIVE_METRES > 0.0 && DETAIL_ARRIVE_METRES < 0.25 * CASE_W,
-        "the threshold is {DETAIL_ARRIVE_METRES} and a case is {CASE_W} wide"
-    );
+    // A case a quarter of its own width out has not arrived either, which is the threshold's
+    // real job: it is far inside a case's width, so a case that has visibly not arrived cannot
+    // be taken for one that has.
+    assert!(!arrived(middle + Vec3::X * (0.25 * CASE_W), middle));
 }
 
 /// The view opens, and shuts again by running the same animation backwards.

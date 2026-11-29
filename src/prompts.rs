@@ -486,38 +486,22 @@ pub(crate) fn track_input_device(
     }
 }
 
-/// Show the prompts the device in the player's hands actually has.
+/// Show the prompts the device in the player's hands actually has: the row's four.
+///
+/// One system per set of prompts rather than one system with three queries. Two queries over
+/// `ImageNode` in the same system need `Without` filters to prove they cannot touch the same
+/// node, and those filters are what made the types unreadable; each of these three owns its own
+/// set outright instead.
 ///
 /// The prompt's own colour is left to [`crate::detail::fade_action_trim`], which is the only
 /// writer of it: it is white in every state, and written every frame so the prompts fade with
 /// the rest of the trim when the details are open.
-///
-/// A change of device is the signal, but not the only one: a console switch rebuilds the
-/// badge and the two prompts either side of it — see `scene::spawn_badge` — and those arrive
-/// wearing the keyboard's prompts whatever the player is holding, so a prompt that has just
-/// been spawned is repainted too.
 pub(crate) fn update_prompts(
     state: Res<InputDeviceState>,
     asset_server: Res<AssetServer>,
-    fresh: Query<(), Added<PlatformPrompt>>,
-    mut prompts: Query<
-        (&ActionPrompt, &mut ImageNode, &mut Node),
-        (Without<PlayPrompt>, Without<PlatformPrompt>),
-    >,
-    mut play: Query<
-        (&mut ImageNode, &mut Node),
-        (
-            With<PlayPrompt>,
-            Without<ActionPrompt>,
-            Without<PlatformPrompt>,
-        ),
-    >,
-    mut platform: Query<
-        (&PlatformPrompt, &mut ImageNode),
-        (Without<ActionPrompt>, Without<PlayPrompt>),
-    >,
+    mut prompts: Query<(&ActionPrompt, &mut ImageNode, &mut Node)>,
 ) {
-    if !state.is_changed() && fresh.is_empty() {
+    if !state.is_changed() {
         return;
     }
 
@@ -532,20 +516,45 @@ pub(crate) fn update_prompts(
         node.width = Val::Px(size.x);
         node.height = Val::Px(size.y);
     }
+}
 
-    // The detail view's Play button wears the prompt for whatever confirms a selection,
-    // which is a different key per device, so it follows this too.
+/// The detail view's Play button wears the prompt for whatever confirms a selection, which is a
+/// different key per device, so it follows the device like the row's do.
+pub(crate) fn update_play_prompt(
+    state: Res<InputDeviceState>,
+    asset_server: Res<AssetServer>,
+    mut play: Query<(&mut ImageNode, &mut Node), With<PlayPrompt>>,
+) {
+    if !state.is_changed() {
+        return;
+    }
+
     for (mut image, mut node) in &mut play {
         image.image = asset_server.load(confirm_prompt(state.device).unwrap_or_default());
         let size = prompt_size(state.device, 0);
         node.width = Val::Px(size.x);
         node.height = Val::Px(size.y);
     }
+}
 
-    // The two beside the platform badge, and nothing else about them: every one of these is
-    // drawn in the square the set is cut at — neither Q and E nor a shoulder button is the
-    // keyboard's wide, short Space cap — so their box is the same on every device.
-    for (prompt, mut image) in &mut platform {
+/// The two beside the platform badge, and nothing else about them: every one of these is drawn
+/// in the square the set is cut at — neither Q and E nor a shoulder button is the keyboard's
+/// wide, short Space cap — so their box is the same on every device.
+///
+/// This is the one that also answers to a prompt that has just been *spawned*, because those two
+/// are rebuilt with the badge every time the console changes and arrive wearing the keyboard's
+/// prompts whatever the player is holding.
+pub(crate) fn update_platform_prompts(
+    state: Res<InputDeviceState>,
+    asset_server: Res<AssetServer>,
+    fresh: Query<(), Added<PlatformPrompt>>,
+    mut prompts: Query<(&PlatformPrompt, &mut ImageNode)>,
+) {
+    if !state.is_changed() && fresh.is_empty() {
+        return;
+    }
+
+    for (prompt, mut image) in &mut prompts {
         let Some(path) = platform_prompt_path(state.device, prompt.0) else {
             continue;
         };

@@ -755,7 +755,10 @@ sphere. Everything about how it looks is in the shader itself.
 each prompt lives in `assets/textures/input`. `classify_pad` reads a pad's family
 out of its vendor ID and name, `prompt_path` is the whole of the icon set's
 layout, and both are pure and tested; `track_input_device` follows whatever was
-last touched and `update_prompts` repaints the row when it changes.
+last touched, and `update_prompts`, `update_play_prompt` and
+`update_platform_prompts` repaint the three sets of prompts when it changes — one
+system each, because two queries over the same node in one system need filters
+that make the whole thing unreadable.
 
 `src/gamecube.rs` — the procedural case geometry (see above), plus `CaseMeshes`,
 which builds the shell mesh once and one sleeve mesh per game.
