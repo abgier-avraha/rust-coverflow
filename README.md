@@ -679,9 +679,9 @@ pub(crate) const CASE_SCALE: f32 = 0.63;
 …
 pub(crate) const DETAIL_CENTRE: f32 = 0.25;
 pub(crate) const DETAIL_LIFT: f32 = 0.00;
-pub(crate) const DETAIL_DISTANCE: f32 = 3.40;
+pub(crate) const DETAIL_DISTANCE: f32 = 1.30;
 pub(crate) const DETAIL_HEIGHT: f32 = 0.76;
-pub(crate) const DETAIL_SCALE: f32 = 1.00;
+pub(crate) const DETAIL_SCALE: f32 = 0.88;
 pub(crate) const DETAIL_YAW: f32 = 0.200;
 pub(crate) const DETAIL_EDGE: f32 = 0.03;
 ```

@@ -224,13 +224,19 @@ keep their order — this is the thing that makes them worth doing.
       the selection: it exists only as an animation. A second step while a swipe is
       running replaces it rather than queueing — the game that was arriving becomes the
       one leaving — which is what makes walking quickly through the library continuous.
-- [ ] **(S)** The brought-forward case is taller than the frame at 16:9.
+- [x] **(S)** The brought-forward case is taller than the frame at 16:9.
       A capture with the F4 overlay (`--popup detail --capture 5`) shows the sleeve's top
       cut off: the floor line lands at about 65% of the frame's height, and a case standing
       on it asked for `DETAIL_HEIGHT` of the frame — 0.76 — reaches above the top edge. The
       pose should keep what it can: either give up the height it cannot have, or bring the
       floor line down. Worth a capture at a second aspect ratio first — a 4:3 window has
       more room above the line, so this may be a 16:9 shape only.
+      Done by the shipped pose itself, tuned with that overlay: `DETAIL_DISTANCE` 3.4 → 1.30
+      brings the case to a metre and a third from the camera, which puts the floor line it
+      stands on at 84% of the frame's height rather than 63%, and `DETAIL_SCALE` 0.88 takes
+      the last of it off. A 1280x720 capture now puts its top at 15% of the height, with the
+      foot at 88% — the trade being that the floor reflection, which had 35% of the frame,
+      now has 12% of it and is more sliver than mirror.
 - [x] **(M)** An overlay for the brought-forward case, and a copy button for it.
       `F4` opens a panel of live knobs for the artwork that is forward — where it stands
       across the frame and above the floor line, how far in front of the camera it is,

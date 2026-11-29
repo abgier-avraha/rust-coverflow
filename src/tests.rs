@@ -1726,12 +1726,20 @@ fn the_detail_overlay_moves_the_case() {
         nudged(4.0, 3).2.x > detail_pose(4.0, spec).2.x,
         "height should make it bigger"
     );
+    // Measured against the pose at 1.0 rather than at what ships, so re-tuning the shipped
+    // scale cannot quietly turn this into a no-op.
+    let whole = Tuning {
+        detail_scale: 1.0,
+        ..Tuning::default()
+    };
     let doubled = Tuning {
         detail_scale: 2.0,
         ..Tuning::default()
     };
     assert!(
-        (detail_pose_in(wide, spec, &doubled).2.x - shipped.2.x * 2.0).abs() < 1e-4,
+        (detail_pose_in(wide, spec, &doubled).2.x - detail_pose_in(wide, spec, &whole).2.x * 2.0)
+            .abs()
+            < 1e-4,
         "scale is the knob that multiplies the pose's own size"
     );
 

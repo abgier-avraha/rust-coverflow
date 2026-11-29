@@ -351,14 +351,21 @@ pub(crate) const DETAIL_TURNS: f32 = 1.0;
 /// forward and the panel fades in with it, so the move reads as one thing rather
 /// than as a turn followed by a screen of text.
 pub(crate) const DETAIL_SECONDS: f32 = 0.55;
-/// How far in front of the camera the case stands while its details are open, in
-/// metres. Nearer than the row's own 4.82 m, which is what makes it read as brought
-/// forward rather than merely scaled up.
-pub(crate) const DETAIL_DISTANCE: f32 = 3.4;
+/// How far in front of the camera the case stands while its details are open, in metres.
+///
+/// Well in front of the row's own 4.82 m — a little over a quarter of it, which is what
+/// makes the case read as brought forward rather than merely scaled up. It is also what
+/// puts the floor line low in the frame: the case's foot is on that line at any distance,
+/// but a foot a metre and a third from the camera projects far lower down the frame than
+/// one nearly five metres away — 84% of the height rather than 63% — and that is the room
+/// the case's top needs to clear the frame's edge.
+pub(crate) const DETAIL_DISTANCE: f32 = 1.30;
 /// How much of the frame's height the case fills there.
 ///
-/// The rest is breathing room: the case stands on the floor line with its top well
-/// clear of the frame's edge, the way concept-art/3.png has it.
+/// The rest is breathing room: the case stands on the floor line with its top clear of the
+/// frame's edge, the way concept-art/3.png has it. What makes that true is mostly
+/// [`DETAIL_DISTANCE`] rather than this — see there — with [`DETAIL_SCALE`] taking the last
+/// of it off.
 pub(crate) const DETAIL_HEIGHT: f32 = 0.76;
 /// Where the case is centred across the frame, as a fraction of its width: the middle
 /// of the left half, which is the half it takes.
@@ -383,9 +390,11 @@ pub(crate) const DETAIL_LIFT: f32 = 0.0;
 ///
 /// The pose already sizes the case to the frame — [`DETAIL_HEIGHT`] of the height,
 /// clamped by [`DETAIL_EDGE`] at the sides — and this is the one knob on top of that.
-/// It is the knob that ignores the frame: a case asked for twice this size is twice the
-/// size the frame would have given it, and may well reach past the edges.
-pub(crate) const DETAIL_SCALE: f32 = 1.0;
+/// 0.88 ships: a little under the whole of what the pose asks for, which leaves the case's
+/// top at 17% of the frame's height rather than at 8% of it. It is also the knob that can
+/// ignore the frame altogether — a case asked for twice this size is twice the size the
+/// frame would have given it, and may well reach past the edges.
+pub(crate) const DETAIL_SCALE: f32 = 0.88;
 
 /// The panel's own ink: the title and the description. The two values are the title
 /// card's, so the screen reads as the same interface rather than as a second one.
