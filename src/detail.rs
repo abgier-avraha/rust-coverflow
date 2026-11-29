@@ -879,21 +879,30 @@ pub(crate) fn spawn_detail_panel(mut commands: Commands, asset_server: Res<Asset
         });
 }
 
-/// Fade the action row's trim: the hotkey prompts and the rules between the items.
+/// Fade the hotkey prompts, and the rules between the row's items.
+///
+/// Three sets of prompts answer to the same number: the row's four, the Play button's, and
+/// the two beside the platform badge. The badge's are there because nothing switches consoles
+/// while the details are open — `switch_input` stands down — so a prompt asking you to press Q
+/// would be asking for something that does nothing.
 ///
 /// The prompts are white pictures of buttons, and `update_prompts` owns which picture
 /// each one is; this owns how much of each shows, and the rules are one fixed colour
 /// that only ever needs scaling. Written every frame rather than only while the view
-/// moves, because a device change can replace a prompt's image at any moment and it
-/// would otherwise come back at full strength behind the details.
+/// moves, because a device change or a console switch can replace a prompt's image at any
+/// moment and it would otherwise come back at full strength behind the details.
 pub(crate) fn fade_action_trim(
     detail: Res<DetailView>,
-    mut prompts: Query<&mut ImageNode, With<ActionPrompt>>,
+    mut prompts: Query<&mut ImageNode, (With<ActionPrompt>, Without<PlatformPrompt>)>,
+    mut platform: Query<&mut ImageNode, (With<PlatformPrompt>, Without<ActionPrompt>)>,
     mut rules: Query<&mut BackgroundColor, With<ActionSeparator>>,
 ) {
     let visible = 1.0 - ease(detail.progress());
 
     for mut image in &mut prompts {
+        image.color = PROMPT_INK.with_alpha(visible).into();
+    }
+    for mut image in &mut platform {
         image.color = PROMPT_INK.with_alpha(visible).into();
     }
     for mut rule in &mut rules {

@@ -102,6 +102,75 @@ const PAD_PROMPTS: [(InputDevice, [&str; 4]); 4] = [
     ),
 ];
 
+/// Which way through the consoles a prompt is asking.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PlatformStep {
+    /// Back through them: Q, or a pad's left shoulder.
+    Back,
+    /// Forward through them: E, or a pad's right shoulder.
+    Forward,
+}
+
+impl PlatformStep {
+    /// Both of them, back first, which is the order they are drawn in.
+    ///
+    /// Walked by the tests that hold every prompt to the icon set and every key to its
+    /// legend; the badge spawns its two in the order they are read rather than through this.
+    #[allow(dead_code)]
+    pub(crate) const BOTH: [Self; 2] = [Self::Back, Self::Forward];
+
+    /// Where this direction sits in the tables above.
+    fn index(self) -> usize {
+        match self {
+            Self::Back => 0,
+            Self::Forward => 1,
+        }
+    }
+
+    /// The key that asks for this direction. Read by `switch_input`, so the key that changes
+    /// the console is the key the prompt beside it draws.
+    pub(crate) fn key(self) -> KeyCode {
+        PLATFORM_KEYS[self.index()]
+    }
+
+    /// The pad button that asks for it, on the same terms.
+    pub(crate) fn button(self) -> GamepadButton {
+        PLATFORM_BUTTONS[self.index()]
+    }
+}
+
+/// The two keys that change console, in the order the prompts are drawn in.
+///
+/// Q and E, either side of W, which is where a keyboard keeps "back" and "forward".
+/// `switch_input` reads these rather than spelling the keys out, so the key that changes
+/// the console and the key the prompt beside it names cannot drift apart.
+pub(crate) const PLATFORM_KEYS: [KeyCode; 2] = [KeyCode::KeyQ, KeyCode::KeyE];
+/// What those two keys are called in the icon set, which names a cap after its legend:
+/// `T_Q_Key_White.png`.
+pub(crate) const PLATFORM_LETTERS: [&str; 2] = ["Q", "E"];
+/// The two pad buttons that change console, in the same order.
+///
+/// Bevy names a pad's shoulder buttons the way an Xbox pad's are named, so L1 and R1 are
+/// [`GamepadButton::LeftTrigger`] and [`GamepadButton::RightTrigger`]. What that button is
+/// *called* differs by family — LB, L1, L — which is what the table below is for.
+pub(crate) const PLATFORM_BUTTONS: [GamepadButton; 2] =
+    [GamepadButton::LeftTrigger, GamepadButton::RightTrigger];
+
+/// The pad prompts for the platform switch, per family, in the same order as
+/// [`PLATFORM_KEYS`]: the shoulder button that family wears.
+const PAD_PLATFORM_PROMPTS: [(InputDevice, [&str; 2]); 4] = [
+    (InputDevice::Xbox, ["T_X_LB_Light.png", "T_X_RB_Light.png"]),
+    (
+        InputDevice::PlayStation4,
+        ["T_P4_L1_Light.png", "T_P4_R1_Light.png"],
+    ),
+    (
+        InputDevice::PlayStation5,
+        ["T_P5_L1_Light.png", "T_P5_R1_Light.png"],
+    ),
+    (InputDevice::Switch, ["T_S_L_Light.png", "T_S_R_Light.png"]),
+];
+
 /// Which style of the keyboard's set the prompts are drawn in.
 ///
 /// `White`: a light keycap with a dark legend on it, measured across the set at a
@@ -188,6 +257,39 @@ pub(crate) fn confirm_prompt(device: InputDevice) -> Option<String> {
         device.style()
     ))
 }
+
+/// Where one direction of the platform switch's prompt lives, relative to `assets/`.
+///
+/// Pure, like [`prompt_path`], so both of them can be checked against the icon set without
+/// a running app or a pad to hand.
+pub(crate) fn platform_prompt_path(device: InputDevice, step: PlatformStep) -> Option<String> {
+    let index = step.index();
+    let file = match device {
+        InputDevice::Keyboard => format!(
+            "T_{}_Key_{KEYBOARD_STYLE}.png",
+            PLATFORM_LETTERS.get(index)?
+        ),
+        pad => PAD_PLATFORM_PROMPTS
+            .iter()
+            .find(|(family, _)| *family == pad)
+            .and_then(|(_, files)| files.get(index))?
+            .to_string(),
+    };
+
+    Some(format!(
+        "textures/input/{}/{}/{file}",
+        device.folder(),
+        device.style()
+    ))
+}
+
+/// One direction of the platform switch, as a prompt beside the platform badge.
+///
+/// A component rather than a position, because the two of them are rebuilt with the badge
+/// every time the console changes — see `scene::spawn_badge` — and the picture on them
+/// follows whatever is in the player's hands rather than whatever was at the time.
+#[derive(Component, Clone, Copy)]
+pub(crate) struct PlatformPrompt(pub(crate) PlatformStep);
 
 /// How much taller than a letter key's prompt the Space cap is drawn.
 ///
@@ -379,16 +481,36 @@ pub(crate) fn track_input_device(
 
 /// Show the prompts the device in the player's hands actually has.
 ///
-/// The prompt's own colour is left to `fade_prompts`, which is the only writer of it:
-/// it is white in every state, and written every frame so the row's prompts fade with
-/// the rest of it when the details are open.
+/// The prompt's own colour is left to [`crate::detail::fade_action_trim`], which is the only
+/// writer of it: it is white in every state, and written every frame so the prompts fade with
+/// the rest of the trim when the details are open.
+///
+/// A change of device is the signal, but not the only one: a console switch rebuilds the
+/// badge and the two prompts either side of it — see `scene::spawn_badge` — and those arrive
+/// wearing the keyboard's prompts whatever the player is holding, so a prompt that has just
+/// been spawned is repainted too.
 pub(crate) fn update_prompts(
     state: Res<InputDeviceState>,
     asset_server: Res<AssetServer>,
-    mut prompts: Query<(&ActionPrompt, &mut ImageNode, &mut Node), Without<PlayPrompt>>,
-    mut play: Query<(&mut ImageNode, &mut Node), (With<PlayPrompt>, Without<ActionPrompt>)>,
+    fresh: Query<(), Added<PlatformPrompt>>,
+    mut prompts: Query<
+        (&ActionPrompt, &mut ImageNode, &mut Node),
+        (Without<PlayPrompt>, Without<PlatformPrompt>),
+    >,
+    mut play: Query<
+        (&mut ImageNode, &mut Node),
+        (
+            With<PlayPrompt>,
+            Without<ActionPrompt>,
+            Without<PlatformPrompt>,
+        ),
+    >,
+    mut platform: Query<
+        (&PlatformPrompt, &mut ImageNode),
+        (Without<ActionPrompt>, Without<PlayPrompt>),
+    >,
 ) {
-    if !state.is_changed() {
+    if !state.is_changed() && fresh.is_empty() {
         return;
     }
 
@@ -411,5 +533,15 @@ pub(crate) fn update_prompts(
         let size = prompt_size(state.device, 0);
         node.width = Val::Px(size.x);
         node.height = Val::Px(size.y);
+    }
+
+    // The two beside the platform badge, and nothing else about them: every one of these is
+    // drawn in the square the set is cut at — neither Q and E nor a shoulder button is the
+    // keyboard's wide, short Space cap — so their box is the same on every device.
+    for (prompt, mut image) in &mut platform {
+        let Some(path) = platform_prompt_path(state.device, prompt.0) else {
+            continue;
+        };
+        image.image = asset_server.load(path);
     }
 }

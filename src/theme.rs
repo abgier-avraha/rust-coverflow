@@ -287,6 +287,8 @@ pub(crate) const WHEEL_MAX_STEPS: i32 = 3;
 pub(crate) const HUD_MARGIN: f32 = 30.0;
 /// Padding inside the platform badge.
 pub(crate) const BADGE_PADDING: f32 = 14.0;
+/// The gap between the platform badge's box and the prompt either side of it.
+pub(crate) const BADGE_PROMPT_GAP: f32 = 12.0;
 /// Where the first line of interface text starts, measured from the frame edge.
 pub(crate) const HUD_TEXT_INSET: f32 = HUD_MARGIN + BADGE_PADDING;
 

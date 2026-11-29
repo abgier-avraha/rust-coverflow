@@ -224,6 +224,17 @@ keep their order — this is the thing that makes them worth doing.
       the selection: it exists only as an animation. A second step while a swipe is
       running replaces it rather than queueing — the game that was arriving becomes the
       one leaving — which is what makes walking quickly through the library continuous.
+- [x] **(S)** The console switch's hotkeys, either side of the platform badge.
+      `Q` and `E`, and the shoulder buttons on a pad, drawn as prompts from the same set the
+      action row uses: one either side of the logo, gone while a game is brought forward,
+      because nothing switches consoles then and a prompt for something that does nothing is
+      worse than no prompt. The badge is centred in a box of one width so the prompts do not
+      move when the console changes — the two logos are 168x37 and 167x31, and each keeps its
+      own shape inside it — and the box is as wide as the widest badge, worked out from the
+      badges rather than written down. Done as `PlatformStep`, `platform_prompt_path` and
+      `PlatformPrompt` in `prompts`, with `spawn_badge` laying the three out and `switch_input`
+      reading its keys from the same table the prompts draw from, so the key a prompt names
+      and the key that answers it cannot drift apart.
 - [x] **(S)** The brought-forward case is taller than the frame at 16:9.
       A capture with the F4 overlay (`--popup detail --capture 5`) shows the sleeve's top
       cut off: the floor line lands at about 65% of the frame's height, and a case standing

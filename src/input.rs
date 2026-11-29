@@ -11,6 +11,7 @@ use crate::detail::*;
 use crate::hud::*;
 use crate::library::*;
 use crate::popup::*;
+use crate::prompts::*;
 use crate::row::*;
 use crate::theme::*;
 
@@ -333,18 +334,21 @@ pub(crate) fn switch_input(
         return;
     }
 
+    // Which key and button do it come from `prompts`, so the two prompts beside the platform
+    // badge cannot end up advertising a key that does nothing. Q and the left shoulder go
+    // back, E and the right one forward.
     let mut step = 0;
-    if keys.just_pressed(KeyCode::KeyE) {
+    if keys.just_pressed(PlatformStep::Forward.key()) {
         step += 1;
     }
-    if keys.just_pressed(KeyCode::KeyQ) {
+    if keys.just_pressed(PlatformStep::Back.key()) {
         step -= 1;
     }
     if let Some(pad) = gamepads.iter().next() {
-        if pad.just_pressed(GamepadButton::RightTrigger) {
+        if pad.just_pressed(PlatformStep::Forward.button()) {
             step += 1;
         }
-        if pad.just_pressed(GamepadButton::LeftTrigger) {
+        if pad.just_pressed(PlatformStep::Back.button()) {
             step -= 1;
         }
     }

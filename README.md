@@ -274,10 +274,14 @@ The look follows `concept-art/1.png`:
   panels barely visible so it reads as light on the backdrop rather than as a row
   of boxes. F3 drops a debug readout in underneath, in monospace.
 * **HUD** — the platform's own logo top-left, one file per console under
-  `assets/textures/platforms/`, each drawn in a box of its own file's proportions:
-  the GameCube's badge is a mark and a wordmark set together in a near-square
-  block, the PlayStation 2's is one long wordmark, and they are not the same shape.
-  A console with no artwork of its own gets its name in the menu typeface instead.
+  `assets/textures/platforms/`, with the key that changes console either side of
+  it: `Q` and `E` on the keyboard, the two shoulder buttons on a pad, drawn from
+  the same prompt set the action row uses. Each console's badge keeps its own
+  file's proportions — the GameCube's is a mark and a wordmark set together in a
+  near-square block, the PlayStation 2's is one long wordmark, and they are not
+  the same shape — but all of them are centred in a box of *one* width, so the
+  prompts either side do not move when the console changes. A console with no
+  artwork of its own gets its name in the menu typeface instead.
   Each badge names a *working copy* of its artwork, at twice the size it is drawn
   (`scripts/prepare_badges.py`, from the masters beside them): a texture several
   times its box has no mip chain to be sampled from, so it is resampled from full
@@ -288,7 +292,7 @@ The look follows `concept-art/1.png`:
   through the `HudPart` enum, so one system updates all of it.
 * **Margins and rhythm** — one margin, `HUD_MARGIN` (30 px), for the counter, the
   controls hint and the debug popup, and one text inset, `HUD_TEXT_INSET`, which
-  is that margin plus the badge's own `BADGE_PADDING`: the badge's logo and the
+  is that margin plus the badge's own `BADGE_PADDING`: the badge's row and the
   counter are both placed from it, which is what puts them on the same line. The
   card is anchored 8% of the way up from the bottom edge rather
   than on that margin, because concept-art/1.png puts its action row at 0.89 to
@@ -611,8 +615,8 @@ licensed source, and review the provider terms (see `TODO.md`, Phase 4).
 | Pad face buttons | The row's three, in the order the prompts draw them: left (X / square) Details, top (Y / triangle) Settings, right (B / circle) Add to Favorites. The bottom one belongs to the detail view |
 | Left stick | Scroll (one step per push past the deadzone, then repeating and speeding up while it is held) |
 | D-pad down / up | Take the focus into the action row / hand it back to the library |
-| `Q` / `E` | Back / forward through the consoles, wrapping at either end. The row travels up and out of frame as its floor reflections fade out, there is a short pause with nothing on screen — where the library is swapped — and then the next console's row comes down and its reflections fade in. Each console keeps its place, so switching away and back returns to the game you were on |
-| L1 / R1 | The same two on a pad: Bevy's `GamepadButton::LeftTrigger` and `RightTrigger` |
+| `Q` / `E` | Back / forward through the consoles, wrapping at either end. The prompts either side of the platform badge name the two for whichever device is in your hands, and vanish while a game is brought forward, because nothing switches consoles then. The row travels up and out of frame as its floor reflections fade out, there is a short pause with nothing on screen — where the library is swapped — and then the next console's row comes down and its reflections fade in. Each console keeps its place, so switching away and back returns to the game you were on |
+| L1 / R1 | The same two on a pad: Bevy's `GamepadButton::LeftTrigger` and `RightTrigger`, which each family draws its own shoulder button for — `LB`, `L1`, `L` |
 | `F11` | Toggle borderless fullscreen |
 | `F3` | Toggle the debug overlay (hidden to begin with) |
 | `F4` | Toggle the overlay for the **brought-forward case** — where it stands and how big it is. Opening it brings the case forward if it was not already |
@@ -699,7 +703,7 @@ Tests run natively on Linux, because a Windows `.exe` cannot serve as a test
 harness from WSL:
 
 ```bash
-cargo test-host   # 74 tests: geometry, coverflow layout and how much of it fits,
+cargo test-host   # 76 tests: geometry, coverflow layout and how much of it fits,
                   #            how much of it the camera can see, the action row's
                   #            four states and its focus order, the scrim, the
                   #            icons, drag and stick maths, frame-rate

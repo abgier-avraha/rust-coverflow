@@ -364,14 +364,15 @@ pub(crate) fn switch_console(
 }
 
 /// The platform badge, top-left: the console's own artwork, or its name where a
-/// console has none. No panel behind it: the interface in concept-art/1.png sits
-/// almost directly on the backdrop, and the badge's own pixels measure about
-/// (204, 213, 245) with no fill behind them to speak of.
+/// console has none, with the key that changes console either side of it. No panel
+/// behind it: the interface in concept-art/1.png sits almost directly on the backdrop,
+/// and the badge's own pixels measure about (204, 213, 245) with no fill behind them to
+/// speak of.
 ///
-/// One node, rebuilt when the console changes — which is also why the badge's box
-/// comes from the console rather than from a constant here: the two artwork files
-/// are different shapes, one a near-square mark-and-wordmark and the other a long
-/// wordmark, and each has to keep its own.
+/// Rebuilt when the console changes, prompts and all, which is why the prompts' pictures
+/// are chosen here: they name the key that takes you off *this* console. A prompt that has
+/// just been spawned is repainted by `update_prompts` anyway — see there — so a player
+/// holding a pad does not get a keyboard keycap for the frame it arrives on.
 pub(crate) fn spawn_badge(
     commands: &mut Commands,
     asset_server: &AssetServer,
@@ -379,50 +380,102 @@ pub(crate) fn spawn_badge(
     console: usize,
 ) {
     let library = &CONSOLES[console % CONSOLES.len()];
+    // The two prompts are the same two whichever console is showing: they ask to leave it,
+    // not to arrive at anything.
+    let prompt = |step: PlatformStep| {
+        (
+            ImageNode {
+                image: asset_server
+                    .load(platform_prompt_path(InputDevice::default(), step).unwrap_or_default()),
+                ..default()
+            },
+            Node {
+                width: Val::Px(PROMPT_SIZE),
+                height: Val::Px(PROMPT_SIZE),
+                ..default()
+            },
+            PlatformPrompt(step),
+        )
+    };
+
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(HUD_TEXT_INSET),
                 left: Val::Px(HUD_TEXT_INSET),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(BADGE_PROMPT_GAP),
                 ..default()
             },
             OfConsole(console),
         ))
-        .with_children(|badge| match library.badge {
-            Some(Badge {
-                path,
-                width,
-                height,
-            }) => {
-                badge.spawn((
-                    ImageNode {
-                        // Linear filtering and mipmaps, through the same loader the
-                        // sleeves use: these are 478 and 1781 px pictures drawn at
-                        // 168 and 261, and the default nearest filter would make
-                        // their edges crawl as the row moves under them.
-                        image: load_art(asset_server, path),
-                        ..default()
-                    },
-                    Node {
-                        width: Val::Px(width),
-                        height: Val::Px(height),
-                        ..default()
-                    },
-                ));
-            }
-            None => {
-                badge.spawn((
-                    Text::new(library.name),
-                    TextFont {
-                        font: body,
-                        font_size: BADGE_NAME_SIZE,
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.90, 0.93, 1.0)),
-                ));
-            }
+        .with_children(|badge| {
+            badge.spawn(prompt(PlatformStep::Back));
+
+            // The badge's own box: one width for every console, so the prompts either side
+            // of it stand in the same place when the console changes. The two logos are
+            // different shapes — 168x37 and 167x31 — and a box that fitted each of them
+            // would move the prompts by a pixel, which is the sort of thing that reads as
+            // the interface twitching.
+            badge
+                .spawn(Node {
+                    width: Val::Px(badge_box_width()),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|boxed| match library.badge {
+                    Some(Badge {
+                        path,
+                        width,
+                        height,
+                    }) => {
+                        boxed.spawn((
+                            ImageNode {
+                                // Linear filtering and mipmaps, through the same loader the
+                                // sleeves use: these are 478 and 1781 px pictures drawn at
+                                // 168 and 261, and the default nearest filter would make
+                                // their edges crawl as the row moves under them.
+                                image: load_art(asset_server, path),
+                                ..default()
+                            },
+                            Node {
+                                width: Val::Px(width),
+                                height: Val::Px(height),
+                                ..default()
+                            },
+                        ));
+                    }
+                    None => {
+                        boxed.spawn((
+                            Text::new(library.name),
+                            TextFont {
+                                font: body,
+                                font_size: BADGE_NAME_SIZE,
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.90, 0.93, 1.0)),
+                        ));
+                    }
+                });
+
+            badge.spawn(prompt(PlatformStep::Forward));
         });
+}
+
+/// How wide the box the platform badge is centred in is.
+///
+/// As wide as the widest badge, worked out from the badges themselves rather than written
+/// down, so a console whose artwork arrives later cannot be squeezed into a number chosen
+/// before it existed. Pure, so a test can hold every badge to it.
+pub(crate) fn badge_box_width() -> f32 {
+    CONSOLES
+        .iter()
+        .filter_map(|console| console.badge.as_ref())
+        .map(|badge| badge.width)
+        .fold(0.0, f32::max)
 }
 
 pub(crate) fn setup(

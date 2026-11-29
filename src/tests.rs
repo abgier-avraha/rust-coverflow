@@ -22,6 +22,7 @@ use crate::outline::*;
 use crate::popup::*;
 use crate::prompts::*;
 use crate::row::*;
+use crate::scene::*;
 use crate::theme::*;
 
 // Only the layout tests need the case's dimensions: everything else in the
@@ -745,6 +746,28 @@ fn every_platform_logo_is_drawn_in_a_box_of_its_own_shape() {
     }
 }
 
+/// Every console's badge fits the box the two platform prompts stand either side of.
+#[test]
+fn the_badge_box_fits_every_badge() {
+    let box_width = badge_box_width();
+    assert!(
+        box_width > 0.0,
+        "a box of nothing would show no badge at all"
+    );
+
+    for console in &CONSOLES {
+        if let Some(badge) = console.badge.as_ref() {
+            assert!(
+                badge.width <= box_width,
+                "{}'s badge is {} wide and the box is {box_width}: the prompts either side of \
+                 it would move when the console changed",
+                console.name,
+                badge.width
+            );
+        }
+    }
+}
+
 #[test]
 fn every_prompt_path_is_a_file_in_the_icon_set() {
     // A prompt path that does not exist is not an error anywhere — it is a prompt
@@ -767,6 +790,46 @@ fn every_prompt_path_is_a_file_in_the_icon_set() {
                 "{device:?}'s prompt for action {action} is missing: {path}"
             );
         }
+    }
+}
+
+/// Both platform prompts exist for every family, and they name the keys that really do it.
+#[test]
+fn every_platform_prompt_path_is_a_file_in_the_icon_set() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let devices = [
+        InputDevice::Keyboard,
+        InputDevice::Xbox,
+        InputDevice::PlayStation4,
+        InputDevice::PlayStation5,
+        InputDevice::Switch,
+    ];
+
+    for device in devices {
+        for step in PlatformStep::BOTH {
+            let path = platform_prompt_path(device, step)
+                .unwrap_or_else(|| panic!("{device:?} has no prompt for {step:?}"));
+            assert!(
+                root.join(&path).is_file(),
+                "{device:?}'s prompt for {step:?} is missing: {path}"
+            );
+        }
+    }
+
+    // The three tables are read by the same index, and `switch_input` asks the step for its
+    // key and its button rather than naming them itself — so what the prompt beside the badge
+    // draws is what really changes the console. `KeyQ` is spelled Q in the icon set and
+    // nowhere else knows both, which is the one thing holding the two together.
+    assert_eq!(PLATFORM_KEYS.len(), PlatformStep::BOTH.len());
+    assert_eq!(PLATFORM_BUTTONS.len(), PlatformStep::BOTH.len());
+    assert_eq!(PLATFORM_LETTERS.len(), PlatformStep::BOTH.len());
+    for (step, letter) in PlatformStep::BOTH.into_iter().zip(PLATFORM_LETTERS) {
+        assert_eq!(
+            format!("{:?}", step.key()),
+            format!("Key{letter}"),
+            "{step:?} switches on {:?} but its prompt says {letter}",
+            step.key()
+        );
     }
 }
 
