@@ -89,24 +89,26 @@ pub(crate) const PS2_CASE: CaseSpec = CaseSpec {
 
 /// How far the row moves, in metres, on the way in or out during a console switch.
 ///
-/// Half of what the distance used to have to be: the whole row fades to nothing, so
-/// the lift only has to take it clear of the middle of the frame rather than off it.
-/// This was 3.4 while the cases could not be blended and the distance had to carry
-/// them all the way out of shot before the swap.
-pub(crate) const CONSOLE_SWITCH_LIFT: f32 = 1.7;
+/// A quarter of the 3.4 it was while the cases could not be blended and the distance had to carry
+/// them all the way out of shot. The whole row fades to nothing, so the lift only has to take it
+/// clear of the middle of the frame while it goes — and the shorter it is, the quicker the switch
+/// reads, which is the point of it.
+pub(crate) const CONSOLE_SWITCH_LIFT: f32 = 0.85;
 
 /// How long each of a switch's three parts takes, in seconds: the row fading out and
 /// rising, a pause with nothing on screen, and the next row falling and fading in.
 ///
-/// Halved, on the branch: 0.14 s a part, with the pause below it.
-pub(crate) const CONSOLE_SWITCH_SECONDS: f32 = 0.14;
+/// Seventy milliseconds a part. Half of the 0.14 this was: a switch is the row getting out of the
+/// way, not an animation to watch.
+pub(crate) const CONSOLE_SWITCH_SECONDS: f32 = 0.07;
 
 /// How long a switch holds between its two moves, in seconds.
 ///
-/// Nothing is on screen for all of it: the row has faded, and the pause is where the
-/// library — the cases, the selection, the badge and the card's words — changes
-/// hands, with nothing to see it happen through.
-pub(crate) const CONSOLE_SWITCH_HOLD: f32 = 0.05;
+/// Halved along with the two moves, so the whole switch takes half the time it did. Nothing is on
+/// screen for all of it: the row has faded, and the pause is where the library — the cases, the
+/// selection, the badge and the card's words — changes hands, with nothing to see it happen
+/// through.
+pub(crate) const CONSOLE_SWITCH_HOLD: f32 = 0.025;
 
 // How long each part of a console switch takes is with the switch's other numbers,
 // below `CONSOLE_SWITCH_LIFT`.

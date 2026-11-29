@@ -67,9 +67,10 @@ pub(crate) fn remembered_index(left_at: usize, count: usize) -> usize {
 /// A console switch in progress: the row on screen leaving, then the next one
 /// arriving.
 ///
-/// Two phases of [`CONSOLE_SWITCH_SECONDS`] each — a tenth of a second apiece. In
+/// Two phases of [`CONSOLE_SWITCH_SECONDS`] each — seventy milliseconds apiece. In
 /// the first the row that is up travels [`CONSOLE_SWITCH_LIFT`] straight up, which
-/// carries it out of the frame; only then is it replaced, and in the second the row
+/// carries it clear of the middle of the frame as it fades; only then is it replaced,
+/// and in the second the row
 /// just built comes down that same distance into place. Rebuilding between the two
 /// phases rather than at the keypress is what lets the outgoing row leave at all:
 /// once it has been despawned there is nothing left to animate.
