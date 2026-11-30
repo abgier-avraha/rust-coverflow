@@ -10,22 +10,140 @@ description = "Cross-platform 3D emulation launcher (prototype: flat placeholder
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-# Bevy 0.15.3: a stable, well-documented Bevy release (MSRV 1.82). The toolchain
-# is pinned in rust-toolchain.toml. `wayland` is added to the default feature
-# set so the binary can present a window on Wayland-only setups (e.g. WSLg),
-# where the X11 backend would otherwise need libxkbcommon-x11 installed. `jpeg`
-# is needed for the sleeve textures: scanned box art compresses to roughly a
-# tenth of the size as JPEG, and twelve of them are loaded at once. `webgl2` is
-# for the web build: it is what lets a browser without WebGPU (Firefox as of
-# writing it, and Safari's older releases) draw the demo at all, and it does
-# nothing on a desktop build. See `scripts/build-wasm.sh`.
-bevy = { version = "0.15.3", features = ["wayland", "jpeg", "webgl2"] }
-
 # `getrandom` has no way to reach the browser's randomness on wasm32-unknown-unknown until it is
 # told to, and refuses to compile there without being told. Nothing here uses it directly: it is in
 # the graph under `ahash` and `uuid`, and the web build is what needs the feature. It wants a `--cfg`
 # as well, and says so in its own error message — that half is in `.cargo/config.toml`.
 getrandom = { version = "0.3", features = ["wasm_js"] }
+
+# Bevy 0.15.3: a stable, well-documented Bevy release (MSRV 1.82). The toolchain
+# is pinned in rust-toolchain.toml.
+#
+# `default-features = false` and the set spelled out, because exactly one of
+# Bevy's defaults has to change — see `android-native-activity` near the end —
+# and Cargo cannot switch a single default off. Nor can the dependency be split
+# into a target-specific table to say it another way: Bevy's derive macros look
+# for `bevy` under `[dependencies]` to decide how to name `bevy_render`,
+# `bevy_ecs` and the rest, and moved anywhere else, every `#[derive(Component)]`
+# in the tree stops resolving.
+#
+# So the list is Bevy 0.15.3's own `default` array, in its order, followed by the
+# three entries this project adds. It wants revisiting when Bevy is upgraded.
+bevy = { version = "0.15.3", default-features = false, features = [
+    "animation",
+    "bevy_asset",
+    "bevy_audio",
+    "bevy_color",
+    "bevy_core_pipeline",
+    "bevy_gilrs",
+    "bevy_gizmos",
+    "bevy_gltf",
+    "bevy_mesh_picking_backend",
+    "bevy_pbr",
+    "bevy_picking",
+    "bevy_render",
+    "bevy_scene",
+    "bevy_sprite",
+    "bevy_sprite_picking_backend",
+    "bevy_state",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_ui_picking_backend",
+    "bevy_window",
+    "bevy_winit",
+    "custom_cursor",
+    "default_font",
+    "hdr",
+    "multi_threaded",
+    "png",
+    "smaa_luts",
+    "sysinfo_plugin",
+    "tonemapping_luts",
+    "vorbis",
+    "webgl2",
+    "x11",
+    # Added 1/3: a window on Wayland-only setups (e.g. WSLg), where the X11
+    # backend would otherwise need libxkbcommon-x11 installed.
+    "wayland",
+    # Added 2/3: the sleeve textures, which compress to roughly a tenth of the
+    # size as JPEG, twelve of them loaded at once.
+    "jpeg",
+    # Added 3/3 — the swap. A Bevy app on Android is entered through one of two
+    # mutually exclusive "glue" layers, and `android-activity` refuses to compile
+    # if both are on:
+    #
+    #   android-native-activity   the platform's own `android.app.NativeActivity`,
+    #                             entered through the `ANativeActivity_onCreate`
+    #                             symbol the system looks up in the `.so`
+    #   android-game-activity     the GameActivity SDK, entered through a Java
+    #                             subclass of `com.google.androidgamesdk.GameActivity`
+    #                             that the app has to ship and load
+    #
+    # Bevy turns the second on by default, but `cargo-apk` — which is what
+    # `scripts/package-android.sh` builds the APK with — writes a manifest
+    # declaring `android.app.NativeActivity` and cannot ship the Java the second
+    # needs, so built with Bevy's default the app dies on launch with
+    # `ANativeActivity_onCreate not found`. So the first is used instead. It is
+    # inert on the desktop, and `x11`, `wayland` and `webgl2` above are inert on
+    # Android, so one list serves every platform.
+    "android-native-activity",
+    # Bevy's own default, kept: the audio stack links the NDK's libc++ as a shared
+    # library, which `cargo-apk` then bundles beside ours.
+    "android_shared_stdcxx",
+] }
+
+# Android packaging. See `scripts/package-android.sh`.
+#
+# Android runs an app's native code from a shared library the system `dlopen`s,
+# not from an executable, so the app has to be buildable as a `cdylib` before an
+# APK can exist at all — `cargo-apk` rejects an ordinary binary outright.
+#
+# It is declared as an *example* rather than a `[lib]` on purpose. Cargo builds a
+# package's examples only when they are asked for, so `cargo build`, `cargo run`
+# and `cargo test` are exactly what they were, while
+#
+#     cargo build --example rust_coverflow --target aarch64-linux-android
+#
+# produces the `librust_coverflow.so` the APK is built around. The example shares
+# `src/main.rs` with the normal binary — that file is the crate root either way,
+# so every `crate::` path in it still resolves — and the `#[bevy_main]` on its
+# `main` is what makes Android reach it through `android_main`.
+[[example]]
+name = "rust_coverflow"
+path = "src/main.rs"
+crate-type = ["cdylib"]
+
+# The manifest `cargo-apk` builds from, since there is no Gradle project here to
+# hold one. `package` is the application id — no hyphens, Android wants a Java
+# package name — and `assets` is the artwork the app loads at runtime, copied
+# whole into the APK's own `assets/`, which is where Bevy's Android asset reader
+# looks for it (there is no filesystem next to the binary to probe, so the
+# lookup in `cli.rs` finds nothing there and this is what carries the artwork).
+[package.metadata.android]
+package = "com.abgieravraha.rustcoverflow"
+# One ABI, because one is what a phone needs: 64-bit ARM is every current
+# device, and a second target doubles the wait for an APK the first would
+# already run on. Add "x86_64-linux-android" here for an emulator image, or
+# pass `--abi x86_64-linux-android` to scripts/package-android.sh for a single
+# such build. 32-bit ARM is left out entirely: Bevy wants the GPU memory more
+# than an old device wants the build.
+build_targets = ["aarch64-linux-android"]
+assets = "assets"
+apk_name = "rust-coverflow"
+# Debug symbols are most of a Bevy `.so`, and nothing on a phone reads them.
+strip = "strip"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "rust-coverflow"
+
+# The row is laid out for a widescreen window and there is no portrait
+# arrangement of it, so ask the system not to offer one.
+[package.metadata.android.application.activity]
+orientation = "landscape"
 
 # Standard Bevy guidance: optimise dependencies even in dev builds, but keep
 # our own code compiling fast. Gives a large runtime FPS improvement.

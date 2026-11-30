@@ -50,6 +50,14 @@ use crate::prompts::*;
 use crate::row::*;
 use crate::scene::*;
 
+/// The app, and — through `#[bevy_main]` — Android's entry point as well.
+///
+/// `bevy_main` re-emits `main` untouched on the desktop and the web, and on
+/// Android additionally defines the `android_main` symbol the system looks up
+/// once it has loaded the shared library. It is what lets the same file be both
+/// the binary and the cdylib that `cargo-apk` packages: see the `[[example]]`
+/// entry in `Cargo.toml` and `scripts/package-android.sh`.
+#[bevy_main]
 pub(crate) fn main() {
     // On the web there are no arguments to parse — `std::env::args` is not something the browser
     // has — and nowhere to look for `assets/` either: the page fetches them from beside itself. See
@@ -269,10 +277,11 @@ pub(crate) fn main() {
             .chain(),
     );
 
-    // Logged after `DefaultPlugins`, so the logger is already installed. Not on the web: there is
-    // no filesystem there to have found the artwork on, and the warning would only be noise in a
-    // browser console.
-    #[cfg(not(target_arch = "wasm32"))]
+    // Logged after `DefaultPlugins`, so the logger is already installed. Not on the web or on
+    // Android: neither has a directory of artwork beside the binary to have searched — the page
+    // fetches it from beside itself, and the app reads it out of the APK's own `assets/` — so a
+    // warning about not having found one would be both wrong and alarming. See `cli.rs`.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     report_asset_root(asset_root.as_deref());
 
     // `--capture [seconds]` saves a frame and prints the frame rate once a

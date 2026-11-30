@@ -83,6 +83,50 @@ prompt sets) and a 38 MB wasm — because the whole library ships with it. The `
 feature is on, so a browser without WebGPU — Firefox, and Safari's older releases — still
 draws it.
 
+## Android
+
+```bash
+scripts/package-android.sh                       # -> target/.../apk/rust-coverflow.apk
+scripts/package-android.sh --run                 # build, install on the attached device, follow logcat
+scripts/package-android.sh --abi x86_64-linux-android   # for an emulator image
+```
+
+It builds one ABI — 64-bit ARM, which is every current phone — because a second target is a
+second copy of Bevy to compile and a second `.so` in the APK. `--abi` swaps the target, and the
+first build is slow whatever it is building: it is all of Bevy, for a target nothing has
+compiled for yet.
+
+`cargo-apk` is the whole of it: it drives the NDK build, writes the manifest out of
+`[package.metadata.android]` in `Cargo.toml`, packs the artwork into the APK and signs it, so
+there is no Gradle project here to keep in step. The script finds the SDK and NDK, picks a JDK
+new enough for the build-tools' `apksigner`, adds the Rust targets and installs `cargo-apk`
+itself; all you need first is an SDK and an NDK, with `ANDROID_HOME` pointing at the SDK.
+
+It builds `--example rust_coverflow` — and that is not a demo. Android runs an app's native code
+out of a shared library rather than an executable, so the crate has to be a `cdylib` for an APK
+to exist at all; a `cdylib` declared as an *example* is one Cargo builds only when it is asked
+for, which leaves `cargo run`, `cargo test-host` and the wasm build exactly as they were. The
+example is the same `src/main.rs` as the binary, and the `#[bevy_main]` on its `main` is what
+makes Android reach it through `android_main`.
+
+The one place Android needs Bevy built differently is that entry point. Bevy 0.15 hands the app to
+the GameActivity SDK by default, which needs a Java class that `cargo-apk` has no way to ship, so
+`Cargo.toml` turns that default off and uses the platform's own `NativeActivity` glue instead.
+Without it the app installs, launches, and dies on `ANativeActivity_onCreate not found` — there is a
+note on the feature list that does it, and why.
+
+The artwork rides inside the APK's own `assets/`, which is where Bevy's Android asset reader
+looks — there is no directory beside the binary for the probe in `cli.rs` to find, and the warning
+it would otherwise print about one is suppressed there for that reason. The `wrap.uv` sidecars are
+the one thing that cannot be read, being read with `std::fs` before the app starts, which leaves
+every sleeve on its fallback panel split; that costs nothing today, because all twenty-four are cut
+at the same even thirds and `WrapUv::FALLBACK` is that same split to three decimal places, but a
+sleeve cut any other way would show it.
+
+Gamepads are the one feature that does not come along: Bevy reads them through `gilrs`, which has
+no Android backend, so the app logs `Failed to start Gilrs` at startup and the pad prompts follow
+the keyboard alone.
+
 ## Tests
 
 ```bash
@@ -150,7 +194,8 @@ is one you have to read to find the start of.
 | `tests.rs` | The tests for the whole crate |
 
 `scripts/` is the tooling around it: `build-wasm.sh` (the web build), `package-windows.sh`
-(a runnable folder: the exe, its assets and a readme), `fetch_test_art.sh` and
+(a runnable folder: the exe, its assets and a readme), `package-android.sh` (an APK, through
+`cargo-apk`), `fetch_test_art.sh` and
 `prepare_test_art.py` (the sleeves), `prepare_badges.py` (the console badges),
 `rasterise_icons.py` (the action icons), `pe_stack.py` (the stack the linker got), and the
 `measure_*.py` scripts, which read the concept art and a screenshot and report the same

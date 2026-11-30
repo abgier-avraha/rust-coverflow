@@ -211,9 +211,10 @@ pub(crate) fn locate_asset_root(
         .map(Path::to_path_buf)
 }
 
-/// Say where the artwork came from, and flag the common failure modes. See [`Args`]: there is no
-/// artwork on a disk to have found on the web, so nothing is said there.
-#[cfg(not(target_arch = "wasm32"))]
+/// Say where the artwork came from, and flag the common failure modes. See [`Args`]: neither the web
+/// nor Android has a directory of artwork to have found — the page fetches it from beside itself,
+/// and the app reads it out of the APK's own `assets/` — so nothing is said on either.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) fn report_asset_root(root: Option<&Path>) {
     match root {
         Some(root) if artwork_marker(root).is_file() => {
