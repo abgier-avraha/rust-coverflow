@@ -12,17 +12,18 @@
 # builds the library, because it is Rust; Gradle does the rest, from the project
 # in `android/`.
 #
-# WHY GRADLE IS HERE AT ALL, when the app has exactly one Java class — and why the
-# class is worth it. A controller on Android is read through the framework's own
-# callbacks on the activity and `InputDevice`; winit has no gamepad API and will
-# not be getting one, and the NDK input queue the events also reach is one winit is
-# woken by, so reading it races winit's event loop and loses. `MainActivity.java`
-# is a subclass of the platform's `NativeActivity` that taps those callbacks on the
-# way past and forwards them to Rust over JNI, and everything else reads its
-# gamepad events as Bevy's — see `src/pad.rs` for the whole argument. Shipping Java
-# means a dex, a dex means a build step that makes one, and `cargo-apk` cannot.
-# Hence Gradle: one `build.gradle` in `android/`, and the manifest and the activity
-# beside it. The native glue is untouched — the entry point is still
+# WHY GRADLE IS HERE AT ALL, when the app has exactly one Java class — and what
+# that class is now for. It no longer taps the pad: on a `NativeActivity` the
+# activity's input callbacks are never called at all, because the native glue reads
+# the input queue itself. So the buttons and a switch d-pad arrive through winit's
+# key events, and the sticks — with a d-pad that is a hat — through the two patched
+# crates in `vendor/`. What `MainActivity` is still for is `onCreate`: it scans the
+# input devices and tells Rust the pad's name and ids, which is what the prompt
+# artwork is chosen from, and it loads the library by name, without which JNI cannot
+# find anything in it. See the notes there and `src/pad.rs` for the whole argument.
+# Shipping Java means a dex, a dex means a build step that makes one, and `cargo-apk`
+# cannot. Hence Gradle: one `build.gradle` in `android/`, and the manifest and the
+# activity beside it. The native glue is untouched — the entry point is still
 # `ANativeActivity_onCreate`, still looked up through `android.app.lib_name` — so
 # this swap costs nothing but the build tool.
 #

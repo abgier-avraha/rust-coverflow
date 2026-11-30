@@ -2340,11 +2340,11 @@ fn android_keys_become_bevys_pad_buttons() {
         assert_eq!(pad_key(android(code)), Some(button), "keycode {code}");
     }
 
-    // And the d-pad, which does not arrive with Android's numbers at all: winit's
-    // table has no name for `KEYCODE_DPAD_*` but the arrow keys, so that is the
-    // shape it reaches here in. `input.rs` scrolls on `GamepadButton::DPad*`, not on
-    // arrows, so without this the d-pad does nothing at all — which is exactly what
-    // it did until this was put back.
+    // And the d-pad, from a pad that makes it four switches: winit's table has no
+    // name for `KEYCODE_DPAD_*` but the arrow keys, so that is the shape it reaches
+    // here in. `input.rs` scrolls on `GamepadButton::DPad*`, not on arrows, so
+    // without this such a d-pad would do nothing at all. A pad whose d-pad is a hat
+    // sends none of this and comes by `hat_change` instead — see the test below.
     for (key, button) in [
         (KeyCode::ArrowUp, GamepadButton::DPadUp),
         (KeyCode::ArrowDown, GamepadButton::DPadDown),
@@ -2402,12 +2402,74 @@ fn android_axes_become_bevys_sticks_the_right_way_up() {
     assert_eq!(axis_for(17), Some((GamepadAxis::LeftZ, 1.0)));
     assert_eq!(axis_for(18), Some((GamepadAxis::RightZ, 1.0)));
 
-    // The hat is not a stick: the system turns a d-pad into buttons, and reading
-    // the hat as well would count every press of it twice. Neither is a finger's
-    // axis, and neither is anything else on the list.
+    // The hat is not a stick: it is the d-pad, which `hat_change` reads as four
+    // buttons. Neither is a finger's axis, and neither is anything else on the list.
     for axis in [2, 3, 4, 8, 9, 10, 12, 13, 15, 16, 19, 22, 32, 48] {
         assert_eq!(axis_for(axis), None, "axis {axis}");
     }
+}
+
+/// A d-pad reported as a hat is four switches wearing two axes, and reads as buttons.
+///
+/// The Retroid Pocket 4 Pro is one: its d-pad is `ABS_HAT0X`/`ABS_HAT0Y`, and the
+/// `KEYCODE_DPAD_*` run its key layout declares is never sent. A d-pad read only as
+/// keys — which is what this was — therefore did nothing whatsoever on the one device
+/// it was written for. The ends of each axis are the presses, the middle is the
+/// release, and `Y` counts up the page like every other number on the platform.
+#[test]
+fn a_dpad_reported_as_a_hat_becomes_the_dpad_buttons() {
+    use GamepadButton::{DPadDown, DPadLeft, DPadRight, DPadUp};
+
+    // `AXIS_HAT_X` and `AXIS_HAT_Y`, with the end nearest -1 named first.
+    assert_eq!(hat_for(15), Some((DPadLeft, DPadRight)));
+    assert_eq!(hat_for(16), Some((DPadUp, DPadDown)));
+    for axis in [0, 1, 11, 12, 13, 14, 17, 18, 22, 23, 32] {
+        assert_eq!(hat_for(axis), None, "axis {axis}");
+    }
+
+    // Only the ends mean anything, and anything short of one is the middle: a hat
+    // reads -1, 0 or 1, but a driver reporting it as a fraction of its travel sends
+    // values either side of those three.
+    assert_eq!(hat_direction(1.0), 1);
+    assert_eq!(hat_direction(-1.0), -1);
+    assert_eq!(hat_direction(0.0), 0);
+    assert_eq!(hat_direction(0.49), 0);
+    assert_eq!(hat_direction(-0.49), 0);
+    assert_eq!(hat_direction(f32::NAN), 0);
+
+    // A press, the readings that repeat while it is held, and the release.
+    let mut held = 0;
+    assert_eq!(hat_change(15, 1.0, &mut held), (None, Some(DPadRight)));
+    assert_eq!(held, 1);
+    assert_eq!(
+        hat_change(15, 1.0, &mut held),
+        (None, None),
+        "a held direction repeats its reading, and only a change of it is a press"
+    );
+    assert_eq!(hat_change(15, 0.0, &mut held), (Some(DPadRight), None));
+    assert_eq!(hat_change(15, 0.0, &mut held), (None, None));
+
+    // Straight from one end to the other, which a thumb rolled across the d-pad
+    // does: the first direction is let go of before the second is taken.
+    let mut held = 0;
+    assert_eq!(hat_change(15, -1.0, &mut held), (None, Some(DPadLeft)));
+    assert_eq!(
+        hat_change(15, 1.0, &mut held),
+        (Some(DPadLeft), Some(DPadRight))
+    );
+
+    // Up is a negative Y, the way a screen counts down the page.
+    let mut held = 0;
+    assert_eq!(hat_change(16, -1.0, &mut held), (None, Some(DPadUp)));
+    assert_eq!(
+        hat_change(16, 1.0, &mut held),
+        (Some(DPadUp), Some(DPadDown))
+    );
+
+    // And an axis that is not a hat changes nothing, the state it was handed included.
+    let mut held = 0;
+    assert_eq!(hat_change(11, 1.0, &mut held), (None, None));
+    assert_eq!(held, 0);
 }
 
 /// A stick reads as a fraction of full travel, however the driver reports it.

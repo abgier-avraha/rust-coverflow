@@ -145,11 +145,11 @@ established after the symbols had been checked, the packagings compared and the
 installed APK pulled off the phone and read.
 
 What does arrive is winit's key events, because winit is the thing reading that queue.
-Every pad button turns up as an `Unidentified` carrying Android's own number, and the
-d-pad as the arrow key winit's table makes of `KEYCODE_DPAD_*`. That is the path the
-face buttons, both shoulders, the triggers, start, select and the stick clicks come by,
-and — once the arrows are recognised as the d-pad and taken back off the keyboard, so
-one press does not scroll two cases — the d-pad too.
+Every pad button turns up as an `Unidentified` carrying Android's own number, and a
+d-pad made of switches as the arrow key winit's table makes of `KEYCODE_DPAD_*`. That is
+the path the face buttons, both shoulders, the triggers, start, select and the stick
+clicks come by, and — once the arrows are recognised as the d-pad and taken back off the
+keyboard, so one press does not scroll two cases — such a d-pad too.
 
 `MainActivity` is still worth having: `onCreate` runs, and its scan of the connected
 input devices is what tells Rust the pad's name and its vendor and product ids, which
@@ -167,6 +167,16 @@ Both are the crates as published with one documented change each, wired in by
 `[patch.crates-io]`, so an upgrade is a re-vendor and the same two edits. Winit will not
 grow this upstream: `DeviceEvent::Motion` was deliberately removed from its other
 backends and gamepad support is "outside Winit's scope", which is what `pad.rs` is about.
+
+The **d-pad** has a second shape, and the Retroid Pocket 4 Pro uses that one. Its d-pad
+is a hat — `ABS_HAT0X`/`ABS_HAT0Y`, two axes reading -1, 0 or 1 — and although its key
+layout declares a `KEYCODE_DPAD_*` run, the hardware never sends one. A d-pad read only
+as keys therefore does nothing on it whatsoever, which is what this did: `getevent -lp`
+shows the hat, `input keyevent 22` still scrolled the row, and nothing on the pad moved
+it. So the hat is read as the four buttons it is. Its readings are absolute positions
+rather than steps, so only a *change* of one is a press — otherwise holding a direction
+for a second would be a few hundred. A pad may report both shapes, and then the two
+agree: the same button pressed twice in one frame is one `just_pressed` downstream.
 
 An arrow key on a Bluetooth keyboard also reads as the d-pad, since Android gives no way to tell the
 two apart.

@@ -6,11 +6,17 @@
 //! obvious one. It is worth writing down, because three of the four ways were tried
 //! and each failed for a different reason.
 //!
-//! **The buttons and the d-pad ride winit's key events.** A pad button arrives as a
-//! `KeyCode::Unidentified` carrying Android's own number, and the d-pad as the arrow
-//! key winit's table makes of `KEYCODE_DPAD_*`. [`pad_key`] reads both; the arrows
-//! have to be taken back off the keyboard afterwards, which is
-//! [`suppress_arrow_keys`]'s job.
+//! **The buttons ride winit's key events.** A pad button arrives as a
+//! `KeyCode::Unidentified` carrying Android's own number, and [`pad_key`] reads it.
+//!
+//! **The d-pad comes one of two ways, and a pad picks which.** A d-pad that is four
+//! switches sends `KEYCODE_DPAD_*`, which winit has no name for but the arrow keys —
+//! so it arrives as `KeyCode::ArrowRight`, [`pad_key`] reads it, and
+//! [`suppress_arrow_keys`] then takes it back off the keyboard, because `input.rs`
+//! scrolls on arrows as well and would count one press twice. A d-pad that is a *hat*
+//! sends no keys whatsoever, only `AXIS_HAT_X`/`AXIS_HAT_Y` — and on a build that read
+//! only keys, such a d-pad did nothing at all, which is what the Retroid Pocket 4 Pro
+//! does. So the hat is read as buttons too, by [`hat_change`].
 //!
 //! **The sticks needed winit itself patched.** Android delivers a stick as a
 //! `MotionEvent` axis, and winit's Android backend had never reported one — it
@@ -77,15 +83,17 @@ use bevy::input::keyboard::KeyboardInput;
 /// BACK key into this app on a Retroid Pocket 4 Pro leaves it running, and neither
 /// `dispatchKeyEvent` nor `onKeyDown` is asked. What does arrive is winit's key
 /// events, because winit is reading that queue — a pad button as an `Unidentified`
-/// carrying Android's own number, and the d-pad as the *arrow key* winit's table
-/// maps it onto.
+/// carrying Android's own number, and a d-pad made of switches as the *arrow key*
+/// winit's table maps it onto.
 ///
-/// The arrows are here because the system reports a d-pad press as
-/// `KEYCODE_DPAD_*` whether the pad underneath calls it a set of buttons or a hat,
-/// and winit has no name for those but the arrow keys. They are also the one thing
-/// two paths could both act on — `input.rs` scrolls on arrows as well as on
-/// `GamepadButton::DPad*` — so [`suppress_arrow_keys`] takes the key back off the
-/// keyboard once the pad has claimed it.
+/// The arrows are here because a d-pad that is four switches sends
+/// `KEYCODE_DPAD_*`, and winit has no name for those but the arrow keys. They are
+/// also the one thing two paths could both act on — `input.rs` scrolls on arrows as
+/// well as on `GamepadButton::DPad*` — so [`suppress_arrow_keys`] takes the key back
+/// off the keyboard once the pad has claimed it.
+///
+/// A d-pad that is a hat sends none of this, and never reaches the function at all:
+/// see [`hat_change`].
 #[allow(dead_code)]
 pub(crate) fn pad_key(key: KeyCode) -> Option<GamepadButton> {
     match key {
@@ -192,10 +200,10 @@ mod motion_axis {
 /// its right stick there tends to put something else on `Z`/`Rz`, and the wrong
 /// guess is a stick that fights itself.
 ///
-/// The hat — the d-pad reported as axes rather than as buttons — is deliberately
-/// *not* here. The system turns a hat into `KEYCODE_DPAD_*` keys as well, which
-/// [`button_for`] already reads, and reading the hat as well would count every
-/// press of it twice.
+/// The hat — the d-pad reported as axes rather than as switches — is deliberately
+/// *not* here: it is not an analog stick, and treating it as one would leave the four
+/// directions as a pair of axes nothing in the app reads. [`hat_change`] reads it as
+/// the four buttons it is.
 ///
 /// Y comes back **negated**, because the platforms disagree about which way is up.
 /// Android reports a stick pushed up as a negative Y, the way a screen counts down
@@ -213,12 +221,81 @@ pub(crate) fn axis_for(axis: u32) -> Option<(GamepadAxis, f32)> {
         LTRIGGER => (GamepadAxis::LeftZ, 1.0),
         RTRIGGER => (GamepadAxis::RightZ, 1.0),
         // Named and rejected rather than left to the catch-all, because it is the
-        // one axis on the pad that looks mappable and must not be: the d-pad
-        // reaches us as buttons, and reading the hat as well would count every
-        // press of it twice.
+        // one axis on the pad that looks mappable and must not be: the hat is the
+        // d-pad, and it reaches Bevy as buttons — see `hat_change`.
         HAT_X | HAT_Y => return None,
         _ => return None,
     })
+}
+
+/// The two d-pad buttons a hat axis reaches, the end nearest -1 first.
+///
+/// A d-pad that is not four switches is a hat: two axes that each read -1, 0 or 1.
+/// The negative end of `Y` is *up*, because a hat's numbers are a screen's numbers —
+/// the same convention that makes a stick's `Y` negative upwards, two functions down.
+#[allow(dead_code)]
+pub(crate) fn hat_for(axis: u32) -> Option<(GamepadButton, GamepadButton)> {
+    use motion_axis::*;
+    match axis {
+        HAT_X => Some((GamepadButton::DPadLeft, GamepadButton::DPadRight)),
+        HAT_Y => Some((GamepadButton::DPadUp, GamepadButton::DPadDown)),
+        _ => None,
+    }
+}
+
+/// How far a hat has to be pushed before its end counts as a press.
+///
+/// A hat is four switches so it reads -1, 0 or 1 — but the NDK hands through
+/// whatever the driver said, and a driver reporting a hat as a fraction of its
+/// travel reports a press anywhere above the middle. The middle of the range is the
+/// only place that is neither a press nor a release.
+const HAT_PRESSED: f32 = 0.5;
+
+/// Which end of a hat an axis reading is holding down: -1, 0 or 1. Pure.
+#[allow(dead_code)]
+pub(crate) fn hat_direction(value: f32) -> i32 {
+    if !value.is_finite() {
+        0
+    } else if value >= HAT_PRESSED {
+        1
+    } else if value <= -HAT_PRESSED {
+        -1
+    } else {
+        0
+    }
+}
+
+/// What one hat reading changes: the button it lets go of, and the one it takes.
+///
+/// `held` is the direction that axis was last seen at, and is updated in place. A
+/// hat sends an event only when something moves, but every one of those events is an
+/// absolute position rather than a step, so the reading repeats for as long as a
+/// direction is held and only a *change* of it means anything — without that, a
+/// d-pad held for a second would be a few hundred presses. Both ends are in the same
+/// axis, so a thumb rolled straight across it lets one go before taking the other.
+///
+/// Pure, so all four directions, the return to the middle and the repeat can be held
+/// by a test without a pad to hand.
+#[allow(dead_code)]
+pub(crate) fn hat_change(
+    axis: u32,
+    value: f32,
+    held: &mut i32,
+) -> (Option<GamepadButton>, Option<GamepadButton>) {
+    let Some((negative, positive)) = hat_for(axis) else {
+        return (None, None);
+    };
+    let now = hat_direction(value);
+    let was = std::mem::replace(held, now);
+    if now == was {
+        return (None, None);
+    }
+    let at = |direction: i32| match direction {
+        -1 => Some(negative),
+        1 => Some(positive),
+        _ => None,
+    };
+    (at(was), at(now))
 }
 
 /// An axis reading as a fraction of full travel, the way the rest of the app
@@ -493,16 +570,81 @@ struct SeenPad {
     buttons: std::collections::HashSet<GamepadButton>,
 }
 
-/// The sticks, from the patched `winit` — see `AndroidGamepadAxisChanged`.
+/// What the d-pad is doing, for the pads that report it as a hat.
+///
+/// A hat is two axes rather than four switches, and each reading is an absolute
+/// position: [`hat_change`] needs the one before it to know whether anything has
+/// changed, and the two axes are tracked apart because a thumb can hold one while
+/// rolling the other.
+#[cfg(target_os = "android")]
+#[derive(Resource, Default)]
+struct Hat {
+    x: i32,
+    y: i32,
+}
+
+/// One axis reading, from either route: the stick it moves, or the d-pad button it
+/// presses.
+///
+/// Both routes hand over the same thing — Android's axis number and a value — so what
+/// a reading *means* is decided here, once, rather than twice with the chance to
+/// disagree.
+#[cfg(target_os = "android")]
+fn axis_reading(
+    device: Entity,
+    hat: &mut Hat,
+    seen: &mut SeenPad,
+    raw: &mut EventWriter<RawGamepadEvent>,
+    number: u32,
+    value: f32,
+) {
+    if let Some((axis, sign)) = axis_for(number) {
+        if seen.axes.insert(number) {
+            info!("pad: axis {number} reads {value:.3} -> {axis:?}");
+        }
+        raw.send(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+            device,
+            axis,
+            normalise_axis(value) * sign,
+        )));
+        return;
+    }
+
+    // The d-pad, if this pad reports it as a hat rather than as four switches. Its
+    // readings are absolute and repeat for as long as a direction is held, so only a
+    // change is logged: one line per press, which is what the axis log above is for
+    // the sticks — somewhere to look when a control seems to do nothing.
+    let held = match number {
+        motion_axis::HAT_X => &mut hat.x,
+        motion_axis::HAT_Y => &mut hat.y,
+        _ => return,
+    };
+    let (released, pressed) = hat_change(number, value, held);
+    if let Some(button) = released {
+        raw.send(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+            device, button, 0.0,
+        )));
+    }
+    if let Some(button) = pressed {
+        info!("pad: hat axis {number} -> {button:?}");
+        raw.send(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+            device, button, 1.0,
+        )));
+    }
+}
+
+/// The sticks and the hat, from the patched `winit` — see
+/// `AndroidGamepadAxisChanged`.
 ///
 /// This is the route the analog sticks take, and the reason `vendor/` exists. The
-/// Android backend of winit reports each axis as a `DeviceEvent::Motion`, the
-/// patched `bevy_winit` hands it up as a Bevy event, and the mapping onto Bevy's
-/// sticks — including which way up Y counts — is the same `axis_for` table the Java
-/// side would have used had it ever been called.
+/// Android backend of winit reports each axis as a `DeviceEvent::Motion`, the patched
+/// `bevy_winit` hands it up as a Bevy event, and every reading goes to
+/// `axis_reading` — so a stick, and a d-pad that is a hat, are read the same way
+/// whichever of the two routes they arrive on.
 #[cfg(target_os = "android")]
 fn android_axes(
     pad: Res<AndroidPad>,
+    mut hat: ResMut<Hat>,
     mut seen: ResMut<SeenPad>,
     mut changes: EventReader<bevy::winit::AndroidGamepadAxisChanged>,
     mut raw: EventWriter<RawGamepadEvent>,
@@ -515,29 +657,23 @@ fn android_axes(
     };
 
     for change in changes.read() {
-        let Some((axis, sign)) = axis_for(change.axis) else {
-            continue;
-        };
-        if seen.axes.insert(change.axis) {
-            info!(
-                "pad: axis {} reads {:.3} -> {axis:?}",
-                change.axis, change.value
-            );
-        }
-        raw.send(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+        axis_reading(
             device,
-            axis,
-            normalise_axis(change.value) * sign,
-        )));
+            &mut hat,
+            &mut seen,
+            &mut raw,
+            change.axis,
+            change.value,
+        );
     }
 }
 
 /// Take the arrow keys back off the keyboard once the d-pad has claimed them.
 ///
-/// The d-pad arrives as the arrow keys, and `input.rs` scrolls on arrows as well as
-/// on `GamepadButton::DPad*` — deliberately, because a keyboard should scroll too.
-/// Both acting on one press moves the row two cases, so the arrow is reset for the
-/// frame. It runs *after* `InputSystem` because that is what fills
+/// A d-pad that is four switches arrives as the arrow keys, and `input.rs` scrolls on
+/// arrows as well as on `GamepadButton::DPad*` — deliberately, because a keyboard
+/// should scroll too. Both acting on one press moves the row two cases, so the arrow
+/// is reset for the frame. It runs *after* `InputSystem` because that is what fills
 /// `ButtonInput<KeyCode>`; before it there is nothing to take back.
 #[cfg(target_os = "android")]
 fn suppress_arrow_keys(
@@ -604,6 +740,7 @@ fn android_keys(
 fn android_pad(
     mut commands: Commands,
     mut pad: ResMut<AndroidPad>,
+    mut hat: ResMut<Hat>,
     mut seen: ResMut<SeenPad>,
     mut raw: EventWriter<RawGamepadEvent>,
     mut connections: EventWriter<GamepadConnectionEvent>,
@@ -639,18 +776,8 @@ fn android_pad(
                 }
             }
             bridge::PadMessage::Axis { axis, value } => {
-                if seen.axes.insert(axis) {
-                    info!(
-                        "pad: axis {axis} reads {value:.3} -> {:?}",
-                        axis_for(axis).map(|(axis, _)| axis)
-                    );
-                }
-                if let (Some(device), Some((axis, sign))) = (pad.0, axis_for(axis)) {
-                    raw.send(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
-                        device,
-                        axis,
-                        normalise_axis(value) * sign,
-                    )));
+                if let Some(device) = pad.0 {
+                    axis_reading(device, &mut hat, &mut seen, &mut raw, axis, value);
                 }
             }
             bridge::PadMessage::Button { keycode, pressed } => {
@@ -680,6 +807,7 @@ impl Plugin for AndroidPadPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AndroidPad>()
             .init_resource::<SeenPad>()
+            .init_resource::<Hat>()
             // Before `InputSystem`, so a frame's events are in Bevy's hands before
             // the pipeline turns them into components, and long before anything in
             // `Update` reads them. `android_pad` drains what came over JNI and
