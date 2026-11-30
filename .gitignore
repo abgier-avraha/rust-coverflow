@@ -28,3 +28,15 @@ __pycache__/
 
 # The web demo is built, not committed: see scripts/build-wasm.sh.
 web/dist/
+
+# The Android build: see scripts/package-android.sh, and android/ for the project.
+# Gradle's own output, and the shared library the script builds and leaves in the
+# source tree for Gradle to package — the library is a build product either way,
+# and `local.properties` is the SDK path on whichever machine ran the build.
+/android/app/build/
+/android/app/src/main/jniLibs/
+/android/.gradle/
+/android/local.properties
+/android/app/release/
+
+thoughts.md

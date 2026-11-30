@@ -5,14 +5,6 @@ Bevy 0.15 (wgpu).
 
 **Web demo: <https://abgier-avraha.github.io/rust-coverflow/>**
 
-It is a prototype, and it runs. Twelve GameCube games and twelve PlayStation 2 games sit
-in a fanned arc on a mirror floor, in front of a glowing wave backdrop, each on a case
-generated procedurally in code and wearing a real scanned sleeve — front, spine and back
-out of one image, wrapped round the case, so a case turned by hand reads the way the real
-thing does. Clicking one brings it forward into a detail view with the game's own screen
-beside it. There is no emulator integration and no database yet, and the four actions are
-decoration.
-
 ## Requirements
 
 - **Rust**, through `rustup`. The version is pinned in `rust-toolchain.toml`, and rustup
@@ -86,8 +78,8 @@ draws it.
 ## Android
 
 ```bash
-scripts/package-android.sh                       # -> target/.../apk/rust-coverflow.apk
-scripts/package-android.sh --run                 # build, install on the attached device, follow logcat
+scripts/package-android.sh                       # -> dist/rust-coverflow.apk
+scripts/package-android.sh --run                 # build, install on the attached device, launch it
 scripts/package-android.sh --abi x86_64-linux-android   # for an emulator image
 ```
 
@@ -96,11 +88,16 @@ second copy of Bevy to compile and a second `.so` in the APK. `--abi` swaps the 
 first build is slow whatever it is building: it is all of Bevy, for a target nothing has
 compiled for yet.
 
-`cargo-apk` is the whole of it: it drives the NDK build, writes the manifest out of
-`[package.metadata.android]` in `Cargo.toml`, packs the artwork into the APK and signs it, so
-there is no Gradle project here to keep in step. The script finds the SDK and NDK, picks a JDK
-new enough for the build-tools' `apksigner`, adds the Rust targets and installs `cargo-apk`
-itself; all you need first is an SDK and an NDK, with `ANDROID_HOME` pointing at the SDK.
+Two tools make it. Cargo builds the shared library, because it is Rust. Gradle — from the project in
+`android/` — writes the manifest, compiles the one Java class, packs the artwork into the APK's own
+`assets/` and signs the result. The script finds the SDK, the NDK and a JDK new enough for Gradle,
+points the Rust build at the NDK's compiler for the target, and adds the Rust target itself; all you
+need first is an SDK and an NDK, with `ANDROID_HOME` pointing at the SDK.
+
+Gradle is here for exactly one reason, and it is a good one: the app's controller support needs a
+Java class on the activity, shipping Java means a dex, and no amount of Cargo will make one. See
+below for what the class does — it is `android/app/src/main/java/.../MainActivity.java`, it is sixty
+lines, and it is the whole of the Java in this project.
 
 It builds `--example rust_coverflow` — and that is not a demo. Android runs an app's native code
 out of a shared library rather than an executable, so the crate has to be a `cdylib` for an APK
@@ -110,10 +107,11 @@ example is the same `src/main.rs` as the binary, and the `#[bevy_main]` on its `
 makes Android reach it through `android_main`.
 
 The one place Android needs Bevy built differently is that entry point. Bevy 0.15 hands the app to
-the GameActivity SDK by default, which needs a Java class that `cargo-apk` has no way to ship, so
-`Cargo.toml` turns that default off and uses the platform's own `NativeActivity` glue instead.
-Without it the app installs, launches, and dies on `ANativeActivity_onCreate not found` — there is a
-note on the feature list that does it, and why.
+the GameActivity SDK by default, which would mean subclassing `com.google.androidgamesdk.GameActivity`
+and shipping that SDK for a Java class this app has no use for, so `Cargo.toml` turns that default
+off and uses the platform's own `NativeActivity` glue instead — which is the class `MainActivity`
+extends. Without it the app installs, launches, and dies on `ANativeActivity_onCreate not found` —
+there is a note on the feature list that does it, and why.
 
 The artwork rides inside the APK's own `assets/`, which is where Bevy's Android asset reader
 looks — there is no directory beside the binary for the probe in `cli.rs` to find, and the warning
@@ -123,14 +121,60 @@ every sleeve on its fallback panel split; that costs nothing today, because all 
 at the same even thirds and `WrapUv::FALLBACK` is that same split to three decimal places, but a
 sleeve cut any other way would show it.
 
-Gamepads are the one feature that does not come along: Bevy reads them through `gilrs`, which has
-no Android backend, so the app logs `Failed to start Gilrs` at startup and the pad prompts follow
-the keyboard alone.
+Gamepads work, and how they work is worth knowing, because the obvious route is a dead end. Bevy reads
+pads through `gilrs`, which has no Android backend — the app still logs `Failed to start Gilrs` at
+startup, and that line is expected, as is `pad.rs` being what fills the gap.
+
+winit cannot be the route. It maps a pad's buttons onto key events with no name, never emits the axes
+at all — it forwards a motion event only as a *touch*, and a touch is a position, not a pair of axes —
+and it is not going to change. `DeviceEvent::Motion` was deliberately removed as "outside Winit's
+scope", and the PR that would have re-added it for Android was closed unmerged by its own author,
+who wrote that the axes belong in "a dedicated Android/gamepad input layer". The NDK input queue
+those events also reach is no help either: winit owns it and its event loop is *woken* by it, so
+reading it per frame races winit and loses — one event in six, measured — and holding it stops
+winit's loop altogether, at which point the app freezes and Android kills it for not answering
+(`Waited 5003ms for MotionEvent`).
+
+So the layer is the one Android documents, with one correction that took a device to
+find. `MainActivity.java` subclasses the platform's `NativeActivity` and overrides
+`onGenericMotionEvent`, `onKeyDown`/`onKeyUp` and `dispatchKeyEvent` — and on a
+`NativeActivity` **none of them are ever called**. The native glue attaches the input
+queue and reads it itself; the Java side of the activity is bypassed entirely.
+Injecting the BACK key into the app leaves it running, which is how that was finally
+established after the symbols had been checked, the packagings compared and the
+installed APK pulled off the phone and read.
+
+What does arrive is winit's key events, because winit is the thing reading that queue.
+Every pad button turns up as an `Unidentified` carrying Android's own number, and the
+d-pad as the arrow key winit's table makes of `KEYCODE_DPAD_*`. That is the path the
+face buttons, both shoulders, the triggers, start, select and the stick clicks come by,
+and — once the arrows are recognised as the d-pad and taken back off the keyboard, so
+one press does not scroll two cases — the d-pad too.
+
+`MainActivity` is still worth having: `onCreate` runs, and its scan of the connected
+input devices is what tells Rust the pad's name and its vendor and product ids, which
+is what the prompt artwork is chosen from. Its input callbacks are kept because they
+are harmless, and the day a glue version behaves differently they will start working
+rather than start being missed.
+
+The **analog sticks** needed winit itself patched, and that is what `vendor/` is. A
+stick is a `MotionEvent` axis, and winit's Android backend had never reported one: it
+forwarded motion only along its touch path, where a stick becomes a *position* and the
+readings are lost. `DeviceEvent::Motion` already existed in winit for exactly this — it
+had simply never been emitted on Android — so `vendor/winit` emits it, and
+`vendor/bevy_winit` carries it up as `AndroidGamepadAxisChanged` for `pad.rs` to map.
+Both are the crates as published with one documented change each, wired in by
+`[patch.crates-io]`, so an upgrade is a re-vendor and the same two edits. Winit will not
+grow this upstream: `DeviceEvent::Motion` was deliberately removed from its other
+backends and gamepad support is "outside Winit's scope", which is what `pad.rs` is about.
+
+An arrow key on a Bluetooth keyboard also reads as the d-pad, since Android gives no way to tell the
+two apart.
 
 ## Tests
 
 ```bash
-cargo test-host   # 80 tests, against the host target
+cargo test-host   # 85 tests, against the host target
 cargo lint        # clippy
 cargo fmt
 ```
@@ -187,6 +231,7 @@ is one you have to read to find the start of.
 | `hud.rs` | The title card and the action row |
 | `prompts.rs` | Which controller is in the player's hands, and the prompt for it |
 | `input.rs` | Keyboard, mouse, wheel and gamepad, and what they do to the row |
+| `pad.rs` | The pad on Android, which Bevy's own gamepad support cannot see |
 | `popup.rs` | The tuning panels, and the config they add up to |
 | `debug.rs` | The measurements overlay and the capture flag |
 | `cli.rs` | The command line, and finding the assets beside the binary |
@@ -195,7 +240,7 @@ is one you have to read to find the start of.
 
 `scripts/` is the tooling around it: `build-wasm.sh` (the web build), `package-windows.sh`
 (a runnable folder: the exe, its assets and a readme), `package-android.sh` (an APK, through
-`cargo-apk`), `fetch_test_art.sh` and
+Gradle), `fetch_test_art.sh` and
 `prepare_test_art.py` (the sleeves), `prepare_badges.py` (the console badges),
 `rasterise_icons.py` (the action icons), `pe_stack.py` (the stack the linker got), and the
 `measure_*.py` scripts, which read the concept art and a screenshot and report the same

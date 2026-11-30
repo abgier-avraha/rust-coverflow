@@ -2,50 +2,60 @@
 #
 # Build an Android APK.
 #
-#   scripts/package-android.sh                 # release, every ABI in Cargo.toml
-#   scripts/package-android.sh --debug         # a debuggable build
-#   scripts/package-android.sh --abi aarch64-linux-android   # just one, to save a build
-#   scripts/package-android.sh --run           # build, install on the attached device, follow logcat
+#   scripts/package-android.sh                 # release
+#   scripts/package-android.sh --debug         # a debuggable build, signed with the debug key
+#   scripts/package-android.sh --abi x86_64-linux-android   # just one, to save a build
+#   scripts/package-android.sh --run           # build, install on the attached device, launch it
 #
 # An APK is four things: a shared library the system `dlopen`s, a binary
-# `AndroidManifest`, the app's assets, and a signature. `cargo-apk` assembles all
-# four — driving the NDK build, writing the manifest out of
-# `[package.metadata.android]` in `Cargo.toml`, packing the artwork and signing
-# the result — so this repository needs no Gradle project to keep in step, and
-# this script is the whole of the Android tooling.
+# `AndroidManifest`, the app's assets, and a signature. Two tools make it. Cargo
+# builds the library, because it is Rust; Gradle does the rest, from the project
+# in `android/`.
 #
-# WHY THE APK IS BUILT FROM AN EXAMPLE: Android runs an app's native code out of
-# a `.so` rather than an executable, so the crate has to be buildable as a
-# `cdylib`, and `cargo-apk` rejects a plain binary outright. The `cdylib` is
-# declared as the *example* `rust_coverflow` — see `Cargo.toml` — because Cargo
-# builds examples only when they are asked for: the desktop `cargo run`, the
-# `cargo test-host` suite and the wasm build are all left exactly as they were,
-# and `cargo apk build --example` is the one thing that asks for the shared
-# library the APK is built around.
+# WHY GRADLE IS HERE AT ALL, when the app has exactly one Java class — and why the
+# class is worth it. A controller on Android is read through the framework's own
+# callbacks on the activity and `InputDevice`; winit has no gamepad API and will
+# not be getting one, and the NDK input queue the events also reach is one winit is
+# woken by, so reading it races winit's event loop and loses. `MainActivity.java`
+# is a subclass of the platform's `NativeActivity` that taps those callbacks on the
+# way past and forwards them to Rust over JNI, and everything else reads its
+# gamepad events as Bevy's — see `src/pad.rs` for the whole argument. Shipping Java
+# means a dex, a dex means a build step that makes one, and `cargo-apk` cannot.
+# Hence Gradle: one `build.gradle` in `android/`, and the manifest and the activity
+# beside it. The native glue is untouched — the entry point is still
+# `ANativeActivity_onCreate`, still looked up through `android.app.lib_name` — so
+# this swap costs nothing but the build tool.
+#
+# WHY THE LIBRARY IS BUILT FROM AN EXAMPLE: Android runs an app's native code out
+# of a `.so` rather than an executable, so the crate has to be buildable as a
+# `cdylib`. That is declared as the *example* `rust_coverflow` — see `Cargo.toml` —
+# because Cargo builds examples only when they are asked for: the desktop
+# `cargo run`, the `cargo test-host` suite and the wasm build are all left exactly
+# as they were, and this script is the one thing that asks for the shared library.
 #
 # The one-time setup, none of it inside this repository:
 #
 #   - the Android SDK and NDK, with `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) set.
 #     The NDK is found under `$ANDROID_HOME/ndk/` unless `ANDROID_NDK_HOME` names
-#     one, because `cargo-apk` itself only reads the latter.
-#   - a JDK 11 or newer. `apksigner`, `zipalign` and `keytool` come from the
-#     build-tools as Java programs, and the newest build-tools refuse to run on
-#     the JDK a distribution usually ships as `java`. This script looks for a
-#     newer one and points `JAVA_HOME` at it.
+#     one.
+#   - a JDK 17 or newer: Gradle needs one, and so do the build-tools Gradle drives
+#     underneath. A distribution's `java` often is not one, so this script looks
+#     for a newer JDK and points `JAVA_HOME` at it.
 #
-# The script adds the Rust targets and installs `cargo-apk` itself, since both
-# are the project's business rather than the machine's.
+# The script adds the Rust targets itself, since that is the project's business
+# rather than the machine's.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(dirname "$here")"
 
-name="rust-coverflow"      # the APK's file name, from `apk_name` in Cargo.toml
-example="rust_coverflow"   # the `cdylib` example the APK is built from
-# Kept in step with `build_targets` in Cargo.toml by hand: the list is named
-# rather than derived because it is also the list `rustup target add` needs, and
-# a wrong name there is a build that stops rather than an image that will not
-# install.
+name="rust-coverflow"      # the APK's file name, and the Gradle module's label
+package="com.abgieravraha.rustcoverflow"
+activity=".MainActivity"
+example="rust_coverflow"   # the `cdylib` example the library is built from
+# Kept in step with the linker setup below by hand: the list is named rather than
+# derived because it is also the Rust target names, and a wrong one is a build
+# that stops rather than an image that will not install.
 default_abis=(aarch64-linux-android)
 release=1
 run=0
@@ -84,9 +94,9 @@ done
 
 cd "$root"
 
-# 1. The Android SDK. `cargo-apk` reads `ANDROID_HOME` (or the older
-#    `ANDROID_SDK_ROOT`) and nothing else, so a value already in the environment
-#    wins; failing that, look where a plain `sdkmanager` install lands.
+# 1. The Android SDK, which Gradle reads out of `ANDROID_HOME` (or the older
+#    `ANDROID_SDK_ROOT`). A value already in the environment wins; failing that,
+#    look where a plain `sdkmanager` install lands.
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [ -z "$sdk" ]; then
     for candidate in "$HOME/Android/Sdk" "$HOME/Android" "$HOME/Library/Android/sdk"; do
@@ -104,9 +114,9 @@ fi
 export ANDROID_HOME="$sdk"
 echo "==> SDK: $ANDROID_HOME"
 
-# 2. The NDK. `cargo-apk` only looks for `ANDROID_NDK_HOME` (and its older
-#    spellings) — it does not scan `$ANDROID_HOME/ndk`, which is where the SDK
-#    manager puts them — so pick the newest installation and export it.
+# 2. The NDK, for the C dependencies and the linker. Gradle can find it by
+#    `ndkVersion` alone, but Cargo cannot: the targets below are what tell `cc` and
+#    `rustc` which clang to use.
 ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
 if [ -z "$ndk" ] && [ -d "$sdk/ndk-bundle" ]; then
     ndk="$sdk/ndk-bundle"
@@ -121,12 +131,33 @@ if [ -z "$ndk" ] || [ ! -d "$ndk" ]; then
     exit 1
 fi
 export ANDROID_NDK_HOME="$ndk"
-echo "==> NDK: $ANDROID_NDK_HOME"
+# The NDK ships one toolchain per host, and its name is the host it was unpacked
+# for. Only the three the Android NDK supports are listed; anything else is a
+# machine this has not been run on.
+case "$(uname -s)" in
+Linux) ndk_host=linux-x86_64 ;;
+Darwin) ndk_host=darwin-x86_64 ;;
+MINGW* | MSYS* | CYGWIN*) ndk_host=windows-x86_64 ;;
+*)
+    echo "error: unsupported host $(uname -s) for the Android NDK" >&2
+    exit 1
+    ;;
+esac
+ndk_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin"
+if [ ! -d "$ndk_bin" ]; then
+    echo "error: no toolchain at $ndk_bin" >&2
+    exit 1
+fi
+echo "==> NDK: $ndk"
 
-# 3. A JDK the build-tools will run on. `apksigner` and `zipalign` are Java
-#    programs in `build-tools/`, and the newest want a JDK 11 or later, which
-#    the `java` on a distribution's PATH often is not — hence the search rather
-#    than trusting `JAVA_HOME`.
+# 3. A JDK 17 or newer — a JDK, not a JRE. Gradle wants one, and the Android
+#    plugin wants a program in it: before it compiles the app's own Java it builds
+#    a JDK image out of the platform's `core-for-system-modules.jar`, and the tool
+#    that does it is `jlink`, which a headless JRE does not have. A distribution
+#    usually installs the JRE, so this searches rather than trusting `JAVA_HOME`,
+#    and looks for `jlink` rather than for `java`: without the check the build dies
+#    three minutes in on a `JdkImageTransform`, which reads as a Gradle bug rather
+#    than as a missing program.
 java_major() {
     "$1/bin/java" -version 2>&1 |
         sed -n 's/.*version "\([0-9][0-9]*\)\..*/\1/p' | head -n 1
@@ -136,12 +167,13 @@ find_jdk() {
     for dir in "${JAVA_HOME:-}" "$ANDROID_HOME/jbr" /usr/lib/jvm/java-2[1-9]-* \
         /usr/lib/jvm/java-1[7-9]-* /usr/lib/jvm/*; do
         [ -n "$dir" ] && [ -x "$dir/bin/java" ] || continue
+        [ -x "$dir/bin/jlink" ] || continue
         major="$(java_major "$dir")"
-        # Java 8 and older report their version as "1.8", so a leading 1 is the
-        # 8 line; anything else is already the feature release.
+        # Java 8 and older report their version as "1.8", so a leading 1 is the 8
+        # line; anything else is already the feature release.
         [ -n "$major" ] || continue
         [ "$major" = "1" ] && major=8
-        if [ "$major" -ge 11 ]; then
+        if [ "$major" -ge 17 ]; then
             echo "$dir"
             return 0
         fi
@@ -149,9 +181,11 @@ find_jdk() {
     return 1
 }
 if ! jdk="$(find_jdk)"; then
-    echo "error: no JDK 11 or newer found." >&2
-    echo "       The build-tools' apksigner and keytool need one; install e.g." >&2
-    echo "       openjdk-21-jdk-headless, or set JAVA_HOME at one." >&2
+    echo "error: no JDK 17 or newer found. A JRE is not enough — Gradle needs jlink." >&2
+    echo "       Install one (openjdk-21-jdk-headless), or unpack a JDK 21 into" >&2
+    echo "       \$ANDROID_HOME/jbr, which is where Android Studio keeps its own:" >&2
+    echo "         curl -L https://api.adoptium.net/v3/binary/latest/21/ga/linux/x64/jdk/hotspot/normal/eclipse \\" >&2
+    echo "           | tar -xz --strip-components=1 -C \"$ANDROID_HOME/jbr\"" >&2
     exit 1
 fi
 export JAVA_HOME="$jdk"
@@ -159,41 +193,141 @@ PATH="$JAVA_HOME/bin:$PATH"
 export PATH
 echo "==> JDK: $JAVA_HOME"
 
-# 4. The Rust targets. The toolchain is pinned in `rust-toolchain.toml`, which
-#    rustup resolves for every command run from this directory, so the targets
-#    have to be added to *that* toolchain — the one thing the file does not
-#    carry. `.github/workflows/pages.yml` reads the channel the same way.
+# 4. The Rust targets, and the toolchain to build them with. The toolchain is
+#    pinned in `rust-toolchain.toml`, which rustup resolves for every command run
+#    from this directory, so the targets have to be added to *that* toolchain —
+#    the one thing the file does not carry.
 channel="$(awk -F'"' '/^channel =/ {print $2}' rust-toolchain.toml)"
 if [ -z "$channel" ]; then
     echo "error: could not read the toolchain channel out of rust-toolchain.toml" >&2
     exit 1
 fi
 abis=("${default_abis[@]}")
-[ -n "$abi" ] && abis=("$abi")
-for target in "${abis[@]}"; do
-    if rustup target list --installed --toolchain "$channel" 2>/dev/null | grep -qx "$target"; then
-        continue
-    fi
-    echo "==> rustup target add $target --toolchain $channel"
-    rustup target add "$target" --toolchain "$channel"
-done
-
-# 5. cargo-apk, which is the whole of the Android build. Installed against the
-#    pinned toolchain on purpose: a distribution's default cargo can be too old
-#    to even resolve cargo-apk's own dependencies.
-if ! command -v cargo-apk >/dev/null 2>&1; then
-    echo "==> cargo-apk is not on PATH; installing it"
-    cargo +"$channel" install cargo-apk
+if [ -n "$abi" ]; then
+    abis=("$abi")
 fi
 
-# 6. Signing. `cargo-apk` signs a debug build with a throwaway key it generates
-#    for you, but refuses to sign a *release* one without a real keystore —
-#    which is right, since the key is what lets a later build install over an
-#    earlier one. Rather than stop with that, make one the first time and keep
-#    it, so every release build after this is signed with the same key and
-#    installs over the last. Point `CARGO_APK_RELEASE_KEYSTORE` at your own to
-#    sign with that instead, which is what a real release should do.
-if [ "$release" -eq 1 ] && [ -z "${CARGO_APK_RELEASE_KEYSTORE:-}" ]; then
+# Android's own name for each architecture, which is what the `jniLibs` folder has
+# to be called, and the clang prefix the NDK uses for it. A target with neither is
+# one this script does not know, and stops rather than guessing.
+clang_triple() {
+    case "$1" in
+    aarch64-linux-android) echo aarch64-linux-android ;;
+    x86_64-linux-android) echo x86_64-linux-android ;;
+    armv7-linux-androideabi) echo armv7a-linux-androideabi ;;
+    i686-linux-android) echo i686-linux-android ;;
+    esac
+}
+jni_folder() {
+    case "$1" in
+    aarch64-linux-android) echo arm64-v8a ;;
+    x86_64-linux-android) echo x86_64 ;;
+    armv7-linux-androideabi) echo armeabi-v7a ;;
+    i686-linux-android) echo x86 ;;
+    esac
+}
+
+# The API level the NDK's clang wrappers are named after, which is the app's
+# `minSdk` — one of the two copies of it that have to agree, the other being
+# `minSdk` in `android/app/build.gradle`. 26 is Android 8, which is Bevy's floor.
+api=26
+for target in "${abis[@]}"; do
+    triple="$(clang_triple "$target")"
+    if [ -z "$triple" ]; then
+        echo "error: no clang triple known for the Rust target $target" >&2
+        exit 2
+    fi
+    cc="$ndk_bin/${triple}${api}-clang"
+
+    # rustc's linker, and what a build script compiling C looks for. Cargo's
+    # variable for the linker is the target shouted with its hyphens turned into
+    # underscores; `cc` reads the same spelling in lower case, and the hyphenated
+    # name it documents first is not one bash will `export` at all.
+    upper="$(echo "$target" | tr 'a-z-' 'A-Z_')"
+    lower="$(echo "$target" | tr '-' '_')"
+    export "CARGO_TARGET_${upper}_LINKER=$cc"
+    export "CC_${lower}=$cc" "CC_${upper}=$cc"
+    export "CXX_${lower}=${cc}++" "CXX_${upper}=${cc}++"
+    export "AR_${lower}=$ndk_bin/llvm-ar" "AR_${upper}=$ndk_bin/llvm-ar"
+    export "RANLIB_${lower}=$ndk_bin/llvm-ranlib" "RANLIB_${upper}=$ndk_bin/llvm-ranlib"
+
+    if ! rustup target list --installed --toolchain "$channel" 2>/dev/null | grep -qx "$target"; then
+        echo "==> rustup target add $target --toolchain $channel"
+        rustup target add "$target" --toolchain "$channel"
+    fi
+done
+
+# 5. The library itself. Release by default: a debug Bevy `.so` is both slow and
+#    several times the size.
+profile=release
+if [ "$release" -eq 0 ]; then
+    profile=debug
+fi
+build_args=(build --example "$example")
+if [ "$release" -eq 1 ]; then
+    build_args+=(--release)
+fi
+for target in "${abis[@]}"; do
+    build_args+=(--target "$target")
+done
+echo "==> cargo ${build_args[*]}"
+cargo "${build_args[@]}"
+
+# 6. Hand it to Gradle. `app/src/main/jniLibs/<folder>/` is a source set Gradle
+#    looks at by default, so this is the whole of the handover between the two
+#    tools — nothing in `android/` mentions the library's name or where it came
+#    from. Stripped on the way through: debug symbols are most of a Bevy `.so` and
+#    nothing on a phone reads them.
+for target in "${abis[@]}"; do
+    folder="$(jni_folder "$target")"
+    dest="$root/android/app/src/main/jniLibs/$folder"
+    # An *example*'s output lands in `examples/` beside the profile directory; a
+    # plain `[lib]` would land in the profile directory itself, so both are tried.
+    src="$root/target/$target/$profile/examples/lib${example}.so"
+    if [ ! -f "$src" ]; then
+        src="$root/target/$target/$profile/lib${example}.so"
+    fi
+    if [ ! -f "$src" ]; then
+        echo "error: the build produced no lib${example}.so for $target" >&2
+        exit 1
+    fi
+    mkdir -p "$dest"
+    cp "$src" "$dest/"
+    # `--strip-unneeded` and not `--strip-debug`: a release build keeps its symbol
+    # table, and for a shared library that is most of the file. What the dynamic
+    # linker needs is kept, so this is a third off the APK and nothing lost that
+    # anything on a phone reads.
+    "$ndk_bin/llvm-strip" --strip-unneeded "$dest/lib${example}.so"
+
+    # The NDK's C++ runtime goes beside it, which is what `android_shared_stdcxx`
+    # in `Cargo.toml` asks for: Bevy's audio stack links libc++ as a *shared*
+    # library, so the loader needs it in the same folder as the library that asks.
+    # Gradle packs whatever it finds in `jniLibs` and knows nothing about what our
+    # library imports, so this is by hand — and it is the kind of gap that shows up
+    # only on the device: without it the app builds, installs, launches, and dies in
+    # `NativeActivity.onCreate` with `library "libc++_shared.so" not found`.
+    cxx="$ndk/toolchains/llvm/prebuilt/$ndk_host/sysroot/usr/lib/$triple/libc++_shared.so"
+    if [ ! -f "$cxx" ]; then
+        echo "error: no libc++_shared.so in the NDK's sysroot for $triple" >&2
+        exit 1
+    fi
+    cp "$cxx" "$dest/"
+    echo "==> $folder/lib${example}.so  ($(du -h "$dest/lib${example}.so" | cut -f1)) + libc++_shared.so"
+done
+
+# 7. The dex, the manifest, the assets and the signature. Gradle signs a debug
+#    build with the debug key it already has; a *release* build it will only sign
+#    if told which keystore to use, which is right, since the key is what lets a
+#    later build install over an earlier one. Rather than stop with that, make one
+#    the first time and keep it, so every release build after this is signed with
+#    the same key. Point `RC_ANDROID_KEYSTORE` at your own to sign with that
+#    instead, which is what a real release should do.
+task=assembleRelease
+gradle_args=(":app:$task")
+if [ "$release" -eq 0 ]; then
+    task=assembleDebug
+    gradle_args=(":app:$task")
+else
     keystore="${RC_ANDROID_KEYSTORE:-$HOME/.android/rust-coverflow-release.keystore}"
     if [ ! -f "$keystore" ]; then
         echo "==> no release keystore; generating one at $keystore"
@@ -205,43 +339,77 @@ if [ "$release" -eq 1 ] && [ -z "${CARGO_APK_RELEASE_KEYSTORE:-}" ]; then
             -storepass android -keypass android \
             -dname "CN=rust-coverflow, OU=prototype, O=rust-coverflow, L=Unknown, ST=Unknown, C=US"
     fi
-    export CARGO_APK_RELEASE_KEYSTORE="$keystore"
-    export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="${RC_ANDROID_KEYSTORE_PASSWORD:-android}"
+    gradle_args+=("-PRC_KEYSTORE=$keystore")
+    gradle_args+=("-PRC_KEYSTORE_PASSWORD=${RC_ANDROID_KEYSTORE_PASSWORD:-android}")
 fi
 
-# 7. Build. Release by default: a debug Bevy `.so` is both slow and several
-#    times the size, and `strip` above throws the symbols away regardless.
-echo "==> cargo apk build --example $example$([ "$release" -eq 1 ] && echo ' --release')"
-if [ -n "$abi" ]; then
-    echo "    (targeting only $abi)"
-fi
+echo "==> ./gradlew $task"
+# `--console=plain` because this output is read in a log rather than watched: no
+# progress bars, no cursor rewriting, one line per task.
+(cd "$root/android" && ./gradlew --console=plain "${gradle_args[@]}" < /dev/null)
 
-build_args=(apk build --example "$example")
-[ "$release" -eq 1 ] && build_args+=(--release)
-[ -n "$abi" ] && build_args+=(--target "$abi")
-
-cargo "${build_args[@]}"
-
-# 8. Where it landed, reported rather than assumed: `cargo-apk` writes under the
-#    target directory, in an `apk/` folder beside the profile's own output, and
-#    the exact shape of that path is the tool's business, not ours.
-apk="$(find "$root/target" -type f -name "${name}*.apk" -printf '%T@ %p\n' 2>/dev/null |
-    sort -rn | head -n 1 | cut -d' ' -f2-)"
-if [ -z "$apk" ]; then
-    echo "warning: the build finished but no .apk turned up under target/" >&2
+# 8. Gradle writes its output under its own module's `build/`, which is not
+#    somewhere to remember, so copy it out to `dist/` under the app's name and
+#    report that — the same place `scripts/package-windows.sh` leaves its zip.
+built="$(find "$root/android/app/build/outputs/apk" -type f -name '*.apk' -printf '%T@ %p\n' \
+    2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-)"
+if [ -z "$built" ]; then
+    echo "warning: the build finished but no APK turned up under android/app/build/" >&2
     exit 1
 fi
+mkdir -p "$root/dist"
+apk="$root/dist/${name}.apk"
+cp "$built" "$apk"
 
 echo
 echo "APK:  $apk"
 echo "size: $(du -h "$apk" | cut -f1)"
 
 if [ "$run" -eq 1 ]; then
-    echo "==> cargo apk run --example $example (installing on the attached device)"
-    run_args=(apk run --example "$example")
-    [ "$release" -eq 1 ] && run_args+=(--release)
-    [ -n "$abi" ] && run_args+=(--target "$abi")
-    cargo "${run_args[@]}"
+    # Which adb to talk to the device with. On WSL the Linux `adb` cannot see a
+    # device the Windows one has already claimed — the USB is the host's — and the
+    # Windows one is reachable through interop as `adb.exe`. `$ADB` overrides the
+    # search for a machine where neither is the answer.
+    adb="${ADB:-}"
+    if [ -z "$adb" ]; then
+        for candidate in adb adb.exe; do
+            # `tr -d '\r'` because the Windows adb writes CRLF, and a trailing
+            # carriage return is the difference between a device being found and
+            # not. `timeout` because a Linux adb with no device server to reach can
+            # sit there rather than fail.
+            if command -v "$candidate" >/dev/null 2>&1 &&
+                timeout 10 "$candidate" devices 2>/dev/null | tr -d '\r' | grep -q 'device$'; then
+                adb="$candidate"
+                break
+            fi
+        done
+    fi
+    if [ -z "$adb" ]; then
+        echo "error: no adb found with a device attached. Plug one in, or set \$ADB." >&2
+        exit 1
+    fi
+
+    # A Windows adb needs a path Windows understands, and WSL publishes its own
+    # filesystem under `\\wsl.localhost\<distro>`.
+    install_path="$apk"
+    case "$adb" in
+    *.exe)
+        if [ -n "${WSL_DISTRO_NAME:-}" ]; then
+            install_path="\\\\wsl.localhost\\$WSL_DISTRO_NAME\\$(echo "${apk#/}" | tr '/' '\\')"
+        fi
+        ;;
+    esac
+
+    # `-d` because this replaces the `cargo-apk` build, whose version code was
+    # higher than this one's: without it Android refuses the install as a
+    # downgrade. It is a one-off — later builds of this app raise their own.
+    echo "==> $adb install -r -d '$install_path'"
+    "$adb" install -r -d "$install_path"
+    echo "==> $adb shell am start -n $package/$activity"
+    "$adb" shell am start -n "$package/$activity"
+    echo
+    echo "its own lines, once it is up:"
+    echo "  $adb logcat -d | grep -iE 'rust-coverflow|bevy|pad' | tail -n 40"
 else
     echo
     echo "install it:  adb install -r '$apk'"

@@ -79,24 +79,27 @@ bevy = { version = "0.15.3", default-features = false, features = [
     #                             subclass of `com.google.androidgamesdk.GameActivity`
     #                             that the app has to ship and load
     #
-    # Bevy turns the second on by default, but `cargo-apk` — which is what
-    # `scripts/package-android.sh` builds the APK with — writes a manifest
-    # declaring `android.app.NativeActivity` and cannot ship the Java the second
-    # needs, so built with Bevy's default the app dies on launch with
-    # `ANativeActivity_onCreate not found`. So the first is used instead. It is
-    # inert on the desktop, and `x11`, `wayland` and `webgl2` above are inert on
-    # Android, so one list serves every platform.
+    # Bevy turns the second on by default, and this app has to keep the first: the
+    # Android build is a Gradle project — `android/` — whose activity is
+    # `MainActivity`, a subclass of `android.app.NativeActivity`, so the entry
+    # point stays the `ANativeActivity_onCreate` symbol the system looks up in the
+    # `.so`. GameActivity would work too, and would mean subclassing
+    # `com.google.androidgamesdk.GameActivity` and shipping the GameActivity SDK
+    # for a Java class this app has no use for. The first is inert on the desktop,
+    # and `x11`, `wayland` and `webgl2` above are inert on Android, so one list
+    # serves every platform.
     "android-native-activity",
     # Bevy's own default, kept: the audio stack links the NDK's libc++ as a shared
-    # library, which `cargo-apk` then bundles beside ours.
+    # library, which the Gradle build then packages beside ours.
     "android_shared_stdcxx",
 ] }
 
-# Android packaging. See `scripts/package-android.sh`.
+# Android packaging. See `scripts/package-android.sh`, and `android/` for the
+# project the APK is assembled by.
 #
 # Android runs an app's native code from a shared library the system `dlopen`s,
 # not from an executable, so the app has to be buildable as a `cdylib` before an
-# APK can exist at all — `cargo-apk` rejects an ordinary binary outright.
+# APK can exist at all.
 #
 # It is declared as an *example* rather than a `[lib]` on purpose. Cargo builds a
 # package's examples only when they are asked for, so `cargo build`, `cargo run`
@@ -113,37 +116,55 @@ name = "rust_coverflow"
 path = "src/main.rs"
 crate-type = ["cdylib"]
 
-# The manifest `cargo-apk` builds from, since there is no Gradle project here to
-# hold one. `package` is the application id — no hyphens, Android wants a Java
-# package name — and `assets` is the artwork the app loads at runtime, copied
-# whole into the APK's own `assets/`, which is where Bevy's Android asset reader
-# looks for it (there is no filesystem next to the binary to probe, so the
-# lookup in `cli.rs` finds nothing there and this is what carries the artwork).
-[package.metadata.android]
-package = "com.abgieravraha.rustcoverflow"
-# One ABI, because one is what a phone needs: 64-bit ARM is every current
-# device, and a second target doubles the wait for an APK the first would
-# already run on. Add "x86_64-linux-android" here for an emulator image, or
-# pass `--abi x86_64-linux-android` to scripts/package-android.sh for a single
-# such build. 32-bit ARM is left out entirely: Bevy wants the GPU memory more
-# than an old device wants the build.
-build_targets = ["aarch64-linux-android"]
-assets = "assets"
-apk_name = "rust-coverflow"
-# Debug symbols are most of a Bevy `.so`, and nothing on a phone reads them.
-strip = "strip"
+# The bridge to `MainActivity.java`.
+#
+# `pad.rs` exports four JNI entry points — `Java_com_abgieravraha_rustcoverflow_
+# MainActivity_nativeAxis` and friends — and this is the crate those signatures are
+# written in. Android only: nothing on the desktop has a Java class to talk to, and
+# the module that declares them is behind a `cfg` as well.
+#
+# 0.21 and not the newest. `android-activity` — already in the graph — is on 0.22,
+# which is a rewrite: the `JNIEnv` a native method is handed became an
+# `EnvUnowned`, and the string helpers went behind it. Nothing here needs the new
+# one, and 0.21's `JNIEnv` is the shape the four functions are written against, so
+# that is the one asked for. Both end up in the build; they do not conflict.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 
-[package.metadata.android.sdk]
-min_sdk_version = 26
-target_sdk_version = 34
+# Android packaging. See `scripts/package-android.sh`, and `android/` for the
+# project itself.
+#
+# This used to be a `[package.metadata.android]` table that `cargo-apk` read, and
+# there is no longer one to read: an app that wants its controller's analog sticks
+# needs a Java class on the activity, shipping Java means a dex, and `cargo-apk`
+# has no way to make one — so the APK is built by Gradle now, and the manifest,
+# the activity, the assets and the SDK versions all live in `android/` where that
+# build can see them. What used to be here is in `android/app/build.gradle` and
+# `android/app/src/main/AndroidManifest.xml`.
 
-[package.metadata.android.application]
-label = "rust-coverflow"
-
-# The row is laid out for a widescreen window and there is no portrait
-# arrangement of it, so ask the system not to offer one.
-[package.metadata.android.application.activity]
-orientation = "landscape"
+# Two crates are patched into this repository, and both for one thing: the analog
+# sticks of an Android controller.
+#
+# There is nowhere else for them to come from. Android delivers a stick as a
+# `MotionEvent` axis, winit's Android backend had never reported one, and
+# `bevy_gilrs` — the crate that would normally turn axes into gamepad events — has
+# no Android backend at all. A `NativeActivity`'s Java callbacks, which looked like
+# the obvious route, are never called: the native glue owns the input queue.
+#
+# So the two crates are vendored, each with a small, documented change:
+#
+#   vendor/winit        reports a controller's motion as `DeviceEvent::Motion`
+#                       instead of turning it into a touch, which threw the axis
+#                       readings away. The variant already existed — it had simply
+#                       never been emitted on Android.
+#   vendor/bevy_winit   carries that up to the app as `AndroidGamepadAxisChanged`,
+#                       which `src/pad.rs` maps onto Bevy's own sticks.
+#
+# Everything else about both crates is untouched, so an upgrade is a re-vendor and
+# the same two edits. The versions are pinned by `bevy 0.15.3`'s own requirements.
+[patch.crates-io]
+winit = { path = "vendor/winit" }
+bevy_winit = { path = "vendor/bevy_winit" }
 
 # Standard Bevy guidance: optimise dependencies even in dev builds, but keep
 # our own code compiling fast. Gives a large runtime FPS improvement.

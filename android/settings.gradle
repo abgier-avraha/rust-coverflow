@@ -1,0 +1,27 @@
+// The project's own settings. There is one module, `app`, and it holds one Java
+// class — `MainActivity`, which taps controller input off on its way past — and
+// the shared library `scripts/package-android.sh` builds.
+pluginManagement {
+    repositories {
+        google {
+            content {
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("com\\.google.*")
+                includeGroupByRegex("androidx.*")
+            }
+        }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "rust-coverflow"
+include ':app'

@@ -21,6 +21,7 @@ mod hud;
 mod input;
 mod library;
 mod outline;
+mod pad;
 mod popup;
 mod prompts;
 mod row;
@@ -55,7 +56,7 @@ use crate::scene::*;
 /// `bevy_main` re-emits `main` untouched on the desktop and the web, and on
 /// Android additionally defines the `android_main` symbol the system looks up
 /// once it has loaded the shared library. It is what lets the same file be both
-/// the binary and the cdylib that `cargo-apk` packages: see the `[[example]]`
+/// the binary and the cdylib the APK is built from: see the `[[example]]`
 /// entry in `Cargo.toml` and `scripts/package-android.sh`.
 #[bevy_main]
 pub(crate) fn main() {
@@ -276,6 +277,13 @@ pub(crate) fn main() {
         )
             .chain(),
     );
+
+    // Bevy's gamepad support has no Android backend — `bevy_gilrs` logs that it
+    // cannot start — so on a phone the pad arrives over JNI instead, from
+    // `MainActivity`, which taps the events the framework hands the activity. See
+    // `pad.rs` for the whole of it and the reasons winit could not be it.
+    #[cfg(target_os = "android")]
+    app.add_plugins(pad::AndroidPadPlugin);
 
     // Logged after `DefaultPlugins`, so the logger is already installed. Not on the web or on
     // Android: neither has a directory of artwork beside the binary to have searched — the page

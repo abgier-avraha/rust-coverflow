@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  One activity, and it is the platform's own `NativeActivity` with a subclass on
+  top: `MainActivity` taps controller input on the way past and forwards it to
+  Rust — see `MainActivity.java`. Everything below is what that needs.
+
+  `android.app.lib_name` is the load-bearing line. `NativeActivity` reads it to
+  find the shared library to load, so it has to be `rust_coverflow` — the cdylib
+  target from `Cargo.toml`, hyphens turned to underscores, as `scripts/package-android.sh`
+  builds it. Change one and change the other, or the app installs and dies on
+  `ANativeActivity_onCreate not found`.
+
+  The theme is a platform one on purpose: `Theme.AppCompat` would drag in the
+  AppCompat library for no reason, since nothing here is a widget.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:label="rust-coverflow"
+        android:hasCode="true"
+        android:allowBackup="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|density"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+
+            <!-- What `NativeActivity` loads. See the note above. -->
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="rust_coverflow" />
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+    <!--
+      Declared rather than implied. A gamepad is the whole point of this build,
+      and saying so is what makes the Play Store list the app as controller-
+      supported; `required="false"` because the interface is also driven by the
+      touchscreen and by a keyboard.
+    -->
+    <uses-feature
+        android:name="android.hardware.gamepad"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+
+</manifest>

@@ -20,11 +20,13 @@ use crate::hud::*;
 use crate::input::*;
 use crate::library::*;
 use crate::outline::*;
+use crate::pad::*;
 use crate::popup::*;
 use crate::prompts::*;
 use crate::row::*;
 use crate::scene::*;
 use crate::theme::*;
+use bevy::input::keyboard::{KeyCode, NativeKeyCode};
 
 // Only the layout tests need the case's dimensions: everything else in the
 // binary works through `CaseMeshes`.
@@ -2219,4 +2221,210 @@ fn the_detail_overlay_sits_clear_of_the_case() {
         "the panel starts at {panel_left} and the case reaches {case_right}: the knobs would \
          be moving something the panel is covering"
     );
+}
+
+/// Every key a pad sends is named, and nothing else is.
+///
+/// The table is Android's own `KEYCODE_*` numbers, which cannot be checked by
+/// running anything — a phone is what produces them, and there is no phone in a
+/// test — so they are held here instead, against `android.view.KeyEvent`. This is
+/// the whole of `pad.rs` that is not plumbing, and the one piece of it that would
+/// go wrong silently: a wrong number is a button that does nothing, and nothing
+/// anywhere says so.
+///
+/// The numbers matter more than they used to. They cross the JNI bridge exactly as
+/// `MainActivity` received them — the Java side decides nothing — so a number that
+/// is wrong here is wrong on the device and nowhere else.
+#[test]
+fn android_pad_keys_map_to_the_buttons_bevy_names() {
+    for (keycode, button) in [
+        // The d-pad, which the system reports as `KEYCODE_DPAD_*` whether the pad
+        // underneath calls it a set of buttons or a hat.
+        (19, GamepadButton::DPadUp),
+        (20, GamepadButton::DPadDown),
+        (21, GamepadButton::DPadLeft),
+        (22, GamepadButton::DPadRight),
+        // Face buttons, by position: Bevy's `South` is the bottom one whatever is
+        // printed on it, and Android's `A` is the bottom one too.
+        (96, GamepadButton::South),
+        (97, GamepadButton::East),
+        (99, GamepadButton::West),
+        (100, GamepadButton::North),
+        // Shoulders and their triggers, which Bevy names the way an Xbox pad's
+        // are named — so `LeftTrigger` is L1 and `LeftTrigger2` is L2.
+        (102, GamepadButton::LeftTrigger),
+        (103, GamepadButton::RightTrigger),
+        (104, GamepadButton::LeftTrigger2),
+        (105, GamepadButton::RightTrigger2),
+        // The sticks, as the clicks under them: a stick press is a key like any
+        // other, and the analog reading is a separate axis beside it.
+        (106, GamepadButton::LeftThumb),
+        (107, GamepadButton::RightThumb),
+        (108, GamepadButton::Start),
+        (109, GamepadButton::Select),
+        (110, GamepadButton::Mode),
+    ] {
+        assert_eq!(button_for(keycode), Some(button), "keycode {keycode}");
+    }
+
+    // Everything else a phone sends is not a pad: the numbers either side of the
+    // two runs above, and a handful from inside them that Android reserves but no
+    // pad sends — 98 and 101 are `BUTTON_C` and `BUTTON_Z`, and 23 is
+    // `DPAD_CENTER`, which is the d-pad *pressed* rather than a direction.
+    for keycode in [
+        0,
+        4,
+        23,
+        24,
+        82,
+        98,
+        101,
+        111,
+        130,
+        188,
+        203,
+        1000,
+        u32::MAX,
+    ] {
+        assert_eq!(button_for(keycode), None, "keycode {keycode}");
+    }
+}
+
+/// A pad's buttons reach the app in the shape Android has them, and become Bevy's.
+///
+/// This used to have a second half. The face and shoulder buttons come through
+/// winit unnamed — a `KeyCode::Unidentified` with Android's number inside — while
+/// the d-pad arrives as the *arrow key* winit's table maps it onto, and both had to
+/// be recognised as the pad, with the arrow swallowed so a press was not counted
+/// twice. None of that is true any more: `MainActivity` hands `onKeyDown`'s own
+/// `KEYCODE_DPAD_*` straight over, so the d-pad is the same shape as everything
+/// else and there is no arrow to swallow. What is left to hold is that the four
+/// directions come out as the geometric d-pad buttons, because a phone's arrow keys
+/// are still arrow keys and still scroll the app.
+#[test]
+fn android_dpad_keys_become_the_dpad_buttons() {
+    for (code, button) in [
+        (19, GamepadButton::DPadUp),
+        (20, GamepadButton::DPadDown),
+        (21, GamepadButton::DPadLeft),
+        (22, GamepadButton::DPadRight),
+    ] {
+        assert_eq!(button_for(code), Some(button), "keycode {code}");
+    }
+}
+
+/// A pad's buttons reach the app through winit, unnamed, with Android's own
+/// numbers inside — and become Bevy's.
+///
+/// This is the route that works on the device, so the table being right here is the
+/// difference between a controller that does something and one that does nothing at
+/// all: a wrong number is a button press that is silently dropped.
+#[test]
+fn android_keys_become_bevys_pad_buttons() {
+    let android = |code| KeyCode::Unidentified(NativeKeyCode::Android(code));
+    for (code, button) in [
+        (96, GamepadButton::South),
+        (97, GamepadButton::East),
+        (99, GamepadButton::West),
+        (100, GamepadButton::North),
+        (102, GamepadButton::LeftTrigger),
+        (103, GamepadButton::RightTrigger),
+        (104, GamepadButton::LeftTrigger2),
+        (105, GamepadButton::RightTrigger2),
+        (106, GamepadButton::LeftThumb),
+        (107, GamepadButton::RightThumb),
+        (108, GamepadButton::Start),
+        (109, GamepadButton::Select),
+        (110, GamepadButton::Mode),
+    ] {
+        assert_eq!(pad_key(android(code)), Some(button), "keycode {code}");
+    }
+
+    // And the d-pad, which does not arrive with Android's numbers at all: winit's
+    // table has no name for `KEYCODE_DPAD_*` but the arrow keys, so that is the
+    // shape it reaches here in. `input.rs` scrolls on `GamepadButton::DPad*`, not on
+    // arrows, so without this the d-pad does nothing at all — which is exactly what
+    // it did until this was put back.
+    for (key, button) in [
+        (KeyCode::ArrowUp, GamepadButton::DPadUp),
+        (KeyCode::ArrowDown, GamepadButton::DPadDown),
+        (KeyCode::ArrowLeft, GamepadButton::DPadLeft),
+        (KeyCode::ArrowRight, GamepadButton::DPadRight),
+    ] {
+        assert_eq!(pad_key(key), Some(button), "{key:?}");
+    }
+
+    // And a pad button names exactly one arrow key, so that the keyboard's copy of
+    // it can be taken back: `input.rs` would otherwise scroll twice per press.
+    for (button, key) in [
+        (GamepadButton::DPadUp, KeyCode::ArrowUp),
+        (GamepadButton::DPadDown, KeyCode::ArrowDown),
+        (GamepadButton::DPadLeft, KeyCode::ArrowLeft),
+        (GamepadButton::DPadRight, KeyCode::ArrowRight),
+    ] {
+        assert_eq!(arrow_for(button), Some(key), "{button:?}");
+    }
+    assert_eq!(arrow_for(GamepadButton::South), None);
+
+    // Nothing else a phone sends is a pad: ordinary keys, and the numbers Android
+    // reserves but no pad sends (23 is `DPAD_CENTER`, 98 and 101 are `BUTTON_C` and
+    // `BUTTON_Z`, 4 is Back).
+    for key in [
+        KeyCode::KeyA,
+        KeyCode::Space,
+        KeyCode::Escape,
+        KeyCode::Enter,
+        KeyCode::Tab,
+        android(4),
+        android(23),
+        android(98),
+        android(101),
+        KeyCode::Unidentified(NativeKeyCode::Unidentified),
+    ] {
+        assert_eq!(pad_key(key), None, "{key:?}");
+    }
+}
+
+/// The sticks are named by position, and one platform counts up the page.
+///
+/// Android's axes are `X`/`Y` for the left stick and `Z`/`Rz` for the right — the
+/// names a Linux pad uses — and its Y is a screen's Y, positive downwards, which is
+/// the opposite of the driver `input.rs` was written against. Both facts are in the
+/// table, and both would be silently wrong on the device: a swapped stick or an
+/// inverted one still moves, just not the way it should.
+#[test]
+fn android_axes_become_bevys_sticks_the_right_way_up() {
+    // Android's own numbers, from `android.view.MotionEvent`.
+    assert_eq!(axis_for(0), Some((GamepadAxis::LeftStickX, 1.0)));
+    assert_eq!(axis_for(1), Some((GamepadAxis::LeftStickY, -1.0)));
+    assert_eq!(axis_for(11), Some((GamepadAxis::RightStickX, 1.0)));
+    assert_eq!(axis_for(14), Some((GamepadAxis::RightStickY, -1.0)));
+    assert_eq!(axis_for(17), Some((GamepadAxis::LeftZ, 1.0)));
+    assert_eq!(axis_for(18), Some((GamepadAxis::RightZ, 1.0)));
+
+    // The hat is not a stick: the system turns a d-pad into buttons, and reading
+    // the hat as well would count every press of it twice. Neither is a finger's
+    // axis, and neither is anything else on the list.
+    for axis in [2, 3, 4, 8, 9, 10, 12, 13, 15, 16, 19, 22, 32, 48] {
+        assert_eq!(axis_for(axis), None, "axis {axis}");
+    }
+}
+
+/// A stick reads as a fraction of full travel, however the driver reports it.
+#[test]
+fn a_stick_axis_is_read_as_a_fraction_of_full_travel() {
+    assert_eq!(normalise_axis(0.0), 0.0);
+    assert_eq!(normalise_axis(0.5), 0.5);
+    assert_eq!(normalise_axis(-1.0), -1.0);
+
+    // Raw evdev units, which is what some drivers hand through: full travel is
+    // 32767, and anything past it is a stick held against its stop.
+    assert!((normalise_axis(32767.0) - 1.0).abs() < 1e-6);
+    assert!((normalise_axis(-32767.0) + 1.0).abs() < 1e-6);
+    assert_eq!(normalise_axis(100_000.0), 1.0);
+
+    // And nothing at all, rather than a NaN, which would poison every sum it
+    // reached from here on.
+    assert_eq!(normalise_axis(f32::NAN), 0.0);
+    assert_eq!(normalise_axis(f32::INFINITY), 0.0);
 }

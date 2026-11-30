@@ -4,48 +4,96 @@
     forward_io::VertexOutput,
 }
 
-/// A straight light shaft with a soft outer glow and bright inner core.
-/// The entire shaft moves vertically without bending.
-fn shaft(
+// --------------------------------------------------
+// FLOWING SILK RIBBON
+// --------------------------------------------------
+
+fn ribbon(
     uv: vec2<f32>,
-    slope: f32,
-    height: f32,
+    time: f32,
+    base: f32,
+    amplitude: f32,
+    frequency: f32,
+    speed: f32,
+    phase: f32,
     width: f32,
-    sharpness: f32,
     colour: vec3<f32>,
     intensity: f32,
 ) -> vec3<f32> {
-    let distance = abs(uv.y - (height + slope * (uv.x - 0.5)));
 
-    let skirt = 1.0 - smoothstep(0.0, width * 2.3, distance);
-    let core = 1.0 - smoothstep(0.0, width * 0.19, distance);
-    let inner = 1.0 - smoothstep(0.0, width * 0.55, distance);
+    let x = uv.x;
 
-    // Wide atmospheric glow.
-    let halo = exp(-pow(distance / (width * 1.7), 2.0) * 2.0);
+    // Multiple overlapping waves create organic movement.
+    let wave =
+        sin(x * frequency + time * speed + phase) * amplitude
+        + sin(x * frequency * 0.48 - time * speed * 0.65 + phase) * amplitude * 0.32
+        + sin(x * frequency * 1.7 + time * speed * 0.35 + phase) * amplitude * 0.08;
 
-    // Brightness fades towards the right.
-    let fade = mix(
-        0.42,
-        1.0,
-        1.0 - smoothstep(0.12, 0.96, uv.x)
+    let curve = base + wave;
+
+    // Distance from the flowing ribbon centre.
+    let distance = abs(uv.y - curve);
+
+    // Slight variation in ribbon thickness.
+    let local_width = width * (
+        0.85 + 0.15 * sin(x * frequency * 0.7 + time * speed + phase)
     );
 
-    let glow =
-        pow(clamp(skirt, 0.0, 1.0), sharpness) * 0.50
-        + inner * 0.55
-        + core * 1.35
-        + halo * 0.65;
+    // Soft outer atmosphere.
+    let halo = exp(
+        -pow(distance / (local_width * 3.8), 2.0) * 1.5
+    );
 
-    return colour * glow * fade * intensity;
+    // Wide silky body.
+    let body = 1.0 - smoothstep(
+        local_width * 0.35,
+        local_width * 1.8,
+        distance
+    );
+
+    // Bright inner surface.
+    let inner = 1.0 - smoothstep(
+        0.0,
+        local_width * 0.55,
+        distance
+    );
+
+    // Fine luminous centre.
+    let core = 1.0 - smoothstep(
+        0.0,
+        local_width * 0.12,
+        distance
+    );
+
+    // Softly fade the ends of the ribbons.
+    let edge_fade =
+        smoothstep(0.0, 0.16, x)
+        * (1.0 - smoothstep(0.82, 1.0, x));
+
+    let glow =
+        halo * 0.32
+        + body * 0.45
+        + inner * 0.85
+        + core * 1.1;
+
+    // Gentle lighting variation along the ribbon.
+    let lighting = 0.78 + 0.22 * sin(
+        x * frequency * 0.8 + time * speed + phase
+    );
+
+    return colour * glow * lighting * edge_fade * intensity;
 }
+
+// --------------------------------------------------
+// FRAGMENT SHADER
+// --------------------------------------------------
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+
     let resolution = view.viewport.zw;
     let screen = in.position.xy - view.viewport.xy;
 
-    // Screen-space coordinates, Y up.
     let uv = vec2<f32>(
         screen.x,
         resolution.y - screen.y
@@ -54,131 +102,143 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let time = globals.time;
 
     // --------------------------------------------------
-    // BASE ENVIRONMENT
+    // DEEP SPACE BACKGROUND
     // --------------------------------------------------
 
-    var colour = vec3<f32>(0.002, 0.004, 0.016);
+    var colour = vec3<f32>(0.0015, 0.003, 0.015);
 
-    // Breathing blue floor illumination.
-    let breath = 1.0 + 0.10 * sin(time * 0.35);
-
-    let pool = exp(
+    // Subtle central blue atmosphere.
+    let atmosphere = exp(
         -length(
-            (uv - vec2<f32>(0.34, 0.02))
-            * vec2<f32>(2.2, 3.6)
+            (uv - vec2<f32>(0.48, 0.52))
+            * vec2<f32>(1.1, 1.5)
+        ) * 2.8
+    );
+
+    colour += vec3<f32>(0.008, 0.035, 0.14) * atmosphere;
+
+    // Blue illumination near the bottom.
+    let floor_glow = exp(
+        -length(
+            (uv - vec2<f32>(0.35, 0.05))
+            * vec2<f32>(1.7, 3.0)
         ) * 3.0
-    ) * breath;
-
-    colour += vec3<f32>(0.025, 0.180, 0.800) * pool;
-
-    // Subtle illumination behind the interface.
-    let fill = exp(
-        -length(
-            (uv - vec2<f32>(0.78, 0.42))
-            * vec2<f32>(1.1, 1.2)
-        ) * 3.2
     );
 
-    colour += vec3<f32>(0.008, 0.045, 0.200) * fill;
+    colour += vec3<f32>(0.012, 0.065, 0.28) * floor_glow;
 
     // --------------------------------------------------
-    // SIX INDEPENDENTLY MOVING LIGHT BANDS
+    // RIBBON 1 — DEEP ELECTRIC BLUE
     // --------------------------------------------------
 
-    // Band 1: Upper blue shaft.
-    let drift1 = 0.055 * sin(time * 0.55);
-
-    colour += shaft(
-        uv,
-        0.27,
-        0.70 + drift1,
-        0.040,
-        2.3,
-        vec3<f32>(0.10, 0.48, 1.65),
+    colour += ribbon(
+        uv, time,
+        0.73,
+        0.105,
+        5.2,
+        0.10,
+        0.0,
+        0.047,
+        vec3<f32>(0.035, 0.16, 0.95),
         1.0
     );
 
-    // Band 2: Bright cyan shaft.
-    let drift2 = 0.070 * sin(time * -0.46 + 1.7);
+    // --------------------------------------------------
+    // RIBBON 2 — VIBRANT BLUE
+    // --------------------------------------------------
 
-    colour += shaft(
-        uv,
-        0.17,
-        0.57 + drift2,
-        0.030,
-        2.5,
-        vec3<f32>(0.12, 0.65, 2.25),
-        1.15
-    );
-
-    // Band 3: Middle blue shaft.
-    let drift3 = 0.060 * sin(time * 0.42 + 3.2);
-
-    colour += shaft(
-        uv,
+    colour += ribbon(
+        uv, time,
+        0.59,
+        0.13,
+        4.5,
         -0.10,
-        0.43 + drift3,
-        0.032,
-        2.2,
-        vec3<f32>(0.12, 0.42, 1.55),
-        1.05
-    );
-
-    // Band 4: Bright cyan shaft.
-    let drift4 = 0.075 * sin(time * -0.38 + 4.1);
-
-    colour += shaft(
-        uv,
-        0.19,
-        0.35 + drift4,
-        0.026,
-        2.7,
-        vec3<f32>(0.10, 0.62, 2.10),
-        1.10
-    );
-
-    // Band 5: Lower blue shaft.
-    let drift5 = 0.045 * sin(time * 0.50 + 2.5);
-
-    colour += shaft(
-        uv,
-        -0.04,
-        0.25 + drift5,
-        0.023,
-        2.5,
-        vec3<f32>(0.08, 0.38, 1.80),
-        1.10
-    );
-
-    // Band 6: Bottom atmospheric shaft.
-    let drift6 = 0.065 * sin(time * -0.32 + 5.1);
-
-    colour += shaft(
-        uv,
-        0.06,
-        0.15 + drift6,
-        0.034,
-        2.0,
-        vec3<f32>(0.10, 0.52, 1.80),
+        1.8,
+        0.038,
+        vec3<f32>(0.045, 0.30, 1.45),
         1.0
     );
 
     // --------------------------------------------------
-    // VIGNETTE
+    // RIBBON 3 — BRIGHT CYAN
     // --------------------------------------------------
 
-    let centred = length(
-        (uv - vec2<f32>(0.5, 0.55))
-        * vec2<f32>(1.15, 1.0)
+    colour += ribbon(
+        uv, time,
+        0.46,
+        0.105,
+        5.8,
+        0.10,
+        3.5,
+        0.027,
+        vec3<f32>(0.06, 0.58, 2.0),
+        1.0
     );
 
-    colour *= mix(
-        1.0,
-        0.16,
-        smoothstep(0.25, 1.05, centred)
+    // --------------------------------------------------
+    // RIBBON 4 — CYAN / BLUE
+    // --------------------------------------------------
+
+    colour += ribbon(
+        uv, time,
+        0.34,
+        0.13,
+        4.2,
+        -0.10,
+        4.8,
+        0.034,
+        vec3<f32>(0.035, 0.36, 1.65),
+        1.0
     );
-    
-    colour *= 0.2;
+
+    // --------------------------------------------------
+    // RIBBON 5 — SUBTLE VIOLET ACCENT
+    // --------------------------------------------------
+
+    colour += ribbon(
+        uv, time,
+        0.22,
+        0.085,
+        5.0,
+        0.10,
+        5.4,
+        0.025,
+        vec3<f32>(0.16, 0.12, 0.85),
+        0.8
+    );
+
+    // --------------------------------------------------
+    // AMBIENT BLOOM
+    // --------------------------------------------------
+
+    let bloom = exp(
+        -pow(
+            abs(
+                uv.y - (
+                    0.48
+                    + sin(uv.x * 5.0 + time * 0.25) * 0.12
+                )
+            ) / 0.24,
+            2.0
+        )
+    );
+
+    colour += vec3<f32>(0.005, 0.025, 0.11) * bloom;
+
+    // --------------------------------------------------
+    // CINEMATIC VIGNETTE
+    // --------------------------------------------------
+
+    // let centred = length(
+    //     (uv - vec2<f32>(0.5, 0.5))
+    //     * vec2<f32>(1.15, 1.0)
+    // );
+
+    // colour *= mix(
+    //     1.0,
+    //     0.18,
+    //     smoothstep(0.28, 1.0, centred)
+    // );
 
     return vec4<f32>(colour, 1.0);
 }

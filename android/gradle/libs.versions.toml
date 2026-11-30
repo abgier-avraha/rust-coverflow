@@ -1,0 +1,10 @@
+# The versions the Android build runs on.
+#
+# AGP 8.4 wants Gradle 8.6 — pinned in `gradle/wrapper/gradle-wrapper.properties`,
+# which is what downloads it — and a JDK 17 or newer, which
+# `scripts/package-android.sh` finds and points `JAVA_HOME` at.
+[versions]
+agp = "8.4.0"
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }

@@ -1,0 +1,5 @@
+// Top-level build file. The Android plugin is declared once here, from the version
+// catalog in `gradle/libs.versions.toml`, and applied by the one module below.
+plugins {
+    alias(libs.plugins.android.application) apply false
+}

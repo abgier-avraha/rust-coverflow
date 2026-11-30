@@ -1,0 +1,87 @@
+// The one module: a Java class, a manifest, and the shared library that
+// `scripts/package-android.sh` builds and drops into `src/main/jniLibs/`.
+//
+// There is nothing else in here on purpose. No GameActivity, no AppCompat, no
+// prefab, no CMake: the app is a `NativeActivity` with a subclass on top — see
+// `MainActivity.java` — and that needs nothing from Gradle but a dex and a
+// manifest.
+plugins {
+    alias(libs.plugins.android.application)
+}
+
+android {
+    namespace 'com.abgieravraha.rustcoverflow'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.abgieravraha.rustcoverflow"
+        // Matches `[package.metadata.android]` as it was under cargo-apk: Android
+        // 8 and up, which is what Bevy's renderer wants.
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "0.1.0"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            // The artwork, out of the repository rather than copied into it: it is
+            // 45 MB, it is already called `assets`, and Gradle packs a source set
+            // that is a directory just as happily as one it built itself.
+            assets.srcDirs += files('../../assets')
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Extract the shared libraries into the app's own directory rather than
+            // loading them straight out of the APK.
+            //
+            // AGP's default is `extractNativeLibs="false"`, which is the tidier
+            // one, and this was set while chasing a `UnsatisfiedLinkError` that
+            // turned out to be nothing to do with packaging — see the note on
+            // `System.loadLibrary` in `MainActivity.java`. It stays because it is
+            // worth its keep regardless: the APK comes out at 56 MB instead of 94,
+            // the libraries being compressed rather than stored, which is most of
+            // the difference on a phone.
+            useLegacyPackaging = true
+        }
+    }
+
+    // A release build is only signed if a keystore is pointed at, which is what
+    // `scripts/package-android.sh` does with `-PRC_KEYSTORE=...` on its first run:
+    // without one Gradle writes an unsigned APK, and a debug build is signed with
+    // the debug key either way.
+    signingConfigs {
+        if (project.hasProperty('RC_KEYSTORE')) {
+            release {
+                storeFile file(project.property('RC_KEYSTORE'))
+                storePassword project.findProperty('RC_KEYSTORE_PASSWORD') ?: 'android'
+                keyAlias project.findProperty('RC_KEY_ALIAS') ?: 'rust-coverflow'
+                keyPassword project.findProperty('RC_KEYSTORE_PASSWORD') ?: 'android'
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (project.hasProperty('RC_KEYSTORE')) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    // The one piece of lint that would otherwise stop the build is the label being
+    // written into the manifest rather than into a string resource, which for a
+    // single-activity app with no translations is noise.
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
