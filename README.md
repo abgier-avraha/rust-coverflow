@@ -8,9 +8,10 @@ Bevy 0.15 (wgpu).
 ## Quick start
 
 ```bash
-cargo run --release                   # the desktop app
-scripts/build-wasm.sh                 # the web build, into web/dist/
-scripts/package-android.sh --run      # an APK, installed on the attached device
+cargo run --release                                 # Windows
+cargo run --release --target aarch64-apple-darwin   # ARM Mac
+scripts/build-wasm.sh                               # Web (web/dist/)
+scripts/package-android.sh --run                    # Android APK (installed on the attached device)
 ```
 
 The first build compiles the whole Bevy tree and takes a few minutes; the ones after it are

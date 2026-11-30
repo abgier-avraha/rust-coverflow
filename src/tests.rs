@@ -1490,9 +1490,9 @@ fn a_held_direction_waits_then_speeds_up() {
     let long = frames(2.0);
     assert!(short >= 1, "holding for 0.6 s moved nothing");
     assert!(long > short * 4, "2 s moved {long}, 0.6 s moved {short}");
-    // Two seconds crosses a twelve-case library at least twice over: 0.35 s
-    // of nothing, then 1.1 s of ramp averaging 16.5/s, then 0.55 s at 26/s.
-    assert!(long >= 25, "two seconds only moved {long} cases");
+    // Two seconds crosses a twelve-case library three times over: 0.35 s of
+    // nothing, then 1.1 s of ramp averaging 21/s, then 0.55 s at 35/s.
+    assert!(long >= 36, "two seconds only moved {long} cases");
 
     // The other way moves the other way, and letting go forgets the timer
     // rather than banking the ramp up for the next press.
@@ -1501,6 +1501,30 @@ fn a_held_direction_waits_then_speeds_up() {
     assert_eq!(held_scroll_steps(&mut state, 0, 0.5), 0);
     assert_eq!(state.held, 0.0);
     assert_eq!(state.direction, 0);
+}
+
+/// The selection moves at most once per interval, whatever asked it to.
+#[test]
+fn the_selection_moves_at_most_once_per_interval() {
+    // The interval is the repeat ramp's own ceiling written as a period, so the two agree:
+    // thirty-five cases a second is one about every 29 ms.
+    assert_eq!(SCROLL_MAX_RATE, 35.0);
+    assert!((SCROLL_MAX_RATE * SCROLL_MIN_INTERVAL - 1.0).abs() < 1e-5);
+
+    // Checked against the interval rather than a number, so the test does not have to be
+    // retuned every time the rate moves.
+    let interval = SCROLL_MIN_INTERVAL;
+    let mut last = None;
+    // Nothing has moved yet, so the first step is never made to wait.
+    assert!(pace_allows(&mut last, 0.0));
+    // Then nothing for the interval, however often a frame asks.
+    assert!(!pace_allows(&mut last, interval / 2.0));
+    assert!(!pace_allows(&mut last, interval * 0.99));
+    assert!(pace_allows(&mut last, interval));
+    // And again: a burst cannot bank steps up to spend after the wheel has stopped.
+    assert!(!pace_allows(&mut last, interval * 1.5));
+    assert!(!pace_allows(&mut last, interval * 1.99));
+    assert!(pace_allows(&mut last, interval * 2.0));
 }
 
 #[test]
@@ -1537,17 +1561,19 @@ fn the_wheel_moves_one_case_per_notch() {
 
 #[test]
 fn a_notch_is_a_case_in_either_unit_the_wheel_reports() {
-    // A browser does not report a notch as 1.0: it reports the DOM event itself, where a
-    // notch is 100 pixels in Chrome and 3 lines in Firefox. Taken for notches, as they were,
-    // a Chrome notch asked for three cases at once and `WHEEL_MAX_STEPS` allowed all three.
+    // A notch is not 1.0 in either unit everywhere: a browser reports the DOM event itself,
+    // where a notch is 100 pixels in Chrome and 3 lines in Firefox, and macOS a tenth of a
+    // line. Taken for whole notches, as they once were, a Chrome notch asked for three cases
+    // at once and `WHEEL_MAX_STEPS` allowed all three. Whatever a notch is worth in the unit
+    // that arrived — the constants say — this turns it into exactly one case.
     let mut carried = 0.0;
-    let notch = wheel_notches(MouseScrollUnit::Pixel, 100.0);
+    let notch = wheel_notches(MouseScrollUnit::Pixel, WHEEL_PIXELS_PER_NOTCH);
     assert_eq!(notch, 1.0);
     assert_eq!(wheel_steps(&mut carried, notch), -1);
     assert_eq!(carried, 0.0);
 
-    // A browser's touchpad reports pixels too, and its fractions of a notch add up the way
-    // the desktop's do rather than being thrown away one at a time.
+    // A touchpad reports fractions of a notch in pixels, and they add up the way the
+    // desktop's do rather than being thrown away one at a time.
     let mut carried = 0.0;
     let quarter = WHEEL_PIXELS_PER_NOTCH / 4.0;
     for _ in 0..3 {
@@ -1561,8 +1587,9 @@ fn a_notch_is_a_case_in_either_unit_the_wheel_reports() {
         -1
     );
 
-    // A line is a whole notch on the desktop and a third of one in a browser, which is what
-    // the constant is for: however many lines a notch is worth there, this is one case.
+    // A line is a whole notch on a desktop wheel, a third of one in a browser and a tenth of
+    // one on macOS, which is what the constant is for: however many lines a notch is worth
+    // here, this is one case.
     let mut carried = 0.0;
     let lines = WHEEL_LINES_PER_NOTCH;
     assert_eq!(

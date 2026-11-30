@@ -299,27 +299,46 @@ pub(crate) const SCROLL_DELAY: f32 = 0.35;
 /// left or right has to get somewhere: this crosses the whole library in under a
 /// second once it is up to speed, from a start slow enough to stop on a case.
 pub(crate) const SCROLL_START_RATE: f32 = 7.0;
-pub(crate) const SCROLL_MAX_RATE: f32 = 26.0;
+/// The rate the climb tops out at: thirty-five cases a second. It is also the ceiling every
+/// input is held to — [`SCROLL_MIN_INTERVAL`] is this rate written as a period.
+pub(crate) const SCROLL_MAX_RATE: f32 = 35.0;
 /// How long the climb from the first rate to the second takes, in seconds.
 pub(crate) const SCROLL_RAMP: f32 = 1.1;
+/// The fastest the selection may move, whatever the input: the gap between steps at
+/// [`SCROLL_MAX_RATE`], about one case every 29 ms. Derived from the rate so the two cannot
+/// drift apart.
+///
+/// A key held past its ramp, a wheel spun through a flick and a stick jammed to the edge all
+/// ask to move faster than this, and none of them should cross the library faster than the
+/// eye can follow it. Every step is paced against this — see `pace_allows` — so it is a hard
+/// ceiling on both the repeat ramp and the wheel, not just a target the ramp aims at.
+pub(crate) const SCROLL_MIN_INTERVAL: f32 = 1.0 / SCROLL_MAX_RATE;
 /// How far the wheel has to turn to move one case: one notch. A touchpad reports
 /// fractions of that, and they add up to a step rather than being thrown away.
 pub(crate) const WHEEL_STEP: f32 = 1.0;
 /// What one notch is worth in each of the two units a wheel reports in.
 ///
-/// Read as notches — which is what this did before it looked at the unit — a browser's
-/// notch asks for three cases at once, and `WHEEL_MAX_STEPS` then allows all three:
-/// Firefox sends 3 lines for a notch and Chrome 100 pixels, where a desktop wheel sends 1
-/// line for the same notch. The line figure is only true of a browser that reports whole
-/// lines, which Firefox on Windows does; on macOS the same notch is a tenth of a line or
-/// four pixels, so the wheel's unit and delta are logged when the unit changes, and these
-/// are one edit away from whatever that log says.
+/// A notch is not one line everywhere, and the two units do not agree, so each is folded to
+/// notches before `wheel_steps` sees it — reading a raw delta as notches, which is what this
+/// did before it looked at the unit, asks for the wrong number of cases. Three senders, three
+/// figures: a desktop wheel sends 1 line for a notch; a browser sends the DOM event itself —
+/// 3 lines in Firefox, 100 pixels in Chrome; and macOS sends the same notch as a tenth of a
+/// line, or four pixels from a precise device. Read as a whole notch, a macOS notch was a
+/// tenth of a case, so nothing moved until ten of them had gone by and then the row crossed
+/// several at once. The wheel's unit and delta are logged in `input.rs` when the unit changes,
+/// so these stay one edit away from whatever that log says.
 pub(crate) const WHEEL_LINES_PER_NOTCH: f32 = if cfg!(target_arch = "wasm32") {
     3.0
+} else if cfg!(target_os = "macos") {
+    0.1
 } else {
     1.0
 };
-pub(crate) const WHEEL_PIXELS_PER_NOTCH: f32 = 100.0;
+pub(crate) const WHEEL_PIXELS_PER_NOTCH: f32 = if cfg!(target_os = "macos") {
+    4.0
+} else {
+    100.0
+};
 /// The most cases one frame of wheel movement can cross, however hard the wheel
 /// is spun, so a jumpy driver cannot teleport the row.
 pub(crate) const WHEEL_MAX_STEPS: i32 = 3;

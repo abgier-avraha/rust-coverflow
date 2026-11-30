@@ -513,8 +513,12 @@ pub(crate) fn detail_input(
         mouse.just_released(MouseButton::Left) && released_in_place(pressed_at.take(), cursor);
 
     if detail.is_open() {
-        // Out: Escape, the right button, or a pad's east button.
+        // Out: Escape, either Shift, the right button, or a pad's east button. Shift is the
+        // modifier the action row already reads for Shift+Tab, and it does nothing else while
+        // the details are open, so it is free to mean "back out" beside Escape.
         if keys.just_pressed(KeyCode::Escape)
+            || keys.just_pressed(KeyCode::ShiftLeft)
+            || keys.just_pressed(KeyCode::ShiftRight)
             || mouse.just_pressed(MouseButton::Right)
             || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::East))
         {

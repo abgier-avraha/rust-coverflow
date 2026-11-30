@@ -32,6 +32,33 @@ pub(crate) struct ScrollRepeat {
     pub(crate) carried: f32,
 }
 
+/// The ceiling on how fast the selection can move, on `Time`'s clock.
+///
+/// Keys, the wheel and the pad all funnel their steps through this, so no input — a key held
+/// past its ramp, a wheel spun through a flick, a stick jammed to the edge — can move the
+/// selection faster than one case every [`SCROLL_MIN_INTERVAL`].
+#[derive(Resource, Default)]
+pub(crate) struct ScrollPace {
+    /// The moment of the last step, in seconds since startup, or `None` before the first, so
+    /// the very first input never has to wait for the interval.
+    pub(crate) last: Option<f32>,
+}
+
+/// Whether the selection may move now, given the moment it last moved.
+///
+/// One step per [`SCROLL_MIN_INTERVAL`]: a frame that asks for several gets the one, so a
+/// burst cannot be banked up and spent afterwards. `None` means nothing has moved yet, so the
+/// first step is always allowed. Pure, so the cap can be held by a test without a clock.
+pub(crate) fn pace_allows(last: &mut Option<f32>, now: f32) -> bool {
+    match *last {
+        Some(at) if now - at < SCROLL_MIN_INTERVAL => false,
+        _ => {
+            *last = Some(now);
+            true
+        }
+    }
+}
+
 /// How many steps a second a held direction moves, `held` seconds in.
 ///
 /// Nothing at all for the first [`SCROLL_DELAY`], then a rate that climbs from
@@ -133,6 +160,7 @@ pub(crate) fn scroll_input(
     mut unit_seen: Local<Option<MouseScrollUnit>>,
     console: Res<CurrentConsole>,
     popups: Res<Popups>,
+    mut pace: ResMut<ScrollPace>,
     mut selection: ResMut<Selection>,
 ) {
     // This keeps working while the details are open: stepping moves the selection, and
@@ -146,8 +174,18 @@ pub(crate) fn scroll_input(
     // while looking at the thing being tuned.
     let arrows = popups.open.is_none();
 
-    // A tap moves exactly one case, on the frame it is pressed, rather than
-    // waiting out the repeat's delay.
+    // A tap moves exactly one case, on the frame it is pressed, rather than waiting out the
+    // repeat's delay — and A and D move that way too, which is what makes them navigation
+    // rather than a key you have to hold for a third of a second. They are not gated on
+    // `arrows` the way the arrow keys are: a popup takes the arrows for its own rows but
+    // leaves A and D scrolling the library, as `held_key_direction` does here. W and S are
+    // deliberately not bound.
+    if keys.just_pressed(KeyCode::KeyD) {
+        delta += 1;
+    }
+    if keys.just_pressed(KeyCode::KeyA) {
+        delta -= 1;
+    }
     if arrows && keys.just_pressed(KeyCode::ArrowRight) {
         delta += 1;
     }
@@ -179,8 +217,12 @@ pub(crate) fn scroll_input(
         delta += wheel_steps(&mut carried, wheel_notches(event.unit, event.y));
     }
 
-    if delta != 0 {
-        selection.index = stepped_index(selection.index, delta, console.console().count());
+    // Paced, so neither the wheel nor a key held down to its ramp can move faster than one
+    // case every `SCROLL_MIN_INTERVAL`. The frame's steps are collapsed to their direction:
+    // one is all the pace will allow, and a second would only be the burst the cap is for.
+    if delta != 0 && pace_allows(&mut pace.last, time.elapsed_secs()) {
+        let step = delta.signum();
+        selection.index = stepped_index(selection.index, step, console.console().count());
     }
 }
 
@@ -230,6 +272,7 @@ pub(crate) fn gamepad_input(
     mut cover: ResMut<CoverRotation>,
     mut pushed: Local<i32>,
     mut repeat: Local<ScrollRepeat>,
+    mut pace: ResMut<ScrollPace>,
 ) {
     let Some(pad) = gamepads.iter().next() else {
         return;
@@ -277,7 +320,10 @@ pub(crate) fn gamepad_input(
     // Stepping works while the details are open too: the row is not on screen to show
     // it, but the detail view swipes from one game to the next instead. The stick and the
     // d-pad keep turning the case as well — a case that is forward is yours to handle.
-    if step != 0 {
+    // The same pace the keys and the wheel answer to, so a flicked stick cannot cross faster
+    // than a spun wheel can.
+    if step != 0 && pace_allows(&mut pace.last, time.elapsed_secs()) {
+        let step = step.signum();
         selection.index = stepped_index(selection.index, step, console.console().count());
     }
     let (yaw, pitch) = stick_turn(

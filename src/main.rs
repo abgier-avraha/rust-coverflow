@@ -176,6 +176,7 @@ pub(crate) fn main() {
     .init_resource::<ActionRow>()
     .init_resource::<PointerOn>()
     .init_resource::<ScrollRepeat>()
+    .init_resource::<ScrollPace>()
     .init_resource::<HudFade>()
     // Which console is showing, the row built for it, and the move between one
     // console and the next.
