@@ -35,7 +35,7 @@ use bevy::asset::{AssetMetaCheck, AssetPlugin};
 use bevy::diagnostic::{EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::render::camera::ClearColor;
-use bevy::window::PresentMode;
+use bevy::window::{PresentMode, WindowResolution};
 use std::path::{Path, PathBuf};
 
 use crate::backdrop::*;
@@ -50,6 +50,34 @@ use crate::popup::*;
 use crate::prompts::*;
 use crate::row::*;
 use crate::scene::*;
+
+/// The scale the interface is laid out at on Android, over what the panel reports.
+///
+/// A phone has no DPI setting, only a density, and Bevy reads it the same way: the
+/// handheld this is tuned against reports 320 dpi for a 1334×750 panel, which is a scale
+/// factor of 2.0. Every number the interface is written in — a font size, an icon, a
+/// margin — therefore covers *two* of the pixels it covers in a 1280×720 desktop window,
+/// and the whole interface comes out at twice the size. Pinning the factor to 1 puts a
+/// logical pixel back on a physical one, which is the desktop window's arithmetic, so the
+/// phone draws what a window of the same pixel size draws.
+///
+/// This is the whole of the knob. Raise it if the interface is too small to read on a
+/// denser panel and every font, icon and margin scales together — at the cost of the
+/// layout reflowing into the smaller logical viewport that results.
+#[cfg(target_os = "android")]
+const ANDROID_UI_SCALE: f32 = 1.0;
+
+/// The primary window's resolution — and, on Android, the scale its interface is laid
+/// out at.
+///
+/// Unchanged on the desktop and the web, where the scale factor is the one the window
+/// system reports and the interface was tuned against exactly that.
+fn ui_resolution() -> WindowResolution {
+    let resolution = WindowResolution::default();
+    #[cfg(target_os = "android")]
+    let resolution = resolution.with_scale_factor_override(ANDROID_UI_SCALE);
+    resolution
+}
 
 /// The app, and — through `#[bevy_main]` — Android's entry point as well.
 ///
@@ -105,6 +133,8 @@ pub(crate) fn main() {
                     // Swap for `PresentMode::AutoNoVsync` to uncap it while profiling,
                     // or `AutoVsync` to let the backend choose.
                     present_mode: PresentMode::Fifo,
+                    // A logical pixel is a physical one on Android — see `ui_resolution`.
+                    resolution: ui_resolution(),
                     ..default()
                 }),
                 ..default()

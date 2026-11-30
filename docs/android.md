@@ -56,6 +56,27 @@ the app starts, which leaves every sleeve on its fallback panel split; that cost
 today, because all twenty-four are cut at the same even thirds and `WrapUv::FALLBACK` is
 that same split to three decimal places, but a sleeve cut any other way would show it.
 
+## The interface on a phone
+
+Two things have to be told about the device rather than left to it.
+
+**The scale.** A phone has no DPI setting, only a density, and Bevy reads it the same way.
+This handheld is 1334×750 at 320 dpi, which is a scale factor of 2.0 — and every number the
+interface is written in, a font size or an icon or a margin, then covers *two* of the pixels
+it covers in a 1280×720 desktop window. The whole interface came out at twice the size,
+which is exactly what it looked like. `main.rs` pins the factor to 1 on Android, so a
+logical pixel is a physical one and the phone draws what a desktop window of the same pixel
+size draws. `ANDROID_UI_SCALE` there is the whole of the knob, should a denser panel want
+its type back.
+
+**The system bars.** The theme hides the status bar; the navigation bar is the window's
+rather than the theme's, and on a handheld it is a strip of buttons across the bottom of a
+landscape screen, over the interface. `MainActivity.hideSystemBars` takes it away with
+`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` — a drag up from the bottom edge brings it back for a
+moment, and it goes again — and below API 30 with `SYSTEM_UI_FLAG_IMMERSIVE_STICKY`, which
+is the flag whose whole meaning is that same behaviour. It is re-applied whenever the window
+regains focus, because the bars have come back by then.
+
 ## The controller
 
 Gamepads work, and how they work is worth knowing, because the obvious route is a dead end.

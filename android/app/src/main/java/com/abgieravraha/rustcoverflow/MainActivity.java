@@ -2,11 +2,15 @@ package com.abgieravraha.rustcoverflow;
 
 import android.app.NativeActivity;
 import android.hardware.input.InputManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 
 /**
  * The app's Android entry point: the platform's own {@link NativeActivity}, with a
@@ -38,6 +42,11 @@ import android.view.MotionEvent;
  * is decided here — the axis numbers and key codes are Android's own and are passed
  * through as they are, so that the tables that turn them into Bevy's buttons and
  * sticks stay in Rust, where they can be tested without a phone.
+ *
+ * <p>It has one job that has nothing to do with input: {@code hideSystemBars} keeps
+ * the navigation bar off the interface, and lets a swipe from the bottom edge bring
+ * it back for a moment. The theme hides the status bar and cannot hide that one —
+ * it is the window's business rather than the theme's.
  */
 public class MainActivity extends NativeActivity {
     /** The tag the app's own lines land under, in logcat and in Rust alike. */
@@ -129,6 +138,10 @@ public class MainActivity extends NativeActivity {
         // looks.
         System.loadLibrary("rust_coverflow");
 
+        // The theme takes the status bar away; the navigation bar is this class's job,
+        // and it is the one strip of Android that is still over the interface.
+        hideSystemBars();
+
         // A handheld's controls are built in, so they are already connected by the
         // time the app starts and no `onInputDeviceAdded` ever fires for them.
         for (int id : InputDevice.getDeviceIds()) {
@@ -138,6 +151,59 @@ public class MainActivity extends NativeActivity {
         InputManager inputManager = getSystemService(InputManager.class);
         if (inputManager != null) {
             inputManager.registerInputDeviceListener(deviceListener, null);
+        }
+    }
+
+    /**
+     * Take the system bars away, and let a swipe bring them back for a moment.
+     *
+     * <p>The theme hides the status bar but not the navigation bar, and on a handheld
+     * that bar is a strip of buttons across the bottom of a landscape screen, drawn over
+     * the interface. {@code BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE} is what makes it a
+     * thing that comes back when the bottom edge is dragged up and goes away again a
+     * moment later, rather than one that stays until something else hides it.
+     *
+     * <p>Called more than once on purpose. The bars return on their own after a swipe —
+     * that is the "transient" — and again whenever the window loses and regains focus, so
+     * hiding them is something to redo rather than something to set once. Before API 30
+     * the same behaviour is spelled {@code SYSTEM_UI_FLAG_IMMERSIVE_STICKY}, which is the
+     * flag whose whole documented meaning is "transient bars, by swipe".
+     */
+    @SuppressWarnings("deprecation")
+    private void hideSystemBars() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.hide(WindowInsets.Type.systemBars());
+                controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            getWindow()
+                    .getDecorView()
+                    .setSystemUiVisibility(
+                            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        hideSystemBars();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Coming back from a swipe, from the app switcher or from a screen lock: the bars
+        // are visible again by then, and this is the point at which they can be told to
+        // go. `super` first, so the native glue sees the focus change it is waiting for.
+        if (hasFocus) {
+            hideSystemBars();
         }
     }
 
