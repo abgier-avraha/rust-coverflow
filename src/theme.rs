@@ -369,6 +369,24 @@ pub(crate) const BADGE_NAME_SIZE: f32 = 24.0;
 /// against a known colour rather than a guess.
 pub(crate) const SCRIM_INK: Srgba = Srgba::new(2.0 / 255.0, 3.0 / 255.0, 10.0 / 255.0, 1.0);
 
+/// How opaque the shadow behind the title card is at its solid middle.
+///
+/// The card sits over the selected case's reflection, which is the brightest thing in
+/// the lower half of the frame; this is what holds the title, the description and the
+/// action row off it. Named beside [`SCRIM_INK`] because it is the same curtain, and the
+/// contrast the card's ink is measured at is measured against the two together.
+pub(crate) const SCRIM_ALPHA: f32 = 0.82;
+/// The shadow's size, in pixels.
+///
+/// Fixed rather than a fraction of the frame, so the shadow is the same blob at any window
+/// shape instead of stretching with the window. The height runs well past a card's own,
+/// because most of it is the fade. The width is wider than the frame, which runs the
+/// ellipse's own fade off the sides — so the shadow covers the action row from end to end
+/// rather than leaving its outer items on the pale shoulder. It is centred on the card —
+/// half the panel either way, less half of these.
+pub(crate) const HUD_SCRIM_WIDTH: f32 = 2000.0;
+pub(crate) const HUD_SCRIM_HEIGHT: f32 = 440.0;
+
 /// An action's label and icon at rest.
 ///
 /// There is no fill behind them any more: concept-art/1.png draws the actions as

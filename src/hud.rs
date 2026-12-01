@@ -29,6 +29,14 @@ pub(crate) enum HudPart {
 #[derive(Component)]
 pub(crate) struct HudInk(pub(crate) Color);
 
+/// The soft shadow behind the title card — see `hud_scrim_texture`.
+///
+/// It carries no state of its own: `fade_hud` scales its alpha, and it is kept steady as
+/// the selection moves, because it is ground for the words rather than something the card
+/// says. Only the detail view takes it away.
+#[derive(Component)]
+pub(crate) struct HudScrim;
+
 /// How far the title card has faded in since the selection last changed: 0 the
 /// frame after a change, 1 once it has settled.
 ///
@@ -457,6 +465,7 @@ pub(crate) fn fade_hud(
     detail: Res<DetailView>,
     mut fade: ResMut<HudFade>,
     mut texts: Query<(&HudInk, &mut TextColor), With<HudPart>>,
+    mut scrims: Query<&mut ImageNode, With<HudScrim>>,
 ) {
     // While a row is on its way out the card stays hidden. It would otherwise fade
     // in over a row that has already gone, and the point of the switch's two phases
@@ -475,5 +484,14 @@ pub(crate) fn fade_hud(
         colour.0 = ink
             .0
             .with_alpha(ink.0.alpha() * fade.0 * (1.0 - detail.along()));
+    }
+
+    // The shadow behind the card, held steady as the selection moves rather than faded
+    // with the words: a dark field pulsing on every step would be worse than the
+    // reflection it hides. Only the detail view takes it away, with the rest of the
+    // interface. Its shape and its ink are in the texture; this is the opacity over them.
+    let visible = 1.0 - detail.along();
+    for mut image in &mut scrims {
+        image.color = Color::srgba(1.0, 1.0, 1.0, SCRIM_ALPHA * visible);
     }
 }

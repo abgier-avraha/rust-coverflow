@@ -1007,6 +1007,58 @@ fn every_action_state_is_distinguishable_and_legible() {
     }
 }
 
+/// The card's shadow is solid where the words sit and gone at every edge.
+#[test]
+fn the_scrim_is_solid_in_the_middle_and_fades_at_every_edge() {
+    let scrim = hud_scrim_texture();
+    let size = scrim.size();
+    let data: &[u8] = &scrim.data;
+    let pixel = |x: u32, y: u32| {
+        let at = ((y * size.x + x) * 4) as usize;
+        // Alpha, then red: the ink is near black, so the shadow is only its alpha.
+        (data[at + 3], data[at])
+    };
+
+    // Where the title, the description and the action row sit, it is at full alpha and
+    // the scrim's own dark ink.
+    let (alpha, red) = pixel(size.x / 2, size.y / 2);
+    assert_eq!(alpha, 255, "the shadow should be solid under the words");
+    assert!(red <= 4, "the shadow should be near black, got red {red}");
+
+    // And every edge is clear — bar the odd unit of rounding where a pixel's centre sits a
+    // hair inside the boundary — so it has no border of its own to lay over the artwork.
+    for (x, y) in [
+        (0, size.y / 2),
+        (size.x - 1, size.y / 2),
+        (size.x / 2, 0),
+        (size.x / 2, size.y - 1),
+    ] {
+        assert!(
+            pixel(x, y).0 <= 8,
+            "the edge at ({x}, {y}) is not clear: alpha {}",
+            pixel(x, y).0
+        );
+    }
+
+    // The fade away from the middle is a long, even ramp rather than a plateau that gives
+    // way to a cliff — that ramp is what "no edge to find" means, and a short one is exactly
+    // what a hard edge looks like.
+    let middle = size.y / 2;
+    let outward: Vec<u8> = (0..=middle)
+        .map(|d| pixel(size.x / 2, middle - d).0)
+        .collect();
+    assert!(
+        outward.windows(2).all(|pair| pair[0] >= pair[1]),
+        "the fade rises on the way out: {outward:?}"
+    );
+    assert!(
+        outward[(middle * 3 / 4) as usize] > 60,
+        "the fade is over too quickly to be soft: {} at three quarters out",
+        outward[(middle * 3 / 4) as usize]
+    );
+    assert_eq!(outward[middle as usize], 0, "the very edge should be clear");
+}
+
 #[test]
 fn focus_walks_the_row_and_wraps_at_both_ends() {
     assert_eq!(next_focus(0, 4, false), 1);

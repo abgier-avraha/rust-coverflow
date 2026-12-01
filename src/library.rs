@@ -691,6 +691,65 @@ pub(crate) fn play_glow_texture() -> Image {
     image
 }
 
+/// The soft shadow the title card sits on: one dark field behind the title, the
+/// description and the action row.
+///
+/// Bevy's UI has no gradient, so a panel behind the words is either a hard rectangle —
+/// which reads as a card floating over the artwork rather than as the room going dark —
+/// or it is baked, the way the Play button's face and glow are. This is the bake: a field of
+/// `SCRIM_INK`, solid across a wide, short middle and fading to nothing over a long run
+/// before every edge, so there is no boundary to find. Stretched over the block — see
+/// `HUD_SCRIM_WIDTH` and `HUD_SCRIM_HEIGHT` — the solid middle carries the title, the
+/// description and the action row, and the fade falls on the artwork either side. Its
+/// opacity is `SCRIM_ALPHA`.
+pub(crate) fn hud_scrim_texture() -> Image {
+    const W: u32 = 256;
+    const H: u32 = 160;
+    // The scrim's own colour, `SCRIM_INK` in eight bits: (2, 3, 10).
+    let ink: [f32; 3] = [2.0 / 255.0, 3.0 / 255.0, 10.0 / 255.0];
+    let mut data = vec![0u8; (W * H * 4) as usize];
+
+    // A smooth ramp: 1 while `t` is inside `core`, 0 out at the edge (`t` of 1), Hermite
+    // between — the same curve the smoothsteps everywhere else in the app are made of.
+    let falloff = |t: f32, core: f32| {
+        let s = ((1.0 - t) / (1.0 - core)).clamp(0.0, 1.0);
+        s * s * (3.0 - 2.0 * s)
+    };
+
+    for y in 0..H {
+        for x in 0..W {
+            let u = (x as f32 + 0.5) / W as f32 * 2.0 - 1.0;
+            let v = (y as f32 + 0.5) / H as f32 * 2.0 - 1.0;
+            // Radial: an ellipse inscribed in the block, solid to only half its radius and
+            // fading over the whole of the rest — most of the shadow is the fade, which is
+            // what makes it soft. A shadow the words sit in the middle of rather than a band:
+            // the block's corners lie outside the ellipse, where the ramp has already reached
+            // nothing, so they stay clear instead of darkening.
+            let d = (u * u + v * v).sqrt();
+            let alpha = falloff(d, 0.38);
+            let px = ((y * W + x) * 4) as usize;
+            for channel in 0..3 {
+                data[px + channel] = (ink[channel] * 255.0).round() as u8;
+            }
+            data[px + 3] = (alpha * 255.0).round() as u8;
+        }
+    }
+
+    let mut image = Image::new(
+        Extent3d {
+            width: W,
+            height: H,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = smooth_sampler();
+    image
+}
+
 /// The outline round one icon: the same shape as [`icon_texture`], grown by
 /// [`ICON_OUTLINE_PX`] on every side.
 ///

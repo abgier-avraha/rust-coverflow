@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
 use bevy::render::camera::{PerspectiveProjection, Projection};
 use bevy::render::render_resource::Face;
+use bevy::ui::widget::NodeImageMode;
 use bevy::window::PrimaryWindow;
 
 use crate::cli::*;
@@ -497,6 +498,7 @@ pub(crate) fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
     windows: Query<&Window, With<PrimaryWindow>>,
     wrap_layout: Res<WrapLayout>,
@@ -737,6 +739,9 @@ pub(crate) fn setup(
         HudPart::Counter,
     ));
 
+    // The soft shadow the card sits on, baked once and worn by the node below.
+    let scrim = images.add(hud_scrim_texture());
+
     // Title card and the action row, hung under the box art.
     //
     // Anchored from the top rather than the bottom: the cases' floor line is
@@ -758,6 +763,36 @@ pub(crate) fn setup(
             ..default()
         })
         .with_children(|panel| {
+            // The shadow the words sit on: the panel's first child, so it is drawn behind
+            // everything else in the column. Absolute, so it takes no room in the layout, and
+            // lifted above the card by the offset and the height — an absolutely positioned
+            // child cannot stretch to the card's auto-height, and a node as wide as its parent
+            // is not drawn at all, so it is given a fixed size just under the parent's width.
+            panel.spawn((
+                ImageNode {
+                    image: scrim.clone(),
+                    image_mode: NodeImageMode::Stretch,
+                    ..default()
+                },
+                Node {
+                    position_type: PositionType::Absolute,
+                    // Centred on the card: half the panel either way, less half the shadow's
+                    // own fixed size, so it stays centred without becoming a fraction of the
+                    // frame. Its darkest part lands on the words at any size.
+                    left: Val::Percent(50.0),
+                    top: Val::Percent(50.0),
+                    margin: UiRect {
+                        left: Val::Px(-HUD_SCRIM_WIDTH / 2.0),
+                        top: Val::Px(-HUD_SCRIM_HEIGHT / 2.8),
+                        ..default()
+                    },
+                    width: Val::Px(HUD_SCRIM_WIDTH),
+                    height: Val::Px(HUD_SCRIM_HEIGHT),
+                    ..default()
+                },
+                HudScrim,
+            ));
+
             // The title and the line under it, each with the scrim's own colour
             // as the stroke round the glyphs: this card sits over the reflection
             // of the selected case, and a dark rim round the letters is what
