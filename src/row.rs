@@ -207,6 +207,12 @@ pub(crate) struct CoverRotation {
     /// so the case can carry on after the button comes up. See [`CoverRotation::coast`].
     pub(crate) yaw_rate: f32,
     pub(crate) pitch_rate: f32,
+    /// Whether the case is on its way back to its default orientation.
+    ///
+    /// Set when the selection moves and cleared when the case gets there. The row used to
+    /// snap upright on a selection change, which in the detail view is the game leaving
+    /// flipping over in a single frame as it slides out.
+    pub(crate) homing: bool,
     /// Last cursor position seen, so movement can be turned into a delta.
     pub(crate) cursor: Vec2,
 }
@@ -269,6 +275,25 @@ impl CoverRotation {
     pub(crate) fn stop(&mut self) {
         self.yaw_rate = 0.0;
         self.pitch_rate = 0.0;
+    }
+
+    /// Turn back towards the default orientation, slowing all the way in.
+    ///
+    /// Exponential, like the spin, and cut off at [`TURN_HOME_STOP`]: a case creeping towards
+    /// upright a hundredth of a degree a frame is a case that never arrives. Clears
+    /// [`Self::homing`] when it gets there.
+    pub(crate) fn home(&mut self, dt: f32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let decay = (-dt / TURN_HOME_SECONDS).exp();
+        self.yaw *= decay;
+        self.pitch *= decay;
+        if self.yaw.abs() < TURN_HOME_STOP && self.pitch.abs() < TURN_HOME_STOP {
+            self.yaw = 0.0;
+            self.pitch = 0.0;
+            self.homing = false;
+        }
     }
 
     /// Turn by an angle, whatever the input: a drag arrives as pixels, a stick
@@ -518,9 +543,16 @@ pub(crate) fn rotate_selected_case(
     detail: Res<DetailView>,
     mut cover: ResMut<CoverRotation>,
 ) {
-    // Selecting another case puts the cover back the way it was.
+    // Selecting another case turns the cover back to its default orientation — eased over a
+    // few frames rather than snapped. In the detail view the game leaving is drawn with this
+    // same turn, so a snap is the old boxart flipping over in one frame as it slides out.
+    let dt = time.delta_secs();
     if selection.is_changed() {
-        cover.reset();
+        cover.stop();
+        cover.homing = true;
+    }
+    if cover.homing && !cover.dragging {
+        cover.home(dt);
     }
 
     // The drag keeps working while the details are open: the case is yours to handle
@@ -535,9 +567,10 @@ pub(crate) fn rotate_selected_case(
         cover.cursor = event.position;
     }
 
-    let dt = time.delta_secs();
     cover.dragging = buttons.pressed(MouseButton::Left);
     if cover.dragging {
+        // A hand on the case is the end of any trip back to upright.
+        cover.homing = false;
         // Every frame, moved or not: a frame with no movement is what drags the speed back
         // to nothing, so a hand that stops still before letting go throws nothing.
         let before = (cover.yaw, cover.pitch);

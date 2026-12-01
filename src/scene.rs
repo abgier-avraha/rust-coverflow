@@ -208,6 +208,15 @@ pub(crate) fn spawn_library(
 
         let mut art_reflection = materials.get(&art_material).cloned().unwrap_or_default();
         art_reflection.alpha_mode = AlphaMode::Blend;
+        // The sleeve is `double_sided` on the case, and must not be here.
+        //
+        // Mirroring reverses the winding, so the panels the camera sees from the floor are
+        // *back* faces. Double-sided, the shader flips the normal on a back face — which
+        // un-mirrors it, and lights the reflection as if it were the case itself rather than
+        // the case's mirror: the highlight sits at the top of the reflection, where the real
+        // case's highlight is, instead of at the bottom where the mirror of it is. Culled to
+        // `Back` the mirrored panels are kept and their normals are left alone, so the
+        // reflection is a mirror of the case's shading as well as of its shape.
         art_reflection.cull_mode = Some(Face::Front);
         // Bevy sorts the transparent phase by view-space Z, and a case's sleeve and
         // shell are children of the same parent, so they tie. A positive bias is what

@@ -367,6 +367,18 @@ pub(crate) const WHEEL_MAX_STEPS: i32 = 3;
 /// exists on one platform only is a setting nobody watches break.
 pub(crate) const MOBILE: bool = cfg!(target_os = "android");
 
+/// How long the case takes to turn back to its default orientation, in seconds.
+///
+/// The time constant of an exponential, so it is roughly settled in three of them — a quarter
+/// of a second, about the length of a swipe's own slide, so the game going out turns upright
+/// over the same beat it slides out on rather than flipping over in one frame.
+pub(crate) const TURN_HOME_SECONDS: f32 = 0.08;
+/// How close to upright a case has to get before it is put down at upright, in radians.
+///
+/// A twentieth of a degree. An exponential never arrives, and a case a hundredth of a degree
+/// off square is a case nobody can tell from a square one.
+pub(crate) const TURN_HOME_STOP: f32 = 0.001;
+
 /// How long a spin takes to fall to a third of the speed the hand gave it, in seconds.
 ///
 /// An exponential's time constant: about a second and a bit to come to rest, which is long

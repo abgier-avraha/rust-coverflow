@@ -1958,6 +1958,33 @@ fn the_case_coasts_to_a_stop_after_the_hand_lets_go() {
     );
 }
 
+/// A selection change turns the case back to upright over a few frames, rather than snapping.
+#[test]
+fn the_cover_comes_home_over_a_few_frames_rather_than_in_one() {
+    let dt = 1.0 / 60.0;
+    let mut cover = CoverRotation::default();
+    cover.yaw = 1.0;
+    cover.pitch = 0.4;
+    cover.homing = true;
+
+    // One frame is a step, not a jump: most of the way is still to come.
+    cover.home(dt);
+    assert!(
+        cover.yaw < 1.0 && cover.yaw > 0.5,
+        "one frame should move it partway, moved to {}",
+        cover.yaw
+    );
+
+    let mut frames = 1;
+    while cover.homing && frames < 600 {
+        cover.home(dt);
+        frames += 1;
+    }
+    assert_eq!(cover.yaw, 0.0);
+    assert_eq!(cover.pitch, 0.0);
+    assert!(frames < 60, "and arrive inside a second, took {frames}");
+}
+
 /// The Space cap is drawn half again as tall as the letters, and only on the keyboard.
 #[test]
 fn the_space_cap_is_drawn_taller_than_the_letters() {
