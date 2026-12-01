@@ -1202,6 +1202,40 @@ fn a_reflection_lands_below_the_floor_and_is_mirrored() {
     assert_eq!(scale.z, layout.2.z);
 }
 
+/// Every case's reflection meets its own foot, not only the centred one's.
+#[test]
+fn every_reflection_meets_its_own_case() {
+    // The world-Y gap between a case's foot and the top of its reflection, as the row
+    // places them. A case is centred on the origin, so a shrunk one — a step or two off
+    // the selection — has its foot higher than a full-size case's; reflecting them all in
+    // the one `FLOOR_Y` used to leave the fanned-out reflections hanging well below.
+    let gap = |offset: f32| {
+        let (position, rotation, scale) = case_layout(offset);
+        let (mirror, _, _) =
+            reflect_in_floor((position, rotation, scale), reflection_floor(scale.y));
+        let foot = position.y - 0.5 * scale.y * CASE_H;
+        let reflection_top = mirror.y + 0.5 * scale.y * CASE_H;
+        reflection_top - foot
+    };
+
+    // The reflection starts the same 0.03 under the foot the centred case's does — the
+    // `0.015` the floor sits below a case at `CASE_SCALE`, seen twice, minus a hair.
+    let centred = gap(0.0);
+    assert!(
+        (centred + 0.03).abs() < 1e-4,
+        "the centred gap is {centred}, expected -0.03"
+    );
+    // And every other case's reflection meets its case by the same margin, however far
+    // down the fan it has been scaled.
+    for offset in [-5.0, -3.0, -2.0, -1.0, 1.0, 2.0, 3.0, 5.0] {
+        assert!(
+            (gap(offset) - centred).abs() < 1e-4,
+            "offset {offset} parts by {}, the centred case by {centred}",
+            gap(offset)
+        );
+    }
+}
+
 #[test]
 fn debug_text_shows_placeholders_before_measurements_exist() {
     let text = format_debug_text(None, None, None, 0.0, "Fifo", "1280x720");
@@ -1491,7 +1525,7 @@ fn a_held_direction_waits_then_speeds_up() {
     assert!(short >= 1, "holding for 0.6 s moved nothing");
     assert!(long > short * 4, "2 s moved {long}, 0.6 s moved {short}");
     // Two seconds crosses a twelve-case library three times over: 0.35 s of
-    // nothing, then 1.1 s of ramp averaging 21/s, then 0.55 s at 35/s.
+    // nothing, then 1.1 s of ramp averaging 23.5/s, then 0.55 s at 40/s.
     assert!(long >= 36, "two seconds only moved {long} cases");
 
     // The other way moves the other way, and letting go forgets the timer
@@ -1507,8 +1541,8 @@ fn a_held_direction_waits_then_speeds_up() {
 #[test]
 fn the_selection_moves_at_most_once_per_interval() {
     // The interval is the repeat ramp's own ceiling written as a period, so the two agree:
-    // thirty-five cases a second is one about every 29 ms.
-    assert_eq!(SCROLL_MAX_RATE, 35.0);
+    // forty cases a second is one about every 25 ms.
+    assert_eq!(SCROLL_MAX_RATE, 40.0);
     assert!((SCROLL_MAX_RATE * SCROLL_MIN_INTERVAL - 1.0).abs() < 1e-5);
 
     // Checked against the interval rather than a number, so the test does not have to be

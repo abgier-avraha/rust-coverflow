@@ -22,7 +22,7 @@ The row opens on the first game in the library rather than in the middle of it: 
 that shape as soon as it is scrolled at all, and a list that opens somewhere in its middle
 is one you have to read to find the start of.
 
-Scrolling is capped at 35 games a second whatever the input — a key held down, the wheel
+Scrolling is capped at 40 games a second whatever the input — a key held down, the wheel
 spun hard, or a stick held over all move at that ceiling, so none of them can cross the
 library faster than the eye can follow.
 

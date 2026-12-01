@@ -316,7 +316,7 @@ pub(crate) fn spawn_case(
     // flip the case over instead of sizing it.
     let scale = size * spec.scale();
     let (position, rotation, scale) = if reflection {
-        reflect_in_floor((position, rotation, scale), FLOOR_Y)
+        reflect_in_floor((position, rotation, scale), reflection_floor(scale.y))
     } else {
         (position, rotation, scale)
     };
@@ -447,6 +447,20 @@ pub(crate) fn reflect_in_floor(
     )
 }
 
+/// The mirror plane a case of scale `scale_y` is reflected in.
+///
+/// A case is centred on the origin, so one a step or two off the selection — scaled down
+/// by [`SCALE_FALLOFF`] — has its foot *higher* than a full-size case's does. Reflecting
+/// every case in the one [`FLOOR_Y`], which is the bottom of a full-size case, then left
+/// the fanned-out cases hanging well above their own reflections, and the row's reflections
+/// spread out from the one under the selection. Raising the plane by the height the case has
+/// lost to its scale puts every reflection the same 0.015 under its own foot — so they meet
+/// the cases alike — while the lift a console switch raises a case by still parts it from
+/// its image by twice the lift.
+pub(crate) fn reflection_floor(scale_y: f32) -> f32 {
+    FLOOR_Y + 0.5 * CASE_H * (CASE_SCALE - scale_y)
+}
+
 /// Hold the left mouse button and drag to turn the selected case: sideways to
 /// swing its spine and back into view, up and down to tilt it. The turn stays
 /// put afterwards, and is dropped when a different case is selected.
@@ -547,7 +561,7 @@ pub(crate) fn layout_cases(
             rotation = cover.rotation() * rotation;
         }
         let (target_pos, target_rot, target_scale) = if case.reflection {
-            reflect_in_floor((position, rotation, scale), FLOOR_Y)
+            reflect_in_floor((position, rotation, scale), reflection_floor(scale.y))
         } else {
             (position, rotation, scale)
         };

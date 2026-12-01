@@ -96,6 +96,10 @@ pub(crate) const SELECT_FORWARD: f32 = 1.0;
 pub(crate) const SCALE_FALLOFF: f32 = 0.045;
 /// World Y of the mirror floor: the bottom of a case at [`CASE_SCALE`], plus a
 /// hair, so the reflection starts just below the case rather than at it.
+///
+/// It is the plane the *centred* case is reflected in. The fan's cases are scaled down and
+/// so stand higher, and are reflected in `reflection_floor` instead — the same plane lifted
+/// to meet each of their own feet.
 pub(crate) const FLOOR_Y: f32 = -CASE_H * 0.5 * CASE_SCALE - 0.015;
 
 /// Thickness of the outline around the selected case, in metres.
@@ -299,13 +303,13 @@ pub(crate) const SCROLL_DELAY: f32 = 0.35;
 /// left or right has to get somewhere: this crosses the whole library in under a
 /// second once it is up to speed, from a start slow enough to stop on a case.
 pub(crate) const SCROLL_START_RATE: f32 = 7.0;
-/// The rate the climb tops out at: thirty-five cases a second. It is also the ceiling every
+/// The rate the climb tops out at: forty cases a second. It is also the ceiling every
 /// input is held to — [`SCROLL_MIN_INTERVAL`] is this rate written as a period.
-pub(crate) const SCROLL_MAX_RATE: f32 = 35.0;
+pub(crate) const SCROLL_MAX_RATE: f32 = 40.0;
 /// How long the climb from the first rate to the second takes, in seconds.
 pub(crate) const SCROLL_RAMP: f32 = 1.1;
 /// The fastest the selection may move, whatever the input: the gap between steps at
-/// [`SCROLL_MAX_RATE`], about one case every 29 ms. Derived from the rate so the two cannot
+/// [`SCROLL_MAX_RATE`], about one case every 25 ms. Derived from the rate so the two cannot
 /// drift apart.
 ///
 /// A key held past its ramp, a wheel spun through a flick and a stick jammed to the edge all

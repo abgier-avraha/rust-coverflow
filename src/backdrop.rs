@@ -1,4 +1,5 @@
-//! The backdrop: the wave the cases sit in front of.
+//! The backdrop: the lit canvas, geometry, ribbons and dot matrix the cases sit in
+//! front of.
 //!
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
@@ -13,14 +14,16 @@ use bevy::render::render_resource::{
     AsBindGroup, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError,
 };
 
-/// The wave itself, in `assets/shaders/wave_backdrop.wgsl`.
+/// The backdrop, in `assets/shaders/wave_backdrop.wgsl`.
 ///
-/// Everything the backdrop looks like is in that file — the palette, the seven
-/// ribbons and their heights. Nothing about it is a knob on this side, because
-/// nothing about it is worth changing at runtime: it is painted in screen space
-/// from the viewport, so it needs no uniform of its own, no texture, and no
-/// per-frame update. `scripts/measure_backdrop.py` is how its brightness is
-/// checked against the concept art.
+/// Everything the backdrop looks like is in that file — the palette, the top-right
+/// geometry, the ribbons and the bottom-left dot matrix. It is the web build's shader, kept
+/// in step with it, and decodes to linear so Bevy's sRGB target draws the web's own pixels.
+/// Nothing about it is a knob
+/// on this side, because nothing about it is worth changing at runtime: it is painted in
+/// screen space from the viewport, so it needs no uniform of its own, no texture, and no
+/// per-frame update. `scripts/measure_backdrop.py` is how its brightness is checked
+/// against the concept art.
 pub(crate) const WAVE_SHADER: &str = "shaders/wave_backdrop.wgsl";
 
 /// The wave, as a material. Carries no data: it is a shader and nothing else, so
