@@ -280,6 +280,11 @@ pub(crate) fn main() {
                 update_prompts,
                 update_play_prompt,
                 update_platform_prompts,
+                // The mip chains for whatever pictures those three have just put on the
+                // prompts: one chain per picture, built the frame after it loads. Bevy
+                // builds none, and a 128 px prompt drawn at 36 is 3.6:1 of minification
+                // for a linear sampler to resample out of a 2x2 neighbourhood.
+                prompt_mipmaps,
                 // Last of the row, because a device change replaces the prompts' pictures
                 // and this is what decides how much of them shows.
                 fade_action_trim,

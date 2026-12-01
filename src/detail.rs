@@ -72,6 +72,29 @@ pub(crate) fn slide_step(shown: usize, next: usize) -> Option<(usize, f32)> {
     Some((shown, (next as f32 - shown as f32).signum()))
 }
 
+/// How opaque the game arriving is: nothing at the start of a swap, all of it at the end,
+/// and everything whenever nothing is swapping.
+///
+/// The one number the swap's fades are all built on — the arriving case's materials, the
+/// outline's glow, and the words in the panel — so that the sleeve and the words it belongs
+/// to cannot come up at different rates, or one of them not at all.
+pub(crate) fn arriving_fade(detail: &DetailView) -> f32 {
+    if detail.slide.leaving.is_some() {
+        ease(detail.slide.done)
+    } else {
+        1.0
+    }
+}
+
+/// How much of the panel's ink shows: the view's own fade, times the swap's.
+///
+/// The glass the panel is made of is the *view's*, and only fades with the view. What this
+/// measures is the game's own writing — its title, its meta line and blurb, its chips, and
+/// the accent under its name — which belongs to the case and comes up with it.
+pub(crate) fn panel_ink(detail: &DetailView) -> f32 {
+    detail.along() * arriving_fade(detail)
+}
+
 /// The four places it can be.
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 pub(crate) enum DetailPhase {
@@ -787,11 +810,7 @@ pub(crate) fn fade_detail(
         let alpha = if index == selection.index {
             // Arriving, or simply there: it fades up as it slides in, and stands at
             // full strength once nothing is moving.
-            if detail.slide.leaving.is_some() {
-                slide_eased
-            } else {
-                1.0
-            }
+            arriving_fade(&detail)
         } else if detail.slide.leaving == Some(index) {
             1.0 - slide_eased
         } else {
@@ -815,14 +834,10 @@ pub(crate) fn fade_detail(
     // scaled by the material's alpha, which is the same thing `fade_row` carries a note about: left
     // alone, the glow arrives at full brightness around a case nobody can see yet, and what that
     // looks like is a white box with the artwork fading in over it.
-    let arriving = if detail.slide.leaving.is_some() {
-        slide_eased
-    } else {
-        1.0
-    };
+    let glow = arriving_fade(&detail);
     for handle in &outline {
         if let Some(material) = materials.get_mut(&handle.0) {
-            material.emissive = OUTLINE_EMISSIVE * arriving;
+            material.emissive = OUTLINE_EMISSIVE * glow;
         }
     }
 }
@@ -1301,12 +1316,21 @@ pub(crate) fn update_detail_panel(
 pub(crate) fn fade_detail_panel(
     detail: Res<DetailView>,
     mut panels: Query<&mut Visibility, With<DetailPanel>>,
-    mut plates: Query<(&DetailPlate, &mut BackgroundColor, &mut BorderColor)>,
+    // The glass the panel is made of, which belongs to the view rather than to the game
+    // on it: it stays put while a swipe goes on behind the words.
+    mut glass: Query<(&DetailPlate, &mut BackgroundColor, &mut BorderColor), With<DetailPanel>>,
+    // Everything else that is a plate: the accent under the title and the chips, which
+    // are part of what the game says and fade with it.
+    mut plates: Query<(&DetailPlate, &mut BackgroundColor, &mut BorderColor), Without<DetailPanel>>,
     mut texts: Query<(&DetailInk, &mut TextColor)>,
     mut images: Query<(&DetailInk, &mut ImageNode)>,
 ) {
     let progress = detail.progress();
     let shown = detail.along();
+    // The game's writing comes up with the case it belongs to, so a swipe starts it at
+    // nothing: `panel_ink` is the view's fade times the swap's, which is the same number
+    // the arriving case's materials fade on.
+    let writing = panel_ink(&detail);
     let wanted = if progress > 0.0 {
         Visibility::Visible
     } else {
@@ -1317,15 +1341,19 @@ pub(crate) fn fade_detail_panel(
             *panel = wanted;
         }
     }
-    for (plate, mut fill, mut edge) in &mut plates {
+    for (plate, mut fill, mut edge) in &mut glass {
         fill.0 = plate.fill.with_alpha(plate.fill.alpha * shown).into();
         edge.0 = plate.edge.with_alpha(plate.edge.alpha * shown).into();
     }
+    for (plate, mut fill, mut edge) in &mut plates {
+        fill.0 = plate.fill.with_alpha(plate.fill.alpha * writing).into();
+        edge.0 = plate.edge.with_alpha(plate.edge.alpha * writing).into();
+    }
     for (ink, mut colour) in &mut texts {
-        colour.0 = ink.0.with_alpha(ink.0.alpha * shown).into();
+        colour.0 = ink.0.with_alpha(ink.0.alpha * writing).into();
     }
     for (ink, mut image) in &mut images {
-        image.color = ink.0.with_alpha(ink.0.alpha * shown).into();
+        image.color = ink.0.with_alpha(ink.0.alpha * writing).into();
     }
 }
 

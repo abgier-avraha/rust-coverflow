@@ -18,6 +18,7 @@ use bevy::input::gamepad::{
 };
 use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseWheel};
 use bevy::prelude::*;
+use bevy::render::render_resource::TextureFormat;
 
 use crate::detail::*;
 use crate::hud::*;
@@ -256,6 +257,146 @@ pub(crate) fn prompt_image(asset_server: &AssetServer, path: String) -> Handle<I
     asset_server.load_with_settings(path, |settings: &mut ImageLoaderSettings| {
         settings.sampler = smooth_sampler();
     })
+}
+
+/// The pictures a prompt can be wearing: the row's four, the Play button's, and the two
+/// beside the platform badge. Two of them can be the same file — the row's Space cap is the
+/// Play button's too — and a picture's chain is built once however many prompts point at
+/// it, because there is one asset behind the handle.
+///
+/// A type of its own rather than spelled out where it is used, where three `With` filters
+/// inside an `Or` are long enough that clippy reads the parameter as a type nobody can
+/// follow.
+type PromptImage<'w, 's> = Query<
+    'w,
+    's,
+    &'static ImageNode,
+    Or<(With<ActionPrompt>, With<PlayPrompt>, With<PlatformPrompt>)>,
+>;
+
+/// Build each prompt's mip chain, once its picture has loaded.
+///
+/// Bevy 0.15 loads an image at one mip level and builds no chain for it —
+/// `ImageLoaderSettings` has nothing to ask for one with — and this app's answer everywhere
+/// else has been to ship art at the size it is drawn. See `library::load_art`, whose doc
+/// says as much about the badges. A prompt cannot be shipped that way: the set is cut at
+/// 128 px squares and drawn at [`PROMPT_SIZE`], 36, with the keyboard's Space cap at 54.
+/// That is 3.6:1 of minification, and a linear sampler resamples that from a 2x2
+/// neighbourhood and no more. Measured in a capture of the row: a keycap's edge went from
+/// black to its full white inside a single pixel, and its legend — a couple of pixels of
+/// type in the source — came out as a ragged mixture of greys.
+///
+/// So the chain is built here: half the size at a time down to 1 px, each texel the average
+/// of four from the level above. Premultiplied, because the keycaps are drawn on
+/// transparent *black* — 6327 of `T_F_Key_White.png`'s 16384 pixels are (0, 0, 0, 0) — and
+/// an average that ignored alpha would pull a dark rim out of every edge of a white cap.
+/// Averaged in linear light, because averaging sRGB-encoded numbers darkens everything
+/// between the colours being averaged.
+///
+/// `smooth_sampler` already asks for `mipmap_filter: Linear`, so once the levels exist the
+/// GPU blends between them as the picture shrinks — 36 px of prompt falls between the 64
+/// and the 32 — which is where the smoothing comes from.
+pub(crate) fn prompt_mipmaps(mut images: ResMut<Assets<Image>>, prompts: PromptImage) {
+    for prompt in &prompts {
+        // A picture that has not loaded yet has nothing to look at; the next frame will
+        // have. The prompts are four to six nodes, so looking every frame costs nothing.
+        let Some(mut image) = images.get_mut(&prompt.image) else {
+            continue;
+        };
+        // One level deep means the chain has not been built: that is the whole of the
+        // bookkeeping, and what keeps a loaded picture from being re-uploaded every frame.
+        if image.texture_descriptor.mip_level_count == 1 {
+            add_mip_chain(&mut image);
+        }
+    }
+}
+
+/// Halve an image's data to 1 px, appending each level, and count the levels.
+///
+/// RGBA8 only, which is what the prompts are: anything else is left one level deep rather
+/// than half converted. Pure, `&mut Image` in and out, so a test can drive it with a
+/// picture small enough to check by hand — see `prompt_mipmaps_halve_and_keep_their_colour`.
+pub(crate) fn add_mip_chain(image: &mut Image) {
+    const CHANNELS: usize = 4;
+
+    if !matches!(
+        image.texture_descriptor.format,
+        TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb
+    ) {
+        return;
+    }
+
+    let mut width = image.texture_descriptor.size.width as usize;
+    let mut height = image.texture_descriptor.size.height as usize;
+    if width < 2 && height < 2 {
+        return;
+    }
+
+    let mut levels = 1;
+    let mut source = image.data.clone();
+
+    while width > 1 || height > 1 {
+        let (next_width, next_height) = ((width / 2).max(1), (height / 2).max(1));
+        let mut level = Vec::with_capacity(next_width * next_height * CHANNELS);
+
+        for y in 0..next_height {
+            for x in 0..next_width {
+                // Four texels of the level above, clamped into the picture: at an odd
+                // size the last column and the last row are sampled twice.
+                let mut sum = [0.0f32; CHANNELS];
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let sx = (2 * x + dx).min(width - 1);
+                    let sy = (2 * y + dy).min(height - 1);
+                    let at = (sy * width + sx) * CHANNELS;
+                    let alpha = source[at + 3] as f32 / 255.0;
+                    for channel in 0..3 {
+                        sum[channel] += to_linear(source[at + channel]) * alpha;
+                    }
+                    sum[3] += alpha;
+                }
+
+                for channel in 0..3 {
+                    // Back out of the premultiplication. Four transparent texels leave a
+                    // texel with no coverage, and no colour to divide by.
+                    let covered = if sum[3] > 0.0 {
+                        sum[channel] / sum[3]
+                    } else {
+                        0.0
+                    };
+                    level.push(to_srgb(covered));
+                }
+                level.push((sum[3] / 4.0 * 255.0).round().clamp(0.0, 255.0) as u8);
+            }
+        }
+
+        image.data.extend_from_slice(&level);
+        levels += 1;
+        source = level;
+        width = next_width;
+        height = next_height;
+    }
+
+    image.texture_descriptor.mip_level_count = levels;
+}
+
+/// One 8-bit sRGB channel as linear light.
+pub(crate) fn to_linear(value: u8) -> f32 {
+    let encoded = value as f32 / 255.0;
+    if encoded <= 0.040_45 {
+        encoded / 12.92
+    } else {
+        ((encoded + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// The same, back again.
+pub(crate) fn to_srgb(linear: f32) -> u8 {
+    let encoded = if linear <= 0.003_130_8 {
+        linear * 12.92
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 /// Where the prompt for the input that *confirms* a selection lives.

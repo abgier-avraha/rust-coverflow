@@ -3,11 +3,12 @@
 //! One module's worth of tests for the whole crate, so that every test can
 //! see everything: splitting the code up is about reading it, not hiding it.
 
+use bevy::asset::RenderAssetUsages;
 use bevy::input::mouse::MouseScrollUnit;
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
 use bevy::render::mesh::{Indices, VertexAttributeValues};
-use bevy::render::render_resource::Face;
+use bevy::render::render_resource::{Extent3d, Face, TextureDimension, TextureFormat};
 use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
 
@@ -1896,6 +1897,121 @@ fn the_space_cap_is_drawn_taller_than_the_letters() {
         for action in 0..KEYS.len() {
             assert_eq!(prompt_size(device, action), Vec2::splat(PROMPT_SIZE));
         }
+    }
+}
+/// The swap's fade, and the panel's writing on the same number.
+///
+/// The case's sleeve and the words that belong to it have to come up together — one
+/// number, [`arriving_fade`], and the panel's ink is that number times the view's own
+/// fade. The panel's *glass* is not in this: it is the view's, and stays put while a
+/// swipe goes on behind it.
+#[test]
+fn the_arriving_game_fades_up_and_its_words_with_it() {
+    let mut detail = DetailView::default();
+
+    // Shut, and nothing arriving: the swap's factor is 1 — the row's own fade is a
+    // different matter — and the panel's ink is the view's fade, which is nothing.
+    assert_eq!(arriving_fade(&detail), 1.0);
+    assert_eq!(panel_ink(&detail), 0.0);
+
+    // Open and settled: everything showing.
+    detail.phase = DetailPhase::Open;
+    assert_eq!(arriving_fade(&detail), 1.0);
+    assert_eq!(panel_ink(&detail), 1.0);
+
+    // A swap starts the arriving game at nothing, sleeve and words alike.
+    detail.slide = DetailSlide {
+        leaving: Some(3),
+        way: 1.0,
+        done: 0.0,
+    };
+    assert_eq!(arriving_fade(&detail), 0.0);
+    assert_eq!(panel_ink(&detail), 0.0);
+
+    // And brings them up together, all the way in: the panel's ink is never ahead of the
+    // case it is describing, which is what it was, arriving at full strength over an
+    // invisible sleeve.
+    for done in [0.2, 0.5, 0.8] {
+        detail.slide.done = done;
+        assert_eq!(panel_ink(&detail), arriving_fade(&detail));
+    }
+    detail.slide.done = 1.0;
+    assert_eq!(arriving_fade(&detail), 1.0);
+    assert_eq!(panel_ink(&detail), 1.0);
+}
+
+/// The prompt mip chain: half the size at a time to 1 px, averaged in premultiplied
+/// linear light.
+///
+/// The premultiplication is the part worth a test. A keycap is drawn on transparent
+/// *black*, so an average that treated colour and coverage separately would drag a grey
+/// rim out of every white edge — which is exactly what a naive halving does.
+#[test]
+fn prompt_mipmaps_halve_and_keep_their_colour() {
+    // A 2x2 picture: two texels of white at full coverage, two of nothing. Its one mip
+    // level is the four of them averaged, so half covered and still white.
+    let mut image = Image::new(
+        Extent3d {
+            width: 2,
+            height: 2,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![
+            255, 255, 255, 255, // white
+            0, 0, 0, 0, // transparent black
+            255, 255, 255, 255, // white
+            0, 0, 0, 0, // transparent black
+        ],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+
+    add_mip_chain(&mut image);
+
+    // Two levels — the picture and its 1x1 — and the data is both of them.
+    assert_eq!(image.texture_descriptor.mip_level_count, 2);
+    assert_eq!(image.data.len(), 5 * 4);
+
+    // Averaged unpremultiplied this texel would be mid grey at 128 alpha.
+    assert_eq!(&image.data[16..19], &[255, 255, 255]);
+    assert_eq!(image.data[19], 128);
+}
+
+/// The chain runs all the way down rather than stopping when the picture gets small, and
+/// the sRGB conversion it works in is a round trip.
+#[test]
+fn prompt_mipmaps_reach_one_pixel_and_round_trip_their_gamma() {
+    let mut image = Image::new(
+        Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![255u8; 64 * 64 * 4],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+
+    add_mip_chain(&mut image);
+
+    // 64, 32, 16, 8, 4, 2, 1.
+    assert_eq!(image.texture_descriptor.mip_level_count, 7);
+    let expected: usize = (64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 + 2 * 2 + 1) * 4;
+    assert_eq!(image.data.len(), expected);
+
+    // An opaque white picture stays opaque white at every level.
+    for texel in image.data.chunks(4) {
+        assert_eq!(texel, &[255, 255, 255, 255]);
+    }
+
+    for value in 0..=u8::MAX {
+        let round_trip = to_srgb(to_linear(value));
+        assert!(
+            round_trip.abs_diff(value) <= 1,
+            "{value} came back as {round_trip}"
+        );
     }
 }
 
