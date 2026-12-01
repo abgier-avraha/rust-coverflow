@@ -79,12 +79,25 @@ pub(crate) const SCREEN_SHADER: &str = "shaders/backdrop_screen.wgsl";
 /// the main camera sees the ordinary one.
 const BACKDROP_LAYER: usize = 1;
 
-/// How many frames the wave's camera gets before the picture is kept.
+/// How long the wave's camera keeps painting before the picture is kept, in seconds.
 ///
-/// One would be enough in theory and too few in practice: the camera needs its first pass to
-/// have reached the texture before it is switched off. A frame or two of margin costs nothing
-/// anyone can see — the backdrop is a gradient behind an app that is still opening.
-const PAINTED_FRAMES: u32 = 3;
+/// A frame count is what this was, and a frame count is a race that cannot be won. The wave's
+/// pipeline is compiled in the background, and until it is ready the camera's pass is *skipped
+/// entirely* — so "three frames" can paint nothing at all, and whether it does comes down to how
+/// long a shader compile took. Adding one pass elsewhere in the frame was enough to lose that
+/// race here, and losing it does not look like a slow start: it looks like a black backdrop for
+/// the whole session, because the camera is switched off having painted nothing.
+///
+/// Seconds are not beaten by a compile — a second and a half is many frames even at the frame
+/// rate a phone starts at — and the cost is the wave's own pass, over the frames the app is
+/// opening on, when there is nothing else to be late for. It is painting over a picture nobody
+/// has seen yet.
+const PAINT_SECONDS: f32 = 1.5;
+/// The same, for the repaint a resize needs.
+///
+/// A resize empties the target again, and by then the pipelines are warm: this only has to
+/// cover the frame the camera is woken on and the one after it.
+const RESIZE_PAINT_SECONDS: f32 = 0.25;
 
 /// The texture the wave is painted into, and the camera that paints it.
 ///
@@ -93,6 +106,9 @@ const PAINTED_FRAMES: u32 = 3;
 pub(crate) struct BackdropTarget {
     image: Handle<Image>,
     camera: Entity,
+    /// When the wave's camera stops painting, on the app's own clock. It says nothing about
+    /// whether the camera has *painted* — see [`PAINT_SECONDS`].
+    until: f32,
 }
 
 /// The wave, stretched over the frame: one texture fetch per pixel.
@@ -133,11 +149,12 @@ pub(crate) fn backdrop_screen_plugin() -> MaterialPlugin<BackdropScreen> {
 /// A desk gets the wave drawn straight onto the frame, every frame, animated: the machine can
 /// afford it and the motion is part of the picture. A phone gets it painted **once**, at the
 /// frame's own size, into a texture, and then kept — the camera is switched off after
-/// [`PAINTED_FRAMES`] and the display samples what is left. That is the detail view's problem
+/// [`PAINT_SECONDS`] and the display samples what is left. That is the detail view's problem
 /// solved: it is the view with the most on screen, and an animated full-screen shader
 /// underneath it was the frame it was dropping.
 pub(crate) fn spawn_backdrop(
     mut commands: Commands,
+    time: Res<Time>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut wave: ResMut<Assets<WaveBackdrop>>,
@@ -229,7 +246,11 @@ pub(crate) fn spawn_backdrop(
         place,
     ));
 
-    commands.insert_resource(BackdropTarget { image, camera });
+    commands.insert_resource(BackdropTarget {
+        image,
+        camera,
+        until: time.elapsed_secs() + PAINT_SECONDS,
+    });
 }
 
 /// The size the wave is painted at: the frame's own pixels, which on a phone is all of them.
@@ -244,17 +265,20 @@ fn backdrop_size(window: &Query<&Window, With<PrimaryWindow>>) -> (u32, u32) {
 ///
 /// Three jobs in one, because they are the same job: resize the texture to the frame, let the
 /// camera paint it, and switch that camera off once it has. A resize puts the camera back to
-/// work for [`PAINTED_FRAMES`] more frames, because a resized target is an empty one, and the
-/// counter is reset rather than the camera merely woken — a resize that only woke it would
-/// leave the picture half painted.
+/// work, because a resized target is an empty one.
+///
+/// Both of those are on the clock rather than on a count of frames, and that is the whole of
+/// this function's history: a frame count asks the camera to have painted by frame three, which
+/// it cannot promise — its pipeline is compiled in the background, and a pass whose pipeline is
+/// not ready is skipped rather than delayed. See [`PAINT_SECONDS`].
 pub(crate) fn keep_backdrop(
+    time: Res<Time>,
     window: Query<&Window, With<PrimaryWindow>>,
-    target: Option<Res<BackdropTarget>>,
+    target: Option<ResMut<BackdropTarget>>,
     mut images: ResMut<Assets<Image>>,
     mut cameras: Query<&mut Camera>,
-    mut painted: Local<u32>,
 ) {
-    let Some(target) = target else {
+    let Some(mut target) = target else {
         return;
     };
 
@@ -274,19 +298,20 @@ pub(crate) fn keep_backdrop(
                 depth_or_array_layers: 1,
             });
         }
-        *painted = 0;
+        target.until = time.elapsed_secs() + RESIZE_PAINT_SECONDS;
         if let Ok(mut camera) = cameras.get_mut(target.camera) {
             camera.is_active = true;
         }
         return;
     }
 
-    if *painted >= PAINTED_FRAMES {
+    if time.elapsed_secs() < target.until {
         return;
     }
-    *painted += 1;
-    if *painted == PAINTED_FRAMES {
-        if let Ok(mut camera) = cameras.get_mut(target.camera) {
+    // Guarded, so a camera that has already stopped is not marked changed every frame from now
+    // on: the resource stays for the life of the app, and this runs on every frame of it.
+    if let Ok(mut camera) = cameras.get_mut(target.camera) {
+        if camera.is_active {
             camera.is_active = false;
         }
     }

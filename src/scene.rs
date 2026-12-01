@@ -5,6 +5,7 @@
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
 use bevy::core_pipeline::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
+use bevy::core_pipeline::fxaa::{Fxaa, Sensitivity};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::pbr::{
     CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver,
@@ -756,9 +757,35 @@ pub(crate) fn setup(
     // leaves 2 to the driver, so a device without it cannot build the pipeline and the app
     // dies before the first frame. Measured on an M1 Max, 2x is also the worse deal — 0.38
     // ms of a 6.57 ms frame against 4x, where off saves 1.36 — so the safer choice is the
-    // faster one too. What it costs is the soft edge on a blended case, which a phone's
-    // screen, at its own density, has far less use for than the frame time.
+    // faster one too.
     camera.insert(if MOBILE { Msaa::Off } else { Msaa::Sample4 });
+
+    // What stands in for those samples on the phone, and why it has to.
+    //
+    // Without them, every edge in the 3D scene is a hard yes or no per pixel — and nothing up
+    // there holds still. The case in the details view sways by two and a half degrees and turns
+    // by one and a third, over five and nine seconds: at a metre and a third from the camera
+    // that moves its edges by well under a pixel a frame. So its silhouette lands a hair
+    // differently on the pixel grid every frame and its art and its glow crawl; a case that is
+    // only swaying reads as a case that is flickering. Its floor reflection is worse, being
+    // blended as well as thin. MSAA was covering all of that.
+    //
+    // FXAA covers it in one full-screen pass rather than a 4x target, which is the trade a
+    // phone's fill rate can afford and a desk's has no need of. It runs *after* tonemapping and
+    // *before* the interface is drawn — `Node3d::Tonemapping` → `Node3d::Fxaa` → `NodeUi::UiPass`
+    // — so the type on the card and the HUD stays as sharp as it was and only the 3D edges are
+    // blended.
+    //
+    // `Medium` rather than the default `High`: enough to take the crawl off a silhouette, not
+    // enough to smear the sleeve's own type. Drop to `Low` if the art still looks soft, or raise
+    // it if a still frame still shimmers.
+    if MOBILE {
+        camera.insert(Fxaa {
+            edge_threshold: Sensitivity::Medium,
+            edge_threshold_min: Sensitivity::Medium,
+            ..default()
+        });
+    }
 
     // ---------------- HUD, laid out after the concept art ----------------
 
