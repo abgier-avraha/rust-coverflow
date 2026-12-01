@@ -203,6 +203,10 @@ pub(crate) struct CoverRotation {
     pub(crate) pitch: f32,
     /// Whether the button was held on the previous frame.
     pub(crate) dragging: bool,
+    /// Whether the right stick was pushed past its deadzone this frame — the pad's version of
+    /// [`Self::dragging`], and what keeps a coast from running over the top of a stick that is
+    /// still turning the case. `gamepad_input` writes it before `rotate_selected_case` reads it.
+    pub(crate) stick: bool,
     /// How fast the hand has been turning it, in radians per second, kept from the last drag
     /// so the case can carry on after the button comes up. See [`CoverRotation::coast`].
     pub(crate) yaw_rate: f32,
@@ -230,6 +234,29 @@ impl CoverRotation {
     /// the case fighting the hand rather than answering it.
     pub(crate) fn drag_by(&mut self, delta: Vec2) {
         self.turn_by(delta.x * DRAG_YAW_PER_PIXEL, delta.y * DRAG_PITCH_PER_PIXEL);
+    }
+
+    /// Fold one frame of the right stick in, and report whether it was asking for anything.
+    ///
+    /// A stick is a hand on the case as well, and its one difference from the mouse matters
+    /// here: a drag says how *far* to turn and a stick says how *fast*, so what the stick
+    /// leaves behind when it springs back is the speed the case was turning at. It comes out
+    /// the same as the mouse's because the turn goes through [`Self::turn_by`] and the speed is
+    /// measured from what that allowed, against the same limits — a stick pushed against a
+    /// case's own back banks nothing, exactly as a pinned drag does not.
+    ///
+    /// Centred is not a hand on it at all: nothing is applied and the speed banked on the frame
+    /// before stands, which is what `rotate_selected_case` coasts from.
+    pub(crate) fn stick_by(&mut self, yaw: f32, pitch: f32, dt: f32) -> bool {
+        if yaw == 0.0 && pitch == 0.0 {
+            return false;
+        }
+        // A hand on the case is the end of any trip back to upright, as with a drag.
+        self.homing = false;
+        let before = (self.yaw, self.pitch);
+        self.turn_by(yaw, pitch);
+        self.note_spin(before, dt);
+        true
     }
 
     /// Remember how fast the hand was turning the case, for the coast after it lets go.
@@ -275,6 +302,27 @@ impl CoverRotation {
     pub(crate) fn stop(&mut self) {
         self.yaw_rate = 0.0;
         self.pitch_rate = 0.0;
+    }
+
+    /// Spend a frame with nothing turning the case: coast at the speed it was given, or put that
+    /// speed down when there is nothing to watch it on.
+    ///
+    /// `lookable` is whether the details are up. The row does not coast — a case coasting through
+    /// the fan it belongs to would turn as it slid past its neighbours, and there is nothing to
+    /// look at there anyway — so the speed from a throw in the row is dropped rather than kept.
+    ///
+    /// A stick still pushed is a hand on the case as well, and a hand turns it itself: coasting
+    /// under one would turn the case faster than the stick asks for. What the stick has banked
+    /// is for the frame it springs back, which is a frame this runs on.
+    pub(crate) fn let_go(&mut self, dt: f32, lookable: bool) {
+        if self.stick {
+            return;
+        }
+        if lookable {
+            self.coast(dt);
+        } else {
+            self.stop();
+        }
     }
 
     /// Turn back towards the default orientation, slowing all the way in.
@@ -576,13 +624,8 @@ pub(crate) fn rotate_selected_case(
         let before = (cover.yaw, cover.pitch);
         cover.drag_by(delta);
         cover.note_spin(before, dt);
-    } else if detail.is_open() {
-        // Let go with the details up, and the case carries on at the speed it was given.
-        // The row does not: a case coasting through the fan it belongs to would turn as it
-        // slid past its neighbours, and there is nothing to look at there anyway.
-        cover.coast(dt);
     } else {
-        cover.stop();
+        cover.let_go(dt, detail.is_open());
     }
 }
 

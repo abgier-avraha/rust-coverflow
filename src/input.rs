@@ -274,6 +274,9 @@ pub(crate) fn gamepad_input(
     mut repeat: Local<ScrollRepeat>,
     mut pace: ResMut<ScrollPace>,
 ) {
+    // Written before the pad is looked for, so a pad that goes away mid-turn stops counting as
+    // a hand on the case rather than holding it forever: see `rotate_selected_case`.
+    cover.stick = false;
     let Some(pad) = gamepads.iter().next() else {
         return;
     };
@@ -326,12 +329,15 @@ pub(crate) fn gamepad_input(
         let step = step.signum();
         selection.index = stepped_index(selection.index, step, console.console().count());
     }
+    // The right stick turns the case, and is a hand on it like the mouse: it banks the speed it
+    // is turning at, and `rotate_selected_case` coasts from that once the stick springs back.
+    // Centred asks for nothing, which is what makes it the let-go.
     let (yaw, pitch) = stick_turn(
         pad.get(GamepadAxis::RightStickX).unwrap_or(0.0),
         pad.get(GamepadAxis::RightStickY).unwrap_or(0.0),
         time.delta_secs(),
     );
-    cover.turn_by(yaw, pitch);
+    cover.stick = cover.stick_by(yaw, pitch, time.delta_secs());
 }
 
 /// A stick axis with its centre slop removed.

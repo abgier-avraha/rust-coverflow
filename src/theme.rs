@@ -392,9 +392,10 @@ pub(crate) const SPIN_DECAY_SECONDS: f32 = 0.45;
 pub(crate) const SPIN_STOP_RATE: f32 = 0.06;
 /// How quickly the measured speed follows the hand, in seconds.
 ///
-/// A mouse reports in jumps, so the speed of one frame is noise; leaning towards each new
-/// measurement rather than taking it whole is what makes the throw smooth. It also means a
-/// hand that stops still and then lets go throws nothing.
+/// A mouse reports in jumps, so the speed of one frame is noise; a stick is smooth, but the
+/// frame it goes from centre to the edge in is the same kind of jump. Leaning towards each new
+/// measurement rather than taking it whole is what makes the throw smooth. It also means a hand
+/// that stops still and then lets go throws nothing.
 pub(crate) const SPIN_SMOOTHING_SECONDS: f32 = 0.06;
 /// The fastest a throw can be, in radians per second — a little under two turns a second.
 ///

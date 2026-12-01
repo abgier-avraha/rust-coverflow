@@ -1958,6 +1958,124 @@ fn the_case_coasts_to_a_stop_after_the_hand_lets_go() {
     );
 }
 
+/// The right stick is a hand on the case too, and leaves the speed it was turning at behind.
+///
+/// A stick says how fast to turn where a drag says how far, so it is not the same throw — but
+/// it is the same machine, which is the point: what the stick banks is what `coast` spends once
+/// it springs back, and `rotate_selected_case` decides where that is paid out.
+#[test]
+fn the_stick_leaves_the_speed_it_was_turning_at_behind() {
+    let dt = 1.0 / 60.0;
+    let mut cover = CoverRotation::default();
+
+    // A fifth of a second of the stick pushed right, which is what a flick is by the time the
+    // hand has come off it. `stick_turn` is what the pad hands over, deadzone and all.
+    for _ in 0..12 {
+        let (yaw, pitch) = stick_turn(1.0, 0.0, dt);
+        assert!(
+            cover.stick_by(yaw, pitch, dt),
+            "a full push is a hand on it"
+        );
+    }
+    let left_at = (cover.yaw, cover.yaw_rate);
+    assert!(
+        (left_at.1 - STICK_RATE).abs() < STICK_RATE * 0.05,
+        "a pushed stick should bank the speed it turns at: banked {} for a stick asking {STICK_RATE}",
+        left_at.1
+    );
+
+    // Centred is the let-go: a stick inside its deadzone is not a hand on it, nothing is
+    // applied, and what was banked carries the case on by itself.
+    let (yaw, pitch) = stick_turn(0.2, 0.0, dt);
+    assert!(
+        !cover.stick_by(yaw, pitch, dt),
+        "a stick inside its deadzone is not a hand on it"
+    );
+    let mut frames = 0;
+    while cover.yaw_rate != 0.0 && frames < 60 * 30 {
+        cover.coast(dt);
+        frames += 1;
+    }
+    assert!(
+        cover.yaw > left_at.0,
+        "it should turn past where the stick left it: {} then {}",
+        left_at.0,
+        cover.yaw
+    );
+    assert!(
+        frames < 60 * 5,
+        "and settle within a few seconds, took {frames} frames"
+    );
+}
+
+/// A stick held against a case's own back banks nothing, so putting it back to centre drops the
+/// case where it is rather than flinging it — and pushing it is a hand on the case like any
+/// other, which stops a trip back to upright.
+#[test]
+fn a_pinned_stick_throws_nothing_and_stops_the_trip_home() {
+    let dt = 1.0 / 60.0;
+    let mut cover = CoverRotation::default();
+    cover.homing = true;
+
+    // Two seconds against the half-turn limit: past the point where the case has nowhere left
+    // to go, which is where a pinned drag stops banking speed too.
+    for _ in 0..120 {
+        let (yaw, pitch) = stick_turn(1.0, 0.0, dt);
+        cover.stick_by(yaw, pitch, dt);
+    }
+    assert_eq!(
+        cover.yaw, PI,
+        "a held stick should turn the case to its limit"
+    );
+    assert!(
+        cover.yaw_rate.abs() < SPIN_STOP_RATE,
+        "a stick against the limit should bank almost nothing, banked {}",
+        cover.yaw_rate
+    );
+    assert!(!cover.homing, "the stick should have stopped the trip home");
+}
+
+/// A stick still pushed holds the case off its coast, and the row never coasts at all.
+///
+/// The stick turns the case itself on every frame it is held, so coasting under one would turn
+/// the case faster than the stick asks for; what it has banked belongs to the frame it springs
+/// back. The row drops a throw instead of keeping it, whichever hand made it.
+#[test]
+fn a_stick_still_pushed_holds_the_case_off_its_coast() {
+    let dt = 1.0 / 60.0;
+
+    // Details up, nothing held: the case carries on at the speed it was given.
+    let mut cover = CoverRotation {
+        yaw_rate: 2.0,
+        ..default()
+    };
+    cover.let_go(dt, true);
+    assert!(
+        cover.yaw > 0.0,
+        "a released case should coast, moved to {}",
+        cover.yaw
+    );
+
+    // Details up, stick still pushed: nothing happens, and the speed waits for the release.
+    let mut cover = CoverRotation {
+        yaw_rate: 2.0,
+        stick: true,
+        ..default()
+    };
+    cover.let_go(dt, true);
+    assert_eq!(cover.yaw, 0.0, "a pushed stick should not also coast");
+    assert_eq!(cover.yaw_rate, 2.0, "and what it banked should be kept");
+
+    // The row: no coast with or without a stick, and the speed is dropped rather than banked.
+    let mut cover = CoverRotation {
+        yaw_rate: 2.0,
+        ..default()
+    };
+    cover.let_go(dt, false);
+    assert_eq!(cover.yaw, 0.0, "the row should not coast");
+    assert_eq!(cover.yaw_rate, 0.0, "and should not keep the speed");
+}
+
 /// A selection change turns the case back to upright over a few frames, rather than snapping.
 #[test]
 fn the_cover_comes_home_over_a_few_frames_rather_than_in_one() {
