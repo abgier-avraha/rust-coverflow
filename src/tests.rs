@@ -1897,6 +1897,67 @@ fn three_quick_taps_open_the_debug_overlay_and_a_drag_does_not() {
     assert_eq!(tap_run(0, None, 5.0), 1);
 }
 
+/// A throw keeps the case turning the way it was thrown, and it settles.
+///
+/// Inertia is only in the detail view — `rotate_selected_case` decides that — but the rule it
+/// follows is here: a hand that lets go at speed leaves that speed behind, and a hand that
+/// stops still before letting go leaves nothing.
+#[test]
+fn the_case_coasts_to_a_stop_after_the_hand_lets_go() {
+    let dt = 1.0 / 60.0;
+    let mut cover = CoverRotation::default();
+
+    // A fifth of a second of a fast drag, which is what a throw is.
+    for _ in 0..12 {
+        let before = (cover.yaw, cover.pitch);
+        cover.drag_by(Vec2::new(10.0, 0.0));
+        cover.note_spin(before, dt);
+    }
+    let thrown = (cover.yaw, cover.yaw_rate);
+    assert!(
+        thrown.1 > 0.0,
+        "a fast drag should leave a speed, left {}",
+        thrown.1
+    );
+
+    // Let go: it carries on the way it was going, and comes to rest.
+    let mut frames = 0;
+    while cover.yaw_rate != 0.0 && frames < 60 * 30 {
+        cover.coast(dt);
+        frames += 1;
+    }
+    assert!(
+        cover.yaw > thrown.0,
+        "it should turn past where the hand left it: {} then {}",
+        thrown.0,
+        cover.yaw
+    );
+    assert!(
+        frames < 60 * 5,
+        "and settle within a few seconds, took {frames} frames"
+    );
+
+    // The same drag, but the hand stops still for half a second before letting go: nothing
+    // to throw.
+    let mut cover = CoverRotation::default();
+    for _ in 0..12 {
+        let before = (cover.yaw, cover.pitch);
+        cover.drag_by(Vec2::new(10.0, 0.0));
+        cover.note_spin(before, dt);
+    }
+    for _ in 0..30 {
+        let before = (cover.yaw, cover.pitch);
+        cover.drag_by(Vec2::ZERO);
+        cover.note_spin(before, dt);
+    }
+    assert!(
+        cover.yaw_rate < thrown.1 / 10.0,
+        "a held-still hand should leave almost nothing: {} against {}",
+        cover.yaw_rate,
+        thrown.1
+    );
+}
+
 /// The Space cap is drawn half again as tall as the letters, and only on the keyboard.
 #[test]
 fn the_space_cap_is_drawn_taller_than_the_letters() {

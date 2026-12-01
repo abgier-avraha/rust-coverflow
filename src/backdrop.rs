@@ -3,16 +3,25 @@
 //!
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
+use bevy::asset::RenderAssetUsages;
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::pbr::{
     Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin, NotShadowCaster,
     NotShadowReceiver,
 };
 use bevy::prelude::*;
 use bevy::reflect::TypePath;
+use bevy::render::camera::RenderTarget;
 use bevy::render::mesh::MeshVertexBufferLayoutRef;
 use bevy::render::render_resource::{
-    AsBindGroup, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError,
+    AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError,
+    TextureDimension, TextureFormat, TextureUsages,
 };
+use bevy::render::view::RenderLayers;
+use bevy::window::PrimaryWindow;
+
+use crate::library::*;
+use crate::theme::{CAMERA_FOV, CAMERA_Y, CAMERA_Z, MOBILE};
 
 /// The backdrop, in `assets/shaders/wave_backdrop.wgsl`.
 ///
@@ -60,23 +69,225 @@ pub(crate) fn wave_backdrop_plugin() -> MaterialPlugin<WaveBackdrop> {
     MaterialPlugin::<WaveBackdrop>::default()
 }
 
-/// Spawn the backdrop: a sphere big enough that the camera sits inside it,
-/// wearing the wave.
+/// The screen's shader: the wave, stretched back over the frame.
+pub(crate) const SCREEN_SHADER: &str = "shaders/backdrop_screen.wgsl";
+
+/// Which render layer the wave is painted on, on a phone.
 ///
-/// The placement is the scene's and is unchanged from the generated sky this
-/// replaced — high and back, so its lit side is behind the row rather than
-/// underneath it. It is its own system rather than part of `scene::setup` only
-/// because the wave brings a material collection of its own with it.
+/// There it is painted by a camera of its own, into a texture of its own, so the two cameras
+/// have to see different things: the wave's camera sees this layer and the sphere on it, and
+/// the main camera sees the ordinary one.
+const BACKDROP_LAYER: usize = 1;
+
+/// How many frames the wave's camera gets before the picture is kept.
+///
+/// One would be enough in theory and too few in practice: the camera needs its first pass to
+/// have reached the texture before it is switched off. A frame or two of margin costs nothing
+/// anyone can see — the backdrop is a gradient behind an app that is still opening.
+const PAINTED_FRAMES: u32 = 3;
+
+/// The texture the wave is painted into, and the camera that paints it.
+///
+/// Only a phone has one: a desk draws the wave straight onto the frame.
+#[derive(Resource)]
+pub(crate) struct BackdropTarget {
+    image: Handle<Image>,
+    camera: Entity,
+}
+
+/// The wave, stretched over the frame: one texture fetch per pixel.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub(crate) struct BackdropScreen {
+    #[texture(0)]
+    #[sampler(1)]
+    pub(crate) screen: Handle<Image>,
+}
+
+impl Material for BackdropScreen {
+    fn fragment_shader() -> ShaderRef {
+        SCREEN_SHADER.into()
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline<Self>,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // The camera sits inside the sphere, so every face it sees is a back face.
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+/// Adds the screen's shader to the app, so the sphere can wear it.
+pub(crate) fn backdrop_screen_plugin() -> MaterialPlugin<BackdropScreen> {
+    MaterialPlugin::<BackdropScreen>::default()
+}
+
+/// Spawn the backdrop: a sphere big enough that the camera sits inside it, wearing the wave.
+///
+/// The placement is the scene's and is unchanged from the generated sky this replaced — high
+/// and back, so its lit side is behind the row rather than underneath it.
+///
+/// A desk gets the wave drawn straight onto the frame, every frame, animated: the machine can
+/// afford it and the motion is part of the picture. A phone gets it painted **once**, at the
+/// frame's own size, into a texture, and then kept — the camera is switched off after
+/// [`PAINTED_FRAMES`] and the display samples what is left. That is the detail view's problem
+/// solved: it is the view with the most on screen, and an animated full-screen shader
+/// underneath it was the frame it was dropping.
 pub(crate) fn spawn_backdrop(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<WaveBackdrop>>,
+    mut images: ResMut<Assets<Image>>,
+    mut wave: ResMut<Assets<WaveBackdrop>>,
+    mut screen: ResMut<Assets<BackdropScreen>>,
+    window: Query<&Window, With<PrimaryWindow>>,
 ) {
+    let sphere = meshes.add(Sphere::new(48.0).mesh().uv(48, 32));
+    let place = Transform::from_xyz(0.0, 2.0, -6.0);
+
+    if !MOBILE {
+        commands.spawn((
+            Mesh3d(sphere),
+            MeshMaterial3d(wave.add(WaveBackdrop {})),
+            NotShadowCaster,
+            NotShadowReceiver,
+            place,
+        ));
+        return;
+    }
+
+    let (width, height) = backdrop_size(&window);
+    // A float target, not 8-bit: the wave is a dark gradient and eight bits of it would band,
+    // which is the one thing a stretched backdrop cannot hide.
+    let mut target = Image::new_fill(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0u8; 8],
+        TextureFormat::Rgba16Float,
+        RenderAssetUsages::default(),
+    );
+    target.texture_descriptor.usage =
+        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
+    target.sampler = smooth_sampler();
+    let image = images.add(target);
+
+    // The wave, on its own layer, painted by its own camera into the texture.
     commands.spawn((
-        Mesh3d(meshes.add(Sphere::new(48.0).mesh().uv(48, 32))),
-        MeshMaterial3d(materials.add(WaveBackdrop {})),
+        Mesh3d(sphere.clone()),
+        MeshMaterial3d(wave.add(WaveBackdrop {})),
         NotShadowCaster,
         NotShadowReceiver,
-        Transform::from_xyz(0.0, 2.0, -6.0),
+        RenderLayers::layer(BACKDROP_LAYER),
+        place,
     ));
+    let camera = commands
+        .spawn((
+            Camera3d::default(),
+            Camera {
+                // Before the main camera, so the texture is painted before it is sampled —
+                // for the few frames it takes to paint it.
+                order: -1,
+                target: RenderTarget::Image(image.clone()),
+                // Straight into the texture, not through an HDR target of Bevy's own: with
+                // `hdr` on, the frame is rendered into an intermediate float target and
+                // copied out by the tonemapping pass, and that pass has nothing to do when
+                // the formats and sizes already match — so the copy is skipped and the
+                // texture stays empty.
+                hdr: false,
+                ..default()
+            },
+            Projection::Perspective(PerspectiveProjection {
+                fov: CAMERA_FOV,
+                ..default()
+            }),
+            // One full-screen shader and nothing else: no edge here needs softening.
+            Msaa::Off,
+            // The wave decodes to linear and this target is a float texture, so there is
+            // nothing to tonemap and no banding for a dither to hide. Both are applied again
+            // when the frame is presented, and twice is once too many.
+            Tonemapping::None,
+            DebandDither::Disabled,
+            RenderLayers::layer(BACKDROP_LAYER),
+            Transform::from_xyz(0.0, CAMERA_Y, CAMERA_Z),
+        ))
+        .id();
+
+    // And the sphere the frame actually shows, wearing the texture the wave was painted on.
+    commands.spawn((
+        Mesh3d(sphere),
+        MeshMaterial3d(screen.add(BackdropScreen {
+            screen: image.clone(),
+        })),
+        NotShadowCaster,
+        NotShadowReceiver,
+        place,
+    ));
+
+    commands.insert_resource(BackdropTarget { image, camera });
+}
+
+/// The size the wave is painted at: the frame's own pixels, which on a phone is all of them.
+fn backdrop_size(window: &Query<&Window, With<PrimaryWindow>>) -> (u32, u32) {
+    let window = window.get_single().ok();
+    let width = window.map_or(1280, Window::physical_width);
+    let height = window.map_or(720, Window::physical_height);
+    (width.max(1), height.max(1))
+}
+
+/// Paint the wave on a phone, and then leave it alone.
+///
+/// Three jobs in one, because they are the same job: resize the texture to the frame, let the
+/// camera paint it, and switch that camera off once it has. A resize puts the camera back to
+/// work for [`PAINTED_FRAMES`] more frames, because a resized target is an empty one, and the
+/// counter is reset rather than the camera merely woken — a resize that only woke it would
+/// leave the picture half painted.
+pub(crate) fn keep_backdrop(
+    window: Query<&Window, With<PrimaryWindow>>,
+    target: Option<Res<BackdropTarget>>,
+    mut images: ResMut<Assets<Image>>,
+    mut cameras: Query<&mut Camera>,
+    mut painted: Local<u32>,
+) {
+    let Some(target) = target else {
+        return;
+    };
+
+    let (width, height) = backdrop_size(&window);
+    // Read before writing: `Assets::get_mut` queues a `Modified` event whether or not anything
+    // is written through it, and a recreated render target is one the camera's view races —
+    // which is how this kept the backdrop empty the first time it was written.
+    let Some(image) = images.get(&target.image) else {
+        return;
+    };
+    let size = image.texture_descriptor.size;
+    if size.width != width || size.height != height {
+        if let Some(image) = images.get_mut(&target.image) {
+            image.resize(Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            });
+        }
+        *painted = 0;
+        if let Ok(mut camera) = cameras.get_mut(target.camera) {
+            camera.is_active = true;
+        }
+        return;
+    }
+
+    if *painted >= PAINTED_FRAMES {
+        return;
+    }
+    *painted += 1;
+    if *painted == PAINTED_FRAMES {
+        if let Ok(mut camera) = cameras.get_mut(target.camera) {
+            camera.is_active = false;
+        }
+    }
 }

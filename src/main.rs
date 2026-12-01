@@ -157,8 +157,11 @@ pub(crate) fn main() {
     .add_plugins((
         FrameTimeDiagnosticsPlugin,
         EntityCountDiagnosticsPlugin,
-        // The wave behind the row: `assets/shaders/wave_backdrop.wgsl`.
+        // The wave behind the row: `assets/shaders/wave_backdrop.wgsl` — drawn every frame on
+        // a desk, and painted once into a texture on a phone, where `backdrop_screen.wgsl`
+        // puts it back on the screen.
         wave_backdrop_plugin(),
+        backdrop_screen_plugin(),
     ))
     .init_resource::<Selection>()
     .init_resource::<RememberedSelection>()
@@ -227,6 +230,8 @@ pub(crate) fn main() {
         Startup,
         (setup, spawn_backdrop, spawn_popups, spawn_detail_panel),
     )
+    // Paints the backdrop on a phone — at the frame's size, and once — then keeps the picture.
+    .add_systems(Update, keep_backdrop)
     // A switch reads the keys and the pad, changes the console, and rebuilds the
     // row before anything lays it out. Registered on its own because the tuple
     // below is already at the twenty systems Bevy's tuples stop at — and the

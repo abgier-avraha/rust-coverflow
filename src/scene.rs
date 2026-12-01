@@ -702,6 +702,10 @@ pub(crate) fn setup(
         // Without it the light is what the shader says it is: near black where nothing is
         // lit, white where something is, and saturated blue in between.
         Tonemapping::None,
+        // The interface is this camera's, not the backdrop's: on a phone the backdrop has a
+        // camera of its own — it paints into a texture — and without saying so, the UI would
+        // have two cameras to choose between.
+        bevy::ui::IsDefaultUiCamera,
         // Level, looking straight down -Z. Level is what puts the floor line at
         // the height `CAMERA_Y` was solved for; tilting the camera would move it.
         Transform::from_xyz(0.0, CAMERA_Y, CAMERA_Z),

@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 use std::f32::consts::PI;
 
+use crate::detail::DetailView;
 use crate::gamecube::*;
 use crate::input::*;
 use crate::library::*;
@@ -202,6 +203,10 @@ pub(crate) struct CoverRotation {
     pub(crate) pitch: f32,
     /// Whether the button was held on the previous frame.
     pub(crate) dragging: bool,
+    /// How fast the hand has been turning it, in radians per second, kept from the last drag
+    /// so the case can carry on after the button comes up. See [`CoverRotation::coast`].
+    pub(crate) yaw_rate: f32,
+    pub(crate) pitch_rate: f32,
     /// Last cursor position seen, so movement can be turned into a delta.
     pub(crate) cursor: Vec2,
 }
@@ -221,6 +226,51 @@ impl CoverRotation {
         self.turn_by(delta.x * DRAG_YAW_PER_PIXEL, delta.y * DRAG_PITCH_PER_PIXEL);
     }
 
+    /// Remember how fast the hand was turning the case, for the coast after it lets go.
+    ///
+    /// `before` is the angles as they were before this frame's drag, so the speed is measured
+    /// from what the clamp actually allowed: a drag pushed against a limit does not bank a
+    /// speed it could never have had to spend on the way back.
+    ///
+    /// Leaned towards rather than taken whole, because a mouse reports in jumps and one fast
+    /// frame is not a spin. With no movement at all it still runs, which is what drags the
+    /// speed back to nothing when the hand stops still before letting go.
+    pub(crate) fn note_spin(&mut self, before: (f32, f32), dt: f32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let moved = Vec2::new(self.yaw - before.0, self.pitch - before.1) / dt;
+        let lean = (dt / SPIN_SMOOTHING_SECONDS).clamp(0.0, 1.0);
+        self.yaw_rate += (moved.x.clamp(-SPIN_MAX_RATE, SPIN_MAX_RATE) - self.yaw_rate) * lean;
+        self.pitch_rate += (moved.y.clamp(-SPIN_MAX_RATE, SPIN_MAX_RATE) - self.pitch_rate) * lean;
+    }
+
+    /// Keep turning, at the speed the last drag left behind, slowing all the way out.
+    ///
+    /// Exponential decay, which is what a heavy object does: it leaves at the speed the hand
+    /// gave it and eases to a stop rather than stopping dead. It never quite arrives, so the
+    /// spin is cut off under [`SPIN_STOP_RATE`] — a case creeping a thousandth of a degree a
+    /// frame is a case that never settles.
+    pub(crate) fn coast(&mut self, dt: f32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        if self.yaw_rate.abs() < SPIN_STOP_RATE && self.pitch_rate.abs() < SPIN_STOP_RATE {
+            self.stop();
+            return;
+        }
+        self.turn_by(self.yaw_rate * dt, self.pitch_rate * dt);
+        let decay = (-dt / SPIN_DECAY_SECONDS).exp();
+        self.yaw_rate *= decay;
+        self.pitch_rate *= decay;
+    }
+
+    /// Forget whatever speed the case had. The row does this; the details do not.
+    pub(crate) fn stop(&mut self) {
+        self.yaw_rate = 0.0;
+        self.pitch_rate = 0.0;
+    }
+
     /// Turn by an angle, whatever the input: a drag arrives as pixels, a stick
     /// as an angle per frame.
     pub(crate) fn turn_by(&mut self, yaw: f32, pitch: f32) {
@@ -238,6 +288,7 @@ impl CoverRotation {
     pub(crate) fn reset(&mut self) {
         self.yaw = 0.0;
         self.pitch = 0.0;
+        self.stop();
     }
 }
 
@@ -460,9 +511,11 @@ pub(crate) fn reflection_floor(scale_y: f32) -> f32 {
 /// swing its spine and back into view, up and down to tilt it. The turn stays
 /// put afterwards, and is dropped when a different case is selected.
 pub(crate) fn rotate_selected_case(
+    time: Res<Time>,
     buttons: Res<ButtonInput<MouseButton>>,
     mut motion: EventReader<CursorMoved>,
     selection: Res<Selection>,
+    detail: Res<DetailView>,
     mut cover: ResMut<CoverRotation>,
 ) {
     // Selecting another case puts the cover back the way it was.
@@ -482,9 +535,21 @@ pub(crate) fn rotate_selected_case(
         cover.cursor = event.position;
     }
 
+    let dt = time.delta_secs();
     cover.dragging = buttons.pressed(MouseButton::Left);
-    if cover.dragging && delta != Vec2::ZERO {
+    if cover.dragging {
+        // Every frame, moved or not: a frame with no movement is what drags the speed back
+        // to nothing, so a hand that stops still before letting go throws nothing.
+        let before = (cover.yaw, cover.pitch);
         cover.drag_by(delta);
+        cover.note_spin(before, dt);
+    } else if detail.is_open() {
+        // Let go with the details up, and the case carries on at the speed it was given.
+        // The row does not: a case coasting through the fan it belongs to would turn as it
+        // slid past its neighbours, and there is nothing to look at there anyway.
+        cover.coast(dt);
+    } else {
+        cover.stop();
     }
 }
 

@@ -149,7 +149,12 @@ pub(crate) struct OutlineLayer {
 /// distance but many times that where the details put a case: four layers there was a step every
 /// few pixels, and a step every few pixels is a step — the glow read as a handful of rings round a
 /// box. Twelve puts a layer under the pixel it covers, which is what makes the falloff a gradient.
-pub(crate) const OUTLINE_LAYERS_COUNT: usize = 12;
+///
+/// Six on a phone. Each layer is a blended copy of the whole case at whatever size the view has
+/// drawn it, so in the detail view — where the case fills half the frame — twelve of them is twelve
+/// near-fullscreen blends, and that is where that view's frames were going. Six is still a falloff
+/// rather than rings; eight would be better and is worth trying on a device that can hold sixty.
+pub(crate) const OUTLINE_LAYERS_COUNT: usize = if MOBILE { 6 } else { 12 };
 
 /// How much of the accent the layers put down between them right at the case.
 ///
@@ -361,6 +366,28 @@ pub(crate) const WHEEL_MAX_STEPS: i32 = 3;
 /// type-checked — on every build: the phone's cannot be run on a desk, and a setting that
 /// exists on one platform only is a setting nobody watches break.
 pub(crate) const MOBILE: bool = cfg!(target_os = "android");
+
+/// How long a spin takes to fall to a third of the speed the hand gave it, in seconds.
+///
+/// An exponential's time constant: about a second and a bit to come to rest, which is long
+/// enough to read as the case carrying on and short enough not to feel like it is running
+/// away. Raise it for a heavier, longer spin.
+pub(crate) const SPIN_DECAY_SECONDS: f32 = 0.45;
+/// The speed a spin is cut off at, in radians per second — about a hundredth of a turn.
+///
+/// Exponential decay never arrives, and a case creeping a thousandth of a degree a frame is
+/// a case that never settles: this is where the coasting stops and the case is put down.
+pub(crate) const SPIN_STOP_RATE: f32 = 0.06;
+/// How quickly the measured speed follows the hand, in seconds.
+///
+/// A mouse reports in jumps, so the speed of one frame is noise; leaning towards each new
+/// measurement rather than taking it whole is what makes the throw smooth. It also means a
+/// hand that stops still and then lets go throws nothing.
+pub(crate) const SPIN_SMOOTHING_SECONDS: f32 = 0.06;
+/// The fastest a throw can be, in radians per second — a little under two turns a second.
+///
+/// A flick across the screen in one frame is not a speed the case could survive showing.
+pub(crate) const SPIN_MAX_RATE: f32 = 11.0;
 
 /// How many quick taps on the screen open the debug panel on a phone.
 ///

@@ -791,6 +791,9 @@ pub(crate) fn fade_detail(
     // The glow round the selection, which belongs to the case and has to fade with it: see below.
     outline: Query<&MeshMaterial3d<StandardMaterial>, With<CaseOutline>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    // The cases themselves, so a case faded to nothing can be taken out of the frame rather
+    // than drawn at an alpha nobody can see. See the note on the fade below.
+    mut cases_visible: Query<(&CaseItem, &mut Visibility)>,
     // Everything the alphas depend on, so nothing is written twice for the same state:
     // the view's progress, the swipe's progress and direction, and which game is
     // leaving (-1 for none).
@@ -824,6 +827,26 @@ pub(crate) fn fade_detail(
         ] {
             if let Some(material) = materials.get_mut(handle) {
                 material.base_color = material.base_color.with_alpha(alpha);
+            }
+        }
+
+        // And out of the frame entirely when there is nothing of it to see.
+        //
+        // This is the detail view's frame, more than anything else in it. Eleven cases and
+        // their eleven reflections sit at alpha zero while the view is open, and an alpha of
+        // zero costs a blender exactly the same as an alpha of one: the box is still
+        // rasterised, the sleeve still sampled, the whole thing still shaded, and then
+        // multiplied by nothing. Hidden, they are not in a draw at all.
+        for (item, mut visibility) in &mut cases_visible {
+            if item.index == index {
+                let wanted = if alpha > 0.0 {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+                if *visibility != wanted {
+                    *visibility = wanted;
+                }
             }
         }
     }
