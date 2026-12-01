@@ -2,7 +2,6 @@
 //!
 //! Split out of `main.rs`, which is app wiring and nothing else.
 
-use bevy::pbr::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use std::f32::consts::PI;
 
@@ -361,14 +360,10 @@ pub(crate) fn spawn_case(
         ))
         .with_children(|case_entity| {
             for (mesh, material) in children {
-                let mut mesh_entity = case_entity.spawn((
-                    Mesh3d(mesh),
-                    MeshMaterial3d(material),
-                    Transform::default(),
-                ));
-                if reflection {
-                    mesh_entity.insert((NotShadowCaster, NotShadowReceiver));
-                }
+                // The reflections take part in the shadowing rather than being shut out of
+                // it — a reflection throws its own soft shadow onto the reflections behind
+                // it, the way a case does onto the cases behind it.
+                case_entity.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::default()));
             }
         });
 }

@@ -6,7 +6,9 @@
 
 use bevy::core_pipeline::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
+use bevy::pbr::{
+    CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver,
+};
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
 use bevy::render::camera::{PerspectiveProjection, Projection};
@@ -145,8 +147,8 @@ pub(crate) fn spawn_library(
     for game in library.games {
         let plastic = materials.add(StandardMaterial {
             base_color: Color::srgb(0.22, 0.23, 0.26),
-            perceptual_roughness: 0.18,
-            reflectance: 0.7,
+            perceptual_roughness: 0.13,
+            reflectance: 0.82,
             // Blended so a switch can fade the whole row, and culled to its outside.
             //
             // Culling is what makes the blend legal: a blend writes no depth, so without
@@ -159,14 +161,16 @@ pub(crate) fn spawn_library(
             double_sided: false,
             ..default()
         });
-        // Every case carries its own scanned sleeve, printed paper: a low
-        // reflectance and a rough surface, so the specular does not lay a veil of
-        // white over the artwork in the middle of the row. Measured, at 0.30
-        // reflectance the selected case carried half the chroma of its own scan.
+        // Every case carries its own scanned sleeve. A sleeve is a glossy print, not a
+        // sheet of paper, so it is no longer roughened to within an inch of matte: the
+        // specular rolling across it as the row turns is what makes the artwork read as a
+        // case rather than as a decal laid on one. Kept well clear of mirror-smooth and well
+        // under the shell's reflectance, though — taken fully glossy, the middle of the row
+        // washed out, so this is the shine without the veil.
         let art_material = materials.add(StandardMaterial {
             base_color_texture: Some(load_art(asset_server, &sleeve_asset(library, game))),
-            perceptual_roughness: 0.68,
-            reflectance: 0.12,
+            perceptual_roughness: 0.42,
+            reflectance: 0.24,
             // Blended, so the sleeve fades with the row, and not culled: it is a set of
             // panels lying on the case's faces rather than a closed box, and
             // `double_sided` is what gives the panels facing away the right lighting.
@@ -577,24 +581,37 @@ pub(crate) fn setup(
         brightness: 40.0,
     });
 
-    // Key light, with cascades tightened for a case-sized scene. Nearly white:
-    // this is what carries the artwork's colour and brightness.
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 4_800.0,
-            color: Color::srgb(1.0, 0.98, 0.95),
-            shadows_enabled: true,
-            ..default()
-        },
-        CascadeShadowConfigBuilder {
-            num_cascades: 2,
-            first_cascade_far_bound: 6.0,
-            maximum_distance: 30.0,
-            ..default()
-        }
-        .build(),
-        Transform::from_xyz(4.0, 8.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
+    // Coarser shadow maps than Bevy's default of 2048. The Gaussian filter works in the
+    // map's own texels, so halving the resolution doubles how far it spreads each shadow in
+    // the world: this is what makes them soft rather than crisp. It is also where the cost of
+    // the two key lights below is repaid — a pair at 1024 costs about the same as one at 2048.
+    commands.insert_resource(DirectionalLightShadowMap { size: 1024 });
+
+    // Key light — a *pair* of them, left and right of the front, rather than one. Each case
+    // throws its shadow to the side, so a single key put every shadow on one side of the row
+    // and the row read as lit from that side. A symmetrical pair, at half the illuminance
+    // each so the front is lit exactly as it was, throws two shadows that cross: a case
+    // shadows the neighbours on *both* sides, equally, and each shadow is only half-dark
+    // where the other key still reaches it. That crossing is the softness as much as the
+    // blur is.
+    for side in [-1.0f32, 1.0] {
+        commands.spawn((
+            DirectionalLight {
+                illuminance: 2_400.0,
+                color: Color::srgb(1.0, 0.98, 0.95),
+                shadows_enabled: true,
+                ..default()
+            },
+            CascadeShadowConfigBuilder {
+                num_cascades: 2,
+                first_cascade_far_bound: 6.0,
+                maximum_distance: 30.0,
+                ..default()
+            }
+            .build(),
+            Transform::from_xyz(4.0 * side, 8.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+    }
 
     // A cool rim from behind, which is what makes the case edges glow. Pale
     // rather than saturated, for the same reason as the ambient.
