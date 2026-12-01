@@ -1182,7 +1182,8 @@ pub(crate) fn spawn_detail_panel(
                         // `update_prompts` keeps both up to date if a pad is picked up.
                         button.spawn((
                             ImageNode {
-                                image: asset_server.load(
+                                image: prompt_image(
+                                    &asset_server,
                                     confirm_prompt(InputDevice::default()).unwrap_or_default(),
                                 ),
                                 ..default()
@@ -1235,7 +1236,7 @@ pub(crate) fn spawn_detail_panel(
         });
 }
 
-/// Fade the hotkey prompts, and the rules between the row's items.
+/// Fade the hotkey prompts.
 ///
 /// Three sets of prompts answer to the same number: the row's four, the Play button's, and
 /// the two beside the platform badge. The badge's are there because nothing switches consoles
@@ -1243,15 +1244,14 @@ pub(crate) fn spawn_detail_panel(
 /// would be asking for something that does nothing.
 ///
 /// The prompts are white pictures of buttons, and `update_prompts` owns which picture
-/// each one is; this owns how much of each shows, and the rules are one fixed colour
-/// that only ever needs scaling. Written every frame rather than only while the view
-/// moves, because a device change or a console switch can replace a prompt's image at any
-/// moment and it would otherwise come back at full strength behind the details.
+/// each one is; this owns how much of each shows. Written every frame rather than only
+/// while the view moves, because a device change or a console switch can replace a
+/// prompt's image at any moment and it would otherwise come back at full strength behind
+/// the details.
 pub(crate) fn fade_action_trim(
     detail: Res<DetailView>,
     mut prompts: Query<&mut ImageNode, (With<ActionPrompt>, Without<PlatformPrompt>)>,
     mut platform: Query<&mut ImageNode, (With<PlatformPrompt>, Without<ActionPrompt>)>,
-    mut rules: Query<&mut BackgroundColor, With<ActionSeparator>>,
 ) {
     let visible = 1.0 - detail.along();
 
@@ -1260,11 +1260,6 @@ pub(crate) fn fade_action_trim(
     }
     for mut image in &mut platform {
         image.color = PROMPT_INK.with_alpha(visible).into();
-    }
-    for mut rule in &mut rules {
-        rule.0 = SEPARATOR_INK
-            .with_alpha(SEPARATOR_INK.alpha * visible)
-            .into();
     }
 }
 

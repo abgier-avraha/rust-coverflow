@@ -396,8 +396,10 @@ pub(crate) fn spawn_badge(
             Button,
             Interaction::default(),
             ImageNode {
-                image: asset_server
-                    .load(platform_prompt_path(InputDevice::default(), step).unwrap_or_default()),
+                image: prompt_image(
+                    asset_server,
+                    platform_prompt_path(InputDevice::default(), step).unwrap_or_default(),
+                ),
                 ..default()
             },
             Node {
@@ -841,38 +843,67 @@ pub(crate) fn setup(
                 HudPart::Meta,
             );
 
-            // The action row: four items of one size, evenly spaced, with a
-            // hairline rule between each pair. No fill and no rounded box —
-            // concept-art/1.png draws the actions as bare icon-and-label pairs on
-            // the scrim, divided by vertical rules, and a pill around each one
-            // read as four buttons floating over the artwork.
+            // The action row: four items, evenly spaced, with nothing drawn between
+            // them. No fill and no rounded box — concept-art/1.png draws the actions
+            // as bare label pairs on the scrim, and a pill around each one read as
+            // four buttons floating over the artwork — and the hairline rules that
+            // divided the items are gone the same way.
             //
-            // One width for all four, with the contents centred in their box, so
-            // the icons land at an even pitch instead of drifting with the length
-            // of each label, and each item has the same space on its right as on
-            // its left — measured to the rules, which sit halfway between two
-            // boxes. Centred rather than packed left, which is what had the
-            // shortest label sitting hard against one rule and far from the other.
+            // An item is exactly as wide as what is inside it: a prompt, a gap, the
+            // icon and its air if the action has one, a gap, and the label. No fixed
+            // width, and so no slack anywhere — which is what makes the row *even*.
+            // A box wider than its contents is slack, and slack is uneven by nature:
+            // two items whose labels differ in length end up with different amounts of
+            // it, and centring them splits the difference between one action's words
+            // and the next one's prompt. Measured in a capture of the frame this row
+            // used to be: 121 px of air after Play, 113 after Details, 61 after
+            // Settings — the longest label had used up almost all of its box.
             //
-            // The widths are not guesses. 14 px Poppins renders the longest label,
-            // "Add to Favorites", at about 113 px — 104.9 px is what it measures at
-            // 13 — and an item is that label, the 36 px icon box, the 32 px hotkey
-            // prompt and two 10 px gaps: 201 px, so 208 px carries it with the 7 px
-            // of slack that keeps the words clear of the icon. The pitch is then
-            // 208 + 7.5 + 1 + 7.5 = 224 px, or 0.175 of the frame at 1280 — the row
-            // is 880 px of the 1280 wide.
-            const ITEM_WIDTH: f32 = 208.0;
-            // Tall enough for the tallest prompt rather than for the words: the row's
-            // height is the icons' to set, and the keyboard's Space cap — which is what
-            // Play wears — is drawn half again as tall as the letters.
+            // With no slack, `ITEM_GAP` *is* the air between two actions, and the only
+            // thing that separates them. It is 24 px against `ITEM_INNER_GAP`'s 10, so
+            // the row reads as four groups of words rather than as one run of them.
+            //
+            // A fixed width was not only slack: it *shrank* what was in it. The same
+            // capture: the longest item wants 224 px — "Add to Favorites" measures
+            // 129 px at `LABEL_SIZE`, where the 113 px this box was sized for was 14 px
+            // Poppins — the box was 210, and flex settled the difference by squeezing
+            // the icon's box and drawing the label over the star. The star had 1 px of
+            // air on its right and 18 on its left; the words began inside the icon's
+            // own box.
+            // Tall enough for the tallest ink in the row rather than for the words: the
+            // keyboard's Space cap — which is what Play wears — is drawn half again as
+            // tall as the letters, and its square is taller than this again, but all of
+            // that extra is empty air around a cap the height of its neighbours'.
             const ITEM_HEIGHT: f32 = 48.0;
-            const ITEM_GAP: f32 = 7.5;
-            const LABEL_SIZE: f32 = 14.0;
-            const SEPARATOR_WIDTH: f32 = 1.0;
-            const SEPARATOR_HEIGHT: f32 = 20.0;
+            // The air between two actions: the row's own `column_gap`, and — the items
+            // being exactly as wide as their contents — the whole of the space between
+            // one action's words and the next action's prompt.
+            const ITEM_GAP: f32 = 24.0;
+            // The gap between an item's parts: prompt to icon, and icon to label, or
+            // prompt to label for the three actions with no icon. Named rather than
+            // written in place because it is the row's other spacing, and the one
+            // `ITEM_GAP` has to be read against: less air than this and the four
+            // groups close up into one.
+            const ITEM_INNER_GAP: f32 = 10.0;
+            const LABEL_SIZE: f32 = 18.0;
             // The box an icon and its outline are drawn in: 40 px of icon with
             // `ICON_OUTLINE_PX` of outline on each side of it.
             const ICON_BOX: f32 = ICON_SIZE + 2.0 * ICON_OUTLINE_PX;
+            // What an icon adds to the gap on its right, so that it has as much air on
+            // one side as on the other.
+            //
+            // Nothing about the icon is off-centre: `star.png` is 32 px of art shown at
+            // `ICON_SIZE`, and its ink starts 1 px in and ends 1 px short, the same on
+            // both sides. Its *neighbours* are what differ. A prompt is a 128 px square
+            // cut down to `PROMPT_SIZE` — 36 px — and the keycap in it is not centred:
+            // `T_F_Key_White.png` has 16 px of air on its left against 11 on its right,
+            // because the cap casts a shadow, so at 36 px it brings 4.5 px of air to its
+            // left side and 3.1 to its right. On the other side of the icon are words,
+            // which start flush — the first glyph's own bearing is under a pixel. Ink to
+            // ink, then, the icon had 4.1 px of air on its left and 1.5 on its right;
+            // this is the 2.5 px that makes the two the same, to within the fraction of a
+            // pixel the words' bearing is.
+            const ICON_RIGHT_GAP: f32 = 2.5;
             panel
                 .spawn(Node {
                     flex_direction: FlexDirection::Row,
@@ -883,34 +914,15 @@ pub(crate) fn setup(
                 })
                 .with_children(|row| {
                     for (index, (icon, label)) in ACTIONS.iter().enumerate() {
-                        if index > 0 {
-                            // The rule between two actions: taller than the
-                            // labels and much taller than it is wide, so it
-                            // reads as a divider rather than a border.
-                            row.spawn((
-                                Node {
-                                    width: Val::Px(SEPARATOR_WIDTH),
-                                    height: Val::Px(SEPARATOR_HEIGHT),
-                                    ..default()
-                                },
-                                BackgroundColor(SEPARATOR_INK.into()),
-                                ActionSeparator,
-                            ));
-                        }
-
                         let look = item_look(false, false, false);
                         row.spawn((
                             Button,
                             Action { index },
                             Interaction::default(),
                             Node {
-                                width: Val::Px(ITEM_WIDTH),
                                 height: Val::Px(ITEM_HEIGHT),
-                                column_gap: Val::Px(10.0),
+                                column_gap: Val::Px(ITEM_INNER_GAP),
                                 align_items: AlignItems::Center,
-                                // Centred, so an item has the same space on its
-                                // right as on its left.
-                                justify_content: JustifyContent::Center,
                                 ..default()
                             },
                         ))
@@ -923,7 +935,8 @@ pub(crate) fn setup(
                             // the first frame.
                             item.spawn((
                                 ImageNode {
-                                    image: asset_server.load(
+                                    image: prompt_image(
+                                        &asset_server,
                                         prompt_path(InputDevice::default(), index)
                                             .unwrap_or_default(),
                                     ),
@@ -937,54 +950,60 @@ pub(crate) fn setup(
                                 ActionPrompt(index),
                             ));
 
-                            // The icon, with a soft shadow behind it: the same
-                            // cluster of dim copies the labels get, so a whole item
-                            // reads as one thing with one shadow under it. The box
-                            // is still grown by `ICON_OUTLINE_PX`, which is now the
-                            // room the shadow needs rather than the stroke did.
-                            item.spawn(Node {
-                                width: Val::Px(ICON_BOX),
-                                height: Val::Px(ICON_BOX),
-                                ..default()
-                            })
-                            .with_children(|icon_box| {
-                                let shadow =
-                                    SCRIM_INK.with_alpha(SCRIM_INK.alpha * TEXT_SHADOW_ALPHA);
-                                for (ox, oy) in TEXT_SHADOW_OFFSETS {
+                            // The icon, on the actions that wear one — the favourite alone,
+                            // see `ACTION_ICONS`. It has a soft shadow behind it: the same
+                            // cluster of dim copies the labels get, so a whole item reads as
+                            // one thing with one shadow under it. The box is still grown by
+                            // `ICON_OUTLINE_PX`, which is now the room the shadow needs rather
+                            // than the stroke did.
+                            if ACTION_ICONS[index] {
+                                item.spawn(Node {
+                                    width: Val::Px(ICON_BOX),
+                                    height: Val::Px(ICON_BOX),
+                                    margin: UiRect::right(Val::Px(ICON_RIGHT_GAP)),
+                                    ..default()
+                                })
+                                .with_children(|icon_box| {
+                                    let shadow =
+                                        SCRIM_INK.with_alpha(SCRIM_INK.alpha * TEXT_SHADOW_ALPHA);
+                                    for (ox, oy) in TEXT_SHADOW_OFFSETS {
+                                        icon_box.spawn((
+                                            ImageNode {
+                                                image: asset_server.load(icon_asset(*icon)),
+                                                color: shadow.into(),
+                                                ..default()
+                                            },
+                                            Node {
+                                                position_type: PositionType::Absolute,
+                                                left: Val::Px(
+                                                    ICON_OUTLINE_PX + ox * TEXT_SHADOW_PX,
+                                                ),
+                                                top: Val::Px(ICON_OUTLINE_PX + oy * TEXT_SHADOW_PX),
+                                                width: Val::Px(ICON_SIZE),
+                                                height: Val::Px(ICON_SIZE),
+                                                ..default()
+                                            },
+                                            ActionIconOutline(index),
+                                        ));
+                                    }
                                     icon_box.spawn((
                                         ImageNode {
                                             image: asset_server.load(icon_asset(*icon)),
-                                            color: shadow.into(),
+                                            color: look.ink.into(),
                                             ..default()
                                         },
                                         Node {
                                             position_type: PositionType::Absolute,
-                                            left: Val::Px(ICON_OUTLINE_PX + ox * TEXT_SHADOW_PX),
-                                            top: Val::Px(ICON_OUTLINE_PX + oy * TEXT_SHADOW_PX),
+                                            left: Val::Px(ICON_OUTLINE_PX),
+                                            top: Val::Px(ICON_OUTLINE_PX),
                                             width: Val::Px(ICON_SIZE),
                                             height: Val::Px(ICON_SIZE),
                                             ..default()
                                         },
-                                        ActionIconOutline(index),
+                                        ActionIcon(index),
                                     ));
-                                }
-                                icon_box.spawn((
-                                    ImageNode {
-                                        image: asset_server.load(icon_asset(*icon)),
-                                        color: look.ink.into(),
-                                        ..default()
-                                    },
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        left: Val::Px(ICON_OUTLINE_PX),
-                                        top: Val::Px(ICON_OUTLINE_PX),
-                                        width: Val::Px(ICON_SIZE),
-                                        height: Val::Px(ICON_SIZE),
-                                        ..default()
-                                    },
-                                    ActionIcon(index),
-                                ));
-                            });
+                                });
+                            }
 
                             // The label, and a soft shadow behind it. Bevy 0.15 has
                             // no blur to soften a shadow with, so it is eight copies

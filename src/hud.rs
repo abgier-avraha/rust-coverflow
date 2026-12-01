@@ -58,16 +58,25 @@ pub(crate) const HUD_FADE_SECONDS: f32 = 0.16;
 
 /// The action row, in order.
 ///
-/// All four are drawn alike. concept-art/1.png paints its first action in the
-/// accent, which is the one thing about this row that has been left off: four bare
-/// labels read as one row, and a single coloured one reads as the selected item of
-/// four rather than as the one that happens to be first.
+/// All four are drawn alike — one prompt, one label, one width — and which of them wears an
+/// icon is [`ACTION_ICONS`]. concept-art/1.png paints its first action in the accent, which is
+/// the one thing about this row that has been left off: four bare labels read as one row, and a
+/// single coloured one reads as the selected item of four rather than as the one that happens
+/// to be first.
 pub(crate) const ACTIONS: [(Icon, &str); 4] = [
     (Icon::Play, "Play"),
     (Icon::Details, "Details"),
     (Icon::Settings, "Settings"),
     (Icon::Favourite, "Add to Favorites"),
 ];
+
+/// Which actions wear their icon, in the row's order.
+///
+/// Only the favourite. The other three are the prompt and the word alone, which is the clearer
+/// row: the prompt already says which button it is, and a play triangle beside the word "Play"
+/// says the same thing twice. The one icon left marks the one action whose name is not the whole
+/// of it — the star is what the eye lands on before it reads "Add to Favorites".
+pub(crate) const ACTION_ICONS: [bool; 4] = [false, false, false, true];
 
 /// One of the actions in the row.
 #[derive(Component, Clone, Copy)]
@@ -100,14 +109,6 @@ pub(crate) struct ActionIconOutline(#[allow(dead_code)] pub(crate) usize);
 /// index is kept and no longer read, for the same reason as the icon's.
 #[derive(Component)]
 pub(crate) struct ActionLabelOutline(#[allow(dead_code)] pub(crate) usize);
-
-/// The hairline rule between two actions.
-///
-/// It carries its own marker so the detail view can fade it with the hotkey prompts:
-/// they are the row's trim rather than its contents, and both were left behind when
-/// the rest of the row went.
-#[derive(Component)]
-pub(crate) struct ActionSeparator;
 
 /// Where the keyboard or gamepad is in the action row.
 ///

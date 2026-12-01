@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 
 use bevy::ecs::system::SystemParam;
+use bevy::image::ImageLoaderSettings;
 use bevy::input::gamepad::{
     Gamepad, GamepadAxis, GamepadButton, GamepadConnection, GamepadConnectionEvent,
 };
@@ -20,6 +21,7 @@ use bevy::prelude::*;
 
 use crate::detail::*;
 use crate::hud::*;
+use crate::library::*;
 use crate::theme::*;
 
 /// The families the icon set covers. A pad is one of these; anything else is a
@@ -238,6 +240,22 @@ pub(crate) fn prompt_path(device: InputDevice, action: usize) -> Option<String> 
         device.folder(),
         device.style()
     ))
+}
+
+/// Load one prompt, with the filtering its size needs.
+///
+/// The set is cut at 128 px squares and drawn at [`PROMPT_SIZE`], which is no longer a
+/// whole number of them — 36 is 3.6:1 — and Bevy's default sampler is nearest, which on a
+/// fractional ratio drops the odd hairline out of a cap's outline. Linear filtering is
+/// what the sleeves and the icons ask for in the same position; this is the same idea for
+/// the one picture that is neither. Every prompt in the interface is loaded through here,
+/// because a picture is loaded once however many places ask for it: the Space cap the row
+/// wears is the Play button's too, and a path loaded twice at two filters would be one
+/// picture at whichever came first.
+pub(crate) fn prompt_image(asset_server: &AssetServer, path: String) -> Handle<Image> {
+    asset_server.load_with_settings(path, |settings: &mut ImageLoaderSettings| {
+        settings.sampler = smooth_sampler();
+    })
 }
 
 /// Where the prompt for the input that *confirms* a selection lives.
@@ -515,7 +533,7 @@ pub(crate) fn update_prompts(
         let Some(path) = prompt_path(state.device, prompt.0) else {
             continue;
         };
-        image.image = asset_server.load(path);
+        image.image = prompt_image(&asset_server, path);
         // The size comes with the picture: the keyboard's Space cap is drawn half again
         // as tall as its letters, and a pad's buttons are all the same square.
         let size = prompt_size(state.device, prompt.0);
@@ -536,7 +554,10 @@ pub(crate) fn update_play_prompt(
     }
 
     for (mut image, mut node) in &mut play {
-        image.image = asset_server.load(confirm_prompt(state.device).unwrap_or_default());
+        image.image = prompt_image(
+            &asset_server,
+            confirm_prompt(state.device).unwrap_or_default(),
+        );
         let size = prompt_size(state.device, 0);
         node.width = Val::Px(size.x);
         node.height = Val::Px(size.y);
@@ -564,6 +585,6 @@ pub(crate) fn update_platform_prompts(
         let Some(path) = platform_prompt_path(state.device, prompt.0) else {
             continue;
         };
-        image.image = asset_server.load(path);
+        image.image = prompt_image(&asset_server, path);
     }
 }

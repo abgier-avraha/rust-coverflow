@@ -233,18 +233,26 @@ pub(crate) const TEXT_SHADOW_OFFSETS: [(f32, f32); 8] = [
 /// How big an icon is drawn, in pixels, and — since an icon's outline is grown
 /// from its own shape — the size its outline texture is built around.
 ///
-/// The same 32 px as [`PROMPT_SIZE`]: a prompt and the icon beside it are read as
-/// one pair, and a row where one is twice the other reads as two rows. The masks
-/// are drawn at 64 px and resampled down, so there are texels to spare.
+/// 32 px, and it was [`PROMPT_SIZE`] too until the prompts went up a step: a prompt and
+/// the icon beside it are read as one pair, and a row where one is twice the other reads
+/// as two rows. What keeps the pair together now is that they are within a few pixels of
+/// each other rather than equal — and an icon cannot simply follow the prompts up, because
+/// an icon is a 32 px file shown at its own size, where a prompt is a 128 px square that
+/// can be cut down to anything. The masks are drawn at 64 px and resampled down, so there
+/// are texels to spare if the icons are ever redrawn larger.
 pub(crate) const ICON_SIZE: f32 = 32.0;
 /// Thickness of an icon's outline, in pixels. An icon grows by this on every
 /// side, so a 32 px icon is drawn inside a 36 px box.
 pub(crate) const ICON_OUTLINE_PX: f32 = 2.0;
 /// Size of a hotkey prompt on screen, in pixels.
 ///
-/// The prompts ship as 128 px squares, so this is a 4:1 downscale, which is a
-/// clean one.
-pub(crate) const PROMPT_SIZE: f32 = 32.0;
+/// The prompts ship as 128 px squares. It was 32 — a 4:1 downscale, which is a clean one —
+/// and it is 36, because beside `LABEL_SIZE` words the caps came out smaller than the text
+/// they sit next to. 128/36 is 3.6:1, which is *not* a clean one, so prompts are loaded
+/// through `prompt_image` rather than simply through the asset server: Bevy's default
+/// sampler is nearest, and nearest on a fractional ratio drops the odd hairline out of a
+/// cap's outline.
+pub(crate) const PROMPT_SIZE: f32 = 36.0;
 
 /// Folder under `assets/` holding one directory per game's sleeve.
 pub(crate) const SLEEVE_DIR: &str = "textures/gamecube";
@@ -261,8 +269,8 @@ pub(crate) const SLEEVE_UV_FILE: &str = "wrap.uv";
 /// which Bevy would render at one weight). Both files are SIL Open Font
 /// License, so they live in the repository beside their licence text, and the
 /// packaging script copies them out with the sleeves.
-pub(crate) const FONT_REGULAR: &str = "fonts/Poppins-Regular.ttf";
-pub(crate) const FONT_BOLD: &str = "fonts/Poppins-Bold.ttf";
+pub(crate) const FONT_REGULAR: &str = "fonts/Nunito-Regular.ttf";
+pub(crate) const FONT_BOLD: &str = "fonts/Nunito-Bold.ttf";
 
 /// Radians of turn per pixel of horizontal drag: half a turn takes about 420
 /// pixels, roughly a third of the window.
@@ -390,17 +398,15 @@ pub(crate) const HUD_SCRIM_HEIGHT: f32 = 440.0;
 /// An action's label and icon at rest.
 ///
 /// There is no fill behind them any more: concept-art/1.png draws the actions as
-/// bare icon-and-label pairs sitting on the scrim, with a hairline rule between
-/// them, and a filled rounded action around each one read as a button floating
-/// over the artwork rather than as part of the interface.
+/// bare icon-and-label pairs sitting on the scrim, and a filled rounded action around
+/// each one read as a button floating over the artwork rather than as part of the
+/// interface.
 pub(crate) const ITEM_INK: Srgba = Srgba::new(0.86, 0.90, 0.99, 1.0);
 /// The same, while the pointer, a key or a pad is on it.
 pub(crate) const ITEM_INK_STRONG: Srgba = Srgba::new(0.97, 0.98, 1.0, 1.0);
 /// The rule under an item with the focus, which is the only cue a player with a
 /// pad and no pointer gets.
 pub(crate) const ITEM_RING: Srgba = Srgba::new(0.60, 0.76, 1.0, 0.95);
-/// The hairline rule between two actions.
-pub(crate) const SEPARATOR_INK: Srgba = Srgba::new(0.72, 0.79, 0.95, 0.22);
 
 /// How far the pointer may travel between pressing and releasing and still count as a
 /// click, in pixels.

@@ -91,7 +91,7 @@ LAYOUT
   GAMES list in the source; keep the assets folder next to the exe and
   everything is found automatically.
 
-  assets/fonts/Poppins-Regular.ttf, Poppins-Bold.ttf
+  assets/fonts/Nunito-Regular.ttf, Nunito-Bold.ttf
                                         the menu typeface, with its licence
                                         (OFL.txt). Poppins is SIL Open Font
                                         License, so it ships with the build
