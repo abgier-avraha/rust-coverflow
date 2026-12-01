@@ -298,14 +298,21 @@ type PromptImage<'w, 's> = Query<
 /// and the 32 — which is where the smoothing comes from.
 pub(crate) fn prompt_mipmaps(mut images: ResMut<Assets<Image>>, prompts: PromptImage) {
     for prompt in &prompts {
-        // A picture that has not loaded yet has nothing to look at; the next frame will
-        // have. The prompts are four to six nodes, so looking every frame costs nothing.
-        let Some(mut image) = images.get_mut(&prompt.image) else {
+        // Read first, and only ask for `&mut` when there is something to write:
+        // `Assets::get_mut` queues a `Modified` event whether or not anything is written
+        // through it, and a modified image is re-extracted and re-uploaded to the GPU. With
+        // `get_mut` unconditional this ran the whole chain every frame, for every prompt —
+        // four to six textures rebuilt and sent across the bus, sixty times a second.
+        let Some(image) = images.get(&prompt.image) else {
+            // Not loaded yet. The next frame will have it.
             continue;
         };
-        // One level deep means the chain has not been built: that is the whole of the
-        // bookkeeping, and what keeps a loaded picture from being re-uploaded every frame.
-        if image.texture_descriptor.mip_level_count == 1 {
+        // One level deep means the chain has not been built. That is the whole of the
+        // bookkeeping, and it is what makes this run once per picture.
+        if image.texture_descriptor.mip_level_count > 1 {
+            continue;
+        }
+        if let Some(mut image) = images.get_mut(&prompt.image) {
             add_mip_chain(&mut image);
         }
     }

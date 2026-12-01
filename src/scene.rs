@@ -605,7 +605,12 @@ pub(crate) fn setup(
                 ..default()
             },
             CascadeShadowConfigBuilder {
-                num_cascades: 2,
+                // One cascade on a phone, two on a desk. Each cascade is another pass over
+                // every shadow caster — this scene has four, two lights by two cascades —
+                // and measured at 1280×720 the second pair is 0.36 ms of a 6.57 ms frame.
+                // The lights are close together and the row is shallow, so the coarser
+                // split costs a phone little.
+                num_cascades: if MOBILE { 1 } else { 2 },
                 first_cascade_far_bound: 6.0,
                 maximum_distance: 30.0,
                 ..default()
@@ -678,7 +683,7 @@ pub(crate) fn setup(
     //
     // `max_depth` reaches past the fan's limit rather than stopping at the row,
     // because the cases past it recede several metres further back.
-    commands.spawn((
+    let mut camera = commands.spawn((
         Camera3d::default(),
         // Set explicitly, rather than relying on Camera3d's default being the
         // same value: `visible_cases` reads the constant to work out how many
@@ -697,15 +702,27 @@ pub(crate) fn setup(
         // Without it the light is what the shader says it is: near black where nothing is
         // lit, white where something is, and saturated blue in between.
         Tonemapping::None,
-        // Bloom, additive and thresholded rather than the energy-conserving default.
-        //
-        // `Bloom::NATURAL` scatters *everything* — its threshold is 0.0, so the whole frame
-        // contributes to the haze and the dark parts of it stop being dark. Adding a
-        // threshold means only the light that is actually bright blooms: the shafts and the
-        // floor pool in the shader, the glow round the selection, the panel's rim and the
-        // Play button. The low-frequency boost stays low for the same reason — it is what
-        // smears a bright thing across the whole frame.
-        Bloom {
+        // Level, looking straight down -Z. Level is what puts the floor line at
+        // the height `CAMERA_Y` was solved for; tilting the camera would move it.
+        Transform::from_xyz(0.0, CAMERA_Y, CAMERA_Z),
+    ));
+
+    // Bloom, additive and thresholded rather than the energy-conserving default — and not
+    // on a phone, where it is the single most expensive thing in the frame.
+    //
+    // `Bloom::NATURAL` scatters *everything* — its threshold is 0.0, so the whole frame
+    // contributes to the haze and the dark parts of it stop being dark. Adding a
+    // threshold means only the light that is actually bright blooms: the shafts and the
+    // floor pool in the shader, the glow round the selection, the panel's rim and the
+    // Play button. The low-frequency boost stays low for the same reason — it is what
+    // smears a bright thing across the whole frame.
+    //
+    // What it costs is a chain of twelve full-screen passes. Measured on an M1 Max at
+    // 1280×720, uncapped: 1.81 ms of a 6.57 ms frame, 28% of it, and a phone's GPU has a
+    // fraction of that fill rate to spend. Off there, the emissive light is still there;
+    // what is missing is the bleed.
+    if !MOBILE {
+        camera.insert(Bloom {
             intensity: 0.26,
             low_frequency_boost: 0.20,
             low_frequency_boost_curvature: 0.90,
@@ -716,15 +733,19 @@ pub(crate) fn setup(
             },
             composite_mode: BloomCompositeMode::Additive,
             ..Bloom::NATURAL
-        },
-        // The sample count, which in Bevy 0.15 is a *component on the camera* rather
-        // than a resource: 4x, which is the default made explicit. The blended cases and
-        // reflections need it — a blend without MSAA keeps a hard, aliased edge.
-        Msaa::Sample4,
-        // Level, looking straight down -Z. Level is what puts the floor line at
-        // the height `CAMERA_Y` was solved for; tilting the camera would move it.
-        Transform::from_xyz(0.0, CAMERA_Y, CAMERA_Z),
-    ));
+        });
+    }
+    // The sample count, which in Bevy 0.15 is a *component on the camera* rather
+    // than a resource: 4x on a desk, where the blended cases and reflections need it — a
+    // blend without MSAA keeps a hard, aliased edge — and none at all on a phone.
+    //
+    // Not 2x on the phone, which is the obvious middle: Vulkan *requires* 1 and 4 and
+    // leaves 2 to the driver, so a device without it cannot build the pipeline and the app
+    // dies before the first frame. Measured on an M1 Max, 2x is also the worse deal — 0.38
+    // ms of a 6.57 ms frame against 4x, where off saves 1.36 — so the safer choice is the
+    // faster one too. What it costs is the soft edge on a blended case, which a phone's
+    // screen, at its own density, has far less use for than the frame time.
+    camera.insert(if MOBILE { Msaa::Off } else { Msaa::Sample4 });
 
     // ---------------- HUD, laid out after the concept art ----------------
 

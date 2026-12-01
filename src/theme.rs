@@ -355,6 +355,13 @@ pub(crate) const WHEEL_PIXELS_PER_NOTCH: f32 = if cfg!(target_os = "macos") {
 /// is spun, so a jumpy driver cannot teleport the row.
 pub(crate) const WHEEL_MAX_STEPS: i32 = 3;
 
+/// Whether this build is the phone one, for the handful of things tuned down for it.
+///
+/// `cfg!` rather than `#[cfg]` so both sets of numbers are compiled — and therefore
+/// type-checked — on every build: the phone's cannot be run on a desk, and a setting that
+/// exists on one platform only is a setting nobody watches break.
+pub(crate) const MOBILE: bool = cfg!(target_os = "android");
+
 /// How many quick taps on the screen open the debug panel on a phone.
 ///
 /// The panel is `F3`'s, and a phone has no `F3`. Three rather than two: the row is turned
