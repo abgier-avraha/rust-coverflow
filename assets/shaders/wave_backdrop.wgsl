@@ -1,3 +1,4 @@
+
 // The launcher backdrop: the lit canvas, the top-right geometry, the ribbons and the
 // bottom-left dot matrix the cases are shown in front of.
 //
@@ -8,57 +9,57 @@
 //
 // The third difference is the one that matters for how it looks: Bevy renders in linear
 // light and writes to an sRGB target, so the GPU applies a linear-to-sRGB conversion to
-// whatever this returns (see `bevy_core_pipeline::tonemapping`). A WebGL canvas does no
-// such thing — the numbers are the pixel. To make Bevy draw the same pixels the web does,
-// the finished colour is decoded sRGB-to-linear on the way out, so the GPU's conversion
-// lands it back on the web shader's own value.
+// whatever this returns. To make Bevy draw the same pixels the web does, the finished
+// colour is decoded sRGB-to-linear on the way out.
 
 #import bevy_pbr::{
     mesh_view_bindings::{view, globals},
     forward_io::VertexOutput,
 }
 
-// Hermite smoothstep, computed directly rather than through the builtin, which is only
-// defined when the first edge is below the second and is used reversed all over this
-// shader.
+// Hermite smoothstep.
 fn ss(e0: f32, e1: f32, x: f32) -> f32 {
     let t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
 }
 
-// sRGB-to-linear, the exact inverse of the conversion the GPU applies when this is written
-// to Bevy's sRGB target. Without it the backdrop comes out washed out and grey next to the
-// web build, which is a display the same numbers look darker and more saturated on.
+// sRGB-to-linear.
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     let lo = c / vec3<f32>(12.92);
     let hi = pow((c + vec3<f32>(0.055)) / vec3<f32>(1.055), vec3<f32>(2.4));
     return select(lo, hi, c > vec3<f32>(0.04045));
 }
 
-// A 2D rotation matrix, as GLSL's `mat2(c, -s, s, c)` would build it.
+// A 2D rotation matrix.
 fn rot(a: f32) -> mat2x2<f32> {
     let s = sin(a);
     let c = cos(a);
     return mat2x2<f32>(vec2<f32>(c, -s), vec2<f32>(s, c));
 }
 
-// Rounded box, signed distance.
+// Box, signed distance. Radius 0.0 produces sharp corners.
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - b + vec2<f32>(r);
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
-// Rounded (equilateral) triangle, signed distance.
-fn sd_rounded_triangle(p_in: vec2<f32>, r: f32, roundness: f32) -> f32 {
-    let k: f32 = 1.7320508; // sqrt(3.0)
+// Sharp equilateral triangle, signed distance.
+fn sd_triangle(p_in: vec2<f32>, r: f32) -> f32 {
+    let k: f32 = 1.7320508;
     var p = p_in;
     p.x = abs(p.x) - r;
     p.y = p.y + r / k;
+
     if p.x + k * p.y > 0.0 {
-        p = vec2<f32>(p.x - k * p.y, -k * p.x - p.y) / 2.0;
+        p = vec2<f32>(
+            p.x - k * p.y,
+            -k * p.x - p.y
+        ) / 2.0;
     }
+
     p.x -= clamp(p.x, -2.0 * r, 0.0);
-    return -length(p) * sign(p.y) - roundness;
+
+    return -length(p) * sign(p.y);
 }
 
 // Circle, signed distance.
@@ -66,11 +67,16 @@ fn sd_circle(p: vec2<f32>, r: f32) -> f32 {
     return length(p) - r;
 }
 
-// A stroked outline, with a faint bloom around it.
+// Sharp stroked outline with subtle bloom.
 fn draw_outline(sdf_dist: f32, half_stroke: f32, aa: f32, bloom_strength: f32) -> f32 {
     let d = abs(sdf_dist) - half_stroke;
-    let core = ss(aa, -aa, d);
+
+    // Crisp anti-aliased edge.
+    let core = 1.0 - ss(-aa, aa, d);
+
+    // Subtle outer bloom.
     let bloom = exp(-max(d, 0.0) * 120.0) * bloom_strength;
+
     return clamp(core + bloom, 0.0, 1.0);
 }
 
@@ -118,8 +124,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let resolution = view.viewport.zw;
     let screen = in.position.xy - view.viewport.xy;
 
-    // The web shader's own coordinates, `gl_FragCoord` y=0 at the bottom, which is what
-    // this flip reproduces.
+    // The web shader's coordinates, with y flipped.
     let p = vec2<f32>(screen.x, resolution.y - screen.y) / resolution;
     let aspect = resolution.x / resolution.y;
     let uv = (p - vec2<f32>(0.5)) * vec2<f32>(aspect, 1.0);
@@ -134,7 +139,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let bot_navy = vec3<f32>(0.012, 0.055, 0.240);
     let bot_plum = vec3<f32>(0.220, 0.020, 0.260);
 
-    // Vertical gradient: deep navy top, glowing cobalt centre, dark navy floor.
+    // Vertical gradient.
     var col = mix(bot_navy, top_navy, ss(0.15, 0.92, p.y));
     let mid_band = exp(-pow((p.y - 0.52) * 2.5, 2.0));
     col = mix(col, mid_royal, mid_band * 0.72);
@@ -150,7 +155,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Bottom-right plum/magenta ambient bounce.
     col = mix(col, bot_plum, ss(0.48, 0.98, p.x) * ss(0.48, 0.0, p.y) * 0.80);
 
-    // Soft centre radial glow, behind the focal card.
+    // Soft centre radial glow.
     let halo_blue = exp(-length((p - vec2<f32>(0.50, 0.56)) * vec2<f32>(1.15, 1.85)) * 3.2);
     let halo_violet = exp(-length((p - vec2<f32>(0.50, 0.50)) * vec2<f32>(1.70, 2.30)) * 4.0);
     col += vec3<f32>(0.06, 0.24, 0.75) * halo_blue * 0.45;
@@ -161,14 +166,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // ---------------------------------------------------------------------
     let shape_col = vec3<f32>(0.095, 0.335, 0.880);
     let half_stroke = 0.0105;
-    let aa = 0.0024;
-    let bloom = 0.24;
+
+    // Reduced anti-aliasing and bloom for sharper outlines.
+    let aa = 0.0008;
+    let bloom = 0.08;
 
     let sq_center =
         vec2<f32>((0.722 - 0.5) * aspect, 0.395) + vec2<f32>(0.0, sin(t * 0.60) * 0.005);
     let sq_p = rot(-0.18 + sin(t * 0.25) * 0.025) * (uv - sq_center);
+
+    // Sharp square: radius changed from 0.008 to 0.0.
     let sq_mask = draw_outline(
-        sd_rounded_box(sq_p, vec2<f32>(0.060), 0.008),
+        sd_rounded_box(sq_p, vec2<f32>(0.060), 0.0),
         half_stroke,
         aa,
         bloom,
@@ -177,8 +186,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let tri_center =
         vec2<f32>((0.822 - 0.5) * aspect, 0.365) + vec2<f32>(0.0, cos(t * 0.55 + 1.0) * 0.005);
     let tri_p = rot(-0.24 + cos(t * 0.22) * 0.025) * (uv - tri_center);
+
+    // Sharp triangle: pointed vertices.
     let tri_mask = draw_outline(
-        sd_rounded_triangle(tri_p, 0.068, 0.006),
+        sd_triangle(tri_p, 0.068),
         half_stroke,
         aa,
         bloom,
@@ -188,7 +199,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         vec2<f32>((0.916 - 0.5) * aspect, 0.255) + vec2<f32>(0.0, sin(t * 0.50 + 2.0) * 0.005);
     let cir_mask = draw_outline(sd_circle(uv - cir_center, 0.062), half_stroke, aa, bloom);
 
-    // Per-shape brightness weighting, matching the reference's fade toward the right edge.
+    // Per-shape brightness weighting.
     let shapes = clamp(sq_mask * 0.95 + tri_mask * 1.0 + cir_mask * 0.68, 0.0, 1.0);
     let shape_fade = ss(0.54, 0.72, p.y) * ss(0.58, 0.68, p.x);
     col = mix(col, col + shape_col, shapes * shape_fade * 0.82);
@@ -209,8 +220,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         vec3<f32>(0.14, 0.62, 1.00),
         vec3<f32>(0.0),
         vec3<f32>(0.35, 0.78, 1.00),
-        0.0,
-        0.0020,
+        0.0009,
+        0.0007,
         0.55 * b0_fade,
         0.0,
         0.70 * b0_fade,
@@ -228,8 +239,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         vec3<f32>(0.06, 0.36, 0.92),
         vec3<f32>(0.24, 0.65, 1.00),
         vec3<f32>(0.10, 0.40, 0.90),
-        0.0020,
-        0.0014,
+        0.0009,
+        0.0007,
         0.42 * b1_fade,
         0.55 * b1_fade,
         0.22 * b1_fade,
@@ -250,8 +261,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         vec3<f32>(0.07, 0.48, 1.00),
         vec3<f32>(0.38, 0.84, 1.00),
         vec3<f32>(0.24, 0.68, 1.00),
-        0.0022,
-        0.0016,
+        0.0009,
+        0.0007,
         0.54 * b2_fade,
         0.95 * b2_fade,
         0.55 * b2_fade,
@@ -272,7 +283,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         vec3<f32>(0.18, 0.55, 0.98),
         vec3<f32>(0.0),
         0.0014,
-        0.0,
+        0.007,
         0.32 * b2_sub_fade,
         0.35 * b2_sub_fade,
         0.0,
@@ -296,8 +307,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         vec3<f32>(0.68, 0.16, 0.68),
         vec3<f32>(0.92, 0.52, 0.94),
         vec3<f32>(1.00, 0.65, 0.92),
-        0.0018,
-        0.0022,
+        0.0009,
+        0.0007,
         0.48 * b3_fade,
         0.62 * b3_fade,
         0.0,
@@ -313,8 +324,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         vec3<f32>(1.00, 0.12, 0.60),
         vec3<f32>(1.00, 0.72, 0.94),
         vec3<f32>(0.98, 0.32, 0.74),
-        0.0024,
-        0.0016,
+        0.0009,
+        0.0007,
         0.84 * b4_fade,
         1.15 * b4_fade,
         0.52 * b4_fade,
@@ -331,7 +342,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         vec3<f32>(0.95, 0.30, 0.72),
         vec3<f32>(0.0),
         0.0014,
-        0.0,
+        0.007,
         0.70 * b5_fade,
         0.0,
         0.0,
@@ -375,6 +386,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dither = fract(sin(dot(in.position.xy, vec2<f32>(12.9898, 78.233))) * 43758.5453);
     col += vec3<f32>((dither - 0.5) / 255.0);
 
-    // Back to linear, so Bevy's sRGB target puts the web shader's own pixels on screen.
+    // Back to linear for Bevy's sRGB target.
     return vec4<f32>(srgb_to_linear(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
 }
