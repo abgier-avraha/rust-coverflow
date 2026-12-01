@@ -9,7 +9,10 @@ use bevy::ecs::entity::Entities;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow};
+use std::collections::HashMap;
 use std::path::PathBuf;
+
+use crate::theme::*;
 
 /// Marker for the debug overlay (top-right).
 #[derive(Component)]
@@ -138,6 +141,69 @@ pub(crate) fn toggle_debug_overlay(
     if keys.just_pressed(KeyCode::F3) {
         visible.0 = !visible.0;
     }
+}
+
+/// Whether a touch that began `held` seconds ago and has travelled `moved` pixels is a tap.
+///
+/// A drag is not a tap, and on this screen a drag is how the case is turned: counting
+/// finger-downs alone would open the overlay after three quick turns of a case. Pure, like
+/// the rest of the gesture, so both halves can be checked without a screen.
+pub(crate) fn is_tap(held: f32, moved: f32) -> bool {
+    held <= TAP_SECONDS && moved <= TAP_MOVE
+}
+
+/// How many taps in a row this one makes, given the run so far and when it last tapped.
+///
+/// Taps count while they come within [`TAP_WINDOW`] of each other; after a longer pause the
+/// count starts again at one. Pure.
+pub(crate) fn tap_run(counted: usize, last: Option<f32>, now: f32) -> usize {
+    match last {
+        Some(at) if now - at <= TAP_WINDOW => counted + 1,
+        _ => 1,
+    }
+}
+
+/// Three quick taps on the screen open the debug overlay.
+///
+/// The panel is `F3`'s, and a phone has no `F3`: this is the frame rate, the entity count
+/// and the rest of it without a keyboard. It reads `Touches` rather than the pointer, so a
+/// mouse click cannot count towards it — a mouse has no touch id — and on a desk, where
+/// nothing sends touches, the system simply finds nothing and `F3` stays the way in.
+pub(crate) fn debug_taps(
+    time: Res<Time>,
+    touches: Res<Touches>,
+    mut visible: ResMut<DebugOverlayVisible>,
+    // Where each finger still down started, and when, so a release can be told from a drag.
+    mut down: Local<HashMap<u64, (f32, Vec2)>>,
+    // The run of taps so far, and when the last one landed.
+    mut run: Local<(usize, Option<f32>)>,
+) {
+    let now = time.elapsed_secs();
+
+    for touch in touches.iter_just_pressed() {
+        down.insert(touch.id(), (now, touch.position()));
+    }
+
+    for touch in touches.iter_just_released() {
+        let Some((started, from)) = down.remove(&touch.id()) else {
+            continue;
+        };
+        if !is_tap(now - started, touch.position().distance(from)) {
+            continue;
+        }
+
+        run.0 = tap_run(run.0, run.1, now);
+        run.1 = Some(now);
+        if run.0 >= DEBUG_TAPS {
+            visible.0 = !visible.0;
+            *run = (0, None);
+        }
+    }
+
+    // A finger that has been down longer than a tap can still be counted, and a touch the
+    // system cancels never sends a release at all, so the map is swept rather than expected
+    // to empty itself.
+    down.retain(|_, (started, _)| now - *started <= TAP_SECONDS);
 }
 
 /// Refresh the debug overlay from the diagnostics store each frame.

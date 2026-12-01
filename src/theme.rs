@@ -355,6 +355,22 @@ pub(crate) const WHEEL_PIXELS_PER_NOTCH: f32 = if cfg!(target_os = "macos") {
 /// is spun, so a jumpy driver cannot teleport the row.
 pub(crate) const WHEEL_MAX_STEPS: i32 = 3;
 
+/// How many quick taps on the screen open the debug panel on a phone.
+///
+/// The panel is `F3`'s, and a phone has no `F3`. Three rather than two: the row is turned
+/// by dragging and a case is picked by tapping, so the gesture wants to be one nobody makes
+/// by accident, and [`is_tap`] is what keeps the drags out of it.
+pub(crate) const DEBUG_TAPS: usize = 3;
+/// How long a finger may be down and still count as a tap, in seconds.
+pub(crate) const TAP_SECONDS: f32 = 0.25;
+/// How far a finger may travel and still count as a tap, in pixels of the window.
+///
+/// A drag across the case turns it, and a turn is tens of pixels; this is well inside one.
+pub(crate) const TAP_MOVE: f32 = 12.0;
+/// How long a run of taps lasts: a tap more than this after the one before it starts the
+/// count again at one, so three taps spread across a minute are not a gesture.
+pub(crate) const TAP_WINDOW: f32 = 0.45;
+
 /// Margin from the edge of the frame to the interface, on all four sides.
 pub(crate) const HUD_MARGIN: f32 = 30.0;
 /// Padding inside the platform badge.

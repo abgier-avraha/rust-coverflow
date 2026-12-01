@@ -61,11 +61,16 @@ use crate::scene::*;
 /// logical pixel back on a physical one, which is the desktop window's arithmetic, so the
 /// phone draws what a window of the same pixel size draws.
 ///
-/// This is the whole of the knob. Raise it if the interface is too small to read on a
-/// denser panel and every font, icon and margin scales together — at the cost of the
-/// layout reflowing into the smaller logical viewport that results.
+/// 1.0 turned out to be too small to read on the handheld: the type and the icons were
+/// written for a desk. So the factor is 1.3 — the words and the pictures a third bigger
+/// than the desktop's, and every margin and gap with them, so the layout keeps its
+/// proportions rather than only part of it growing.
+///
+/// This is the whole of the knob, and the price is the note above's: the interface is laid
+/// out in a viewport 1/1.3 the size, so a phone shows less of the row than a window of the
+/// same pixels would. Lower it towards 1.0 to get that width back.
 #[cfg(target_os = "android")]
-const ANDROID_UI_SCALE: f32 = 1.0;
+const ANDROID_UI_SCALE: f32 = 1.3;
 
 /// The primary window's resolution — and, on Android, the scale its interface is laid
 /// out at.
@@ -301,6 +306,10 @@ pub(crate) fn main() {
             update_detail_panel,
             fade_detail_panel,
             detail_button,
+            // Three quick taps on the screen open the overlay, which is `F3`'s gesture and
+            // which a phone has no key for. Ahead of the key, so a hand on both is not a
+            // fight: the tap has already been counted by the time the key is read.
+            debug_taps,
             toggle_debug_overlay,
             update_debug_overlay,
             // The popups run last: the systems above read their numbers on the

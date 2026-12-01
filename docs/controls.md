@@ -15,6 +15,7 @@
 | Right stick | Turn the selected case, to the same limits as the drag — but pushing it up leans the case back, deliberately the other way up |
 | Pad face buttons | The row's three, in the order the prompts draw them: left Details, top Settings, right Add to Favorites. The bottom one belongs to the detail view |
 | `F3` | The debug overlay |
+| Three quick taps | The debug overlay, on a phone: `F3`'s panel for a device with no keyboard. A drag is not a tap, which is what keeps turning a case from opening it |
 | `F4` / `F5` / `F6` | The detail-case, outline and row tuning popups, each with a **Copy** button that puts the numbers on the clipboard as Rust |
 | `F11` | Borderless fullscreen |
 

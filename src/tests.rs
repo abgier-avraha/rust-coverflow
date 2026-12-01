@@ -1870,6 +1870,33 @@ fn stepping_through_the_library_knows_which_game_leaves() {
     assert_eq!(slide_step(9, 0), Some((9, -1.0)));
 }
 
+/// The phone's way into the debug overlay: three quick taps, and a drag is not a tap.
+#[test]
+fn three_quick_taps_open_the_debug_overlay_and_a_drag_does_not() {
+    // A finger down and up in a moment without travelling is a tap.
+    assert!(is_tap(0.08, 2.0));
+    assert!(is_tap(TAP_SECONDS, TAP_MOVE));
+
+    // Held down is a press, and moved is a drag — which is how the case is turned, so
+    // counting finger-downs alone would open the overlay after three quick turns of one.
+    assert!(!is_tap(TAP_SECONDS + 0.01, 0.0));
+    assert!(!is_tap(0.08, TAP_MOVE + 1.0));
+
+    // Three taps in a row, each within the window of the one before it.
+    let mut counted = 0;
+    let mut last = None;
+    for at in [1.0, 1.2, 1.35] {
+        counted = tap_run(counted, last, at);
+        last = Some(at);
+    }
+    assert_eq!(counted, DEBUG_TAPS);
+
+    // A pause starts the count again at one, so three taps spread across a minute are not
+    // the gesture, and the first tap of all is one rather than nothing.
+    assert_eq!(tap_run(2, Some(1.0), 1.0 + TAP_WINDOW + 0.01), 1);
+    assert_eq!(tap_run(0, None, 5.0), 1);
+}
+
 /// The Space cap is drawn half again as tall as the letters, and only on the keyboard.
 #[test]
 fn the_space_cap_is_drawn_taller_than_the_letters() {
