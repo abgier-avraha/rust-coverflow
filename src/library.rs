@@ -221,10 +221,10 @@ pub(crate) fn sleeve_asset(console: &Console, game: &Game) -> String {
 }
 
 /// Filesystem path of one game's panel-boundary sidecar, on one console.
-pub(crate) fn sleeve_uv_path(root: &Path, console: &Console, game: &Game) -> PathBuf {
+pub(crate) fn sleeve_uv_path(root: &Path, console: &Console, slug: &str) -> PathBuf {
     root.join("assets")
         .join(console.sleeve_dir)
-        .join(game.slug)
+        .join(slug)
         .join(SLEEVE_UV_FILE)
 }
 
@@ -346,9 +346,9 @@ pub(crate) enum Platform {
     Ps2,
 }
 
-/// The two helpers below are read from `settings.json` and the schema beside it,
-/// neither of which the web or Android builds has — they run on the defaults — so
-/// they are left out of those builds rather than warned about as unused.
+/// The helpers below are read from `settings.json` and the schema beside it, neither
+/// of which the web or Android builds has — they run on the demo shelf — so they are
+/// left out of those builds rather than warned about as unused.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 impl Platform {
     /// Every platform, in the order [`CONSOLES`] lists them.
@@ -361,7 +361,118 @@ impl Platform {
             Platform::Ps2 => "ps2",
         }
     }
+
+    /// Which console's shelf a game for this platform belongs on.
+    pub(crate) fn console(self) -> usize {
+        console_by_slug(self.slug()).expect("every platform names a console")
+    }
+
+    /// The extensions a game for this platform can be in.
+    ///
+    /// Raw disc images only: the title id is read straight out of the image, and the
+    /// compressed formats (`.rvz`, `.ciso`, `.chd`) keep that header somewhere else,
+    /// so one would be accepted and then have nothing to read. A PlayStation 2 `.bin`
+    /// is a 2352-byte-sector dump that needs its cue to be understood, so it is left
+    /// out too.
+    ///
+    /// TODO: accept the compressed formats too, once `scanner.rs` can read them a
+    /// chunk at a time. Each container is seekable — RVZ's group table, CISO's block
+    /// table, CHD's hunk map — so the title id would cost only the chunks covering
+    /// the bytes it lives in, not a whole-image decompression first.
+    pub(crate) fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Platform::GameCube => &["iso", "gcm"],
+            Platform::Ps2 => &["iso"],
+        }
+    }
 }
+
+/// One game the shelf can show.
+///
+/// The demo list and the scanner are two sources, and this is the shape both are put
+/// into: the words to draw, the sleeve when there is one, and the folder name its wrap
+/// sidecar lives under. A scanned game has neither sleeve nor slug yet — there is no
+/// artwork to fetch, and its cover is blank — which is what those two `None`s say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ShelfGame {
+    /// The title on the card: the game's own, or a scanned image's title id.
+    pub(crate) title: String,
+    /// Genre, players and year, for the line under it. Empty for a scanned game.
+    pub(crate) meta: String,
+    /// The detail view's paragraph. Empty for a scanned game.
+    pub(crate) blurb: String,
+    /// Asset-server path of the sleeve, when the game has artwork.
+    pub(crate) sleeve: Option<String>,
+    /// The folder name under the console's sleeve directory, when it has one: where
+    /// the `wrap.uv` sidecar is read from.
+    pub(crate) slug: Option<String>,
+}
+
+impl ShelfGame {
+    /// One of the demo list's entries, as a shelf game.
+    pub(crate) fn from_demo(console: &Console, game: &Game) -> Self {
+        Self {
+            title: game.title.to_string(),
+            meta: game.meta.to_string(),
+            blurb: game.blurb.to_string(),
+            sleeve: Some(sleeve_asset(console, game)),
+            slug: Some(game.slug.to_string()),
+        }
+    }
+}
+
+/// The games on each console's shelf, in the order the row draws them.
+///
+/// The demo build fills this from [`CONSOLES`]' own lists; the library build fills it
+/// from the images the scanner found, grouped by the platform their folder named.
+/// Everything that used to read `Console::games` reads this instead, so a shelf can be
+/// the hardcoded dozen, a scanned folder, or nothing at all.
+#[derive(Resource, Default)]
+pub(crate) struct Shelf(pub(crate) Vec<Vec<ShelfGame>>);
+
+impl Shelf {
+    /// The demo shelf: the hardcoded lists in [`CONSOLES`].
+    pub(crate) fn demo() -> Self {
+        Self(
+            CONSOLES
+                .iter()
+                .map(|console| {
+                    let mut games = Vec::with_capacity(console.count());
+                    games.extend(
+                        console
+                            .games
+                            .iter()
+                            .map(|game| ShelfGame::from_demo(console, game)),
+                    );
+                    games
+                })
+                .collect(),
+        )
+    }
+
+    /// One console's games, in row order. Empty for a console with no games.
+    pub(crate) fn games(&self, console: usize) -> &[ShelfGame] {
+        if self.0.is_empty() {
+            return &[];
+        }
+        &self.0[console % self.0.len()]
+    }
+
+    /// How many cases the console's row holds.
+    pub(crate) fn count(&self, console: usize) -> usize {
+        self.games(console).len()
+    }
+
+    /// One game, if the console's shelf reaches that far.
+    pub(crate) fn game(&self, console: usize, index: usize) -> Option<&ShelfGame> {
+        self.games(console).get(index)
+    }
+}
+
+/// The blank cover the scanned shelf draws when a game has no artwork: one texture,
+/// shared by every case that needs it.
+#[derive(Resource)]
+pub(crate) struct BlankCover(pub(crate) Handle<Image>);
 
 /// Which console the row is showing.
 ///
@@ -847,6 +958,49 @@ pub(crate) fn icon_outline_texture(icon: Icon) -> Image {
         Extent3d {
             width: SIZE,
             height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = smooth_sampler();
+    image
+}
+/// A blank sleeve for a game with no artwork yet.
+///
+/// One picture for every scanned game: a dark card with a faint frame, so the case
+/// catches the light like a cover rather than reading as a hole in the row. The
+/// artwork and metadata that will replace it are fetched later; the title id is drawn
+/// by the title card, not baked in here.
+pub(crate) fn blank_cover_texture() -> Image {
+    const W: u32 = 64;
+    const H: u32 = 64;
+    let mut data = vec![0u8; (W * H * 4) as usize];
+
+    for y in 0..H {
+        for x in 0..W {
+            // A two-pixel rim, so the card has an edge to catch the light on, and a
+            // dark face that does not compete with the words on the title card.
+            let rim = x < 2 || y < 2 || x >= W - 2 || y >= H - 2;
+            let colour = if rim {
+                [0.19f32, 0.20, 0.25]
+            } else {
+                [0.10f32, 0.11, 0.15]
+            };
+            let pixel = ((y * W + x) * 4) as usize;
+            for channel in 0..3 {
+                data[pixel + channel] = (colour[channel] * 255.0).round() as u8;
+            }
+            data[pixel + 3] = 255;
+        }
+    }
+
+    let mut image = Image::new(
+        Extent3d {
+            width: W,
+            height: H,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,

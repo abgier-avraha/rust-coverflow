@@ -159,18 +159,22 @@ pub(crate) fn load_wrap_uv(path: &Path) -> WrapUv {
     })
 }
 
-/// Panel boundaries for every console's every game, in library order, so the
-/// sleeve meshes can be built before the app starts.
-pub(crate) fn load_wrap_layout(root: Option<&Path>) -> Vec<Vec<WrapUv>> {
+/// Panel boundaries for every console's every game, in shelf order, so the sleeve
+/// meshes can be built before the app starts.
+///
+/// A demo game has a `wrap.uv` sidecar under its own folder; a scanned one has no
+/// artwork and so no sidecar, and falls back to an even split.
+pub(crate) fn load_wrap_layout(root: Option<&Path>, shelf: &Shelf) -> Vec<Vec<WrapUv>> {
     CONSOLES
         .iter()
-        .map(|console| {
-            console
-                .games
+        .enumerate()
+        .map(|(console, spec)| {
+            shelf
+                .games(console)
                 .iter()
-                .map(|game| match root {
-                    Some(root) => load_wrap_uv(&sleeve_uv_path(root, console, game)),
-                    None => WrapUv::FALLBACK,
+                .map(|game| match (root, &game.slug) {
+                    (Some(root), Some(slug)) => load_wrap_uv(&sleeve_uv_path(root, spec, slug)),
+                    _ => WrapUv::FALLBACK,
                 })
                 .collect()
         })

@@ -25,6 +25,8 @@ mod pad;
 mod popup;
 mod prompts;
 mod row;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod scanner;
 mod scene;
 mod settings;
 mod theme;
@@ -50,8 +52,18 @@ use crate::outline::*;
 use crate::popup::*;
 use crate::prompts::*;
 use crate::row::*;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+use crate::scanner::*;
 use crate::scene::*;
 use crate::settings::*;
+
+/// Whether the shelf is the hardcoded demo list rather than the settings' folders.
+///
+/// Off by default: `cargo run` shows the images found in `settings.json`. The `demo`
+/// feature puts the twelve-a-console list back, which is what the web build enables for
+/// the published demo (`scripts/build-wasm.sh`) and the Android build does too, since a
+/// phone has no settings file to read.
+const DEMO: bool = cfg!(feature = "demo");
 
 /// The scale the interface is laid out at on Android, over what the panel reports.
 ///
@@ -123,19 +135,14 @@ pub(crate) fn main() {
         std::env::set_var("BEVY_ASSET_ROOT", root);
     }
 
-    // The settings file: which folders the games are in, and whether the folders
-    // inside them are searched too. It lives beside `assets/`, which is where the app
-    // was started from in a development checkout and where it was unpacked in a
-    // packaged build, and it is created with the defaults if it is not there. Desktop
-    // only — a browser has no directory to keep one in, and on Android the system
-    // starts the app with no working directory of its own — so those two run on the
-    // defaults. See `settings.rs`.
+    // Where the settings file is: beside `assets/`, which is the repository root in a
+    // development checkout and the folder the executable was unpacked into when
+    // packaged. It is read below, once `DefaultPlugins` has installed the logger, so
+    // that a file that cannot be parsed has somewhere to complain. Desktop only — a
+    // browser has no directory to keep one in, and on Android the system starts the
+    // app with no working directory of its own. See `settings.rs`.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     let settings_file = settings_path(asset_root.as_deref());
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    let settings = load_settings(&settings_file);
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-    let settings = Settings::default();
 
     let mut app = App::new();
 
@@ -241,10 +248,6 @@ pub(crate) fn main() {
     // The worst frame of the session, which the overlay shows: a smoothed frame rate hides the
     // single slow frame that makes an animation look skippy.
     .init_resource::<WorstFrame>()
-    .insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref())))
-    // The library's folders and how far down each is searched, from `settings.json`.
-    // Cloned rather than moved so the report below can still say what it read.
-    .insert_resource(settings.clone())
     .add_systems(
         Startup,
         (setup, spawn_backdrop, spawn_popups, spawn_detail_panel),
@@ -361,17 +364,57 @@ pub(crate) fn main() {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     report_asset_root(asset_root.as_deref());
 
-    // Where the settings came from, and what they say: with the library folders
-    // typed in by hand, a file that was edited into something unreadable has to say
-    // so rather than leave the app quietly carrying on with the defaults.
+    // The shelf: the hardcoded demo list, or the games the settings' folders hold.
+    // See `DEMO`. The demo needs no settings file at all, which is why it is also
+    // where the web and Android builds run.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    report_settings(&settings, &settings_file);
+    {
+        let settings = if DEMO {
+            Settings::default()
+        } else {
+            load_settings(&settings_file)
+        };
 
-    // The schema beside them, which the file points at with `$schema`: a hand edit is
-    // checked as it is made, and the platforms are offered as completions rather than
-    // guessed at. See `settings::settings_schema`.
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    write_settings_schema(&settings_file);
+        let shelf = if DEMO {
+            Shelf::demo()
+        } else {
+            // Where the settings came from, and what they say: with the library folders
+            // typed in by hand, a file that was edited into something unreadable has to
+            // say so rather than leave the app quietly carrying on with the defaults.
+            report_settings(&settings, &settings_file);
+
+            // The schema beside them, which the file points at with `$schema`: a hand edit
+            // is checked as it is made, and the platforms are offered as completions rather
+            // than guessed at. See `settings::settings_schema`.
+            write_settings_schema(&settings_file);
+
+            // What the folders actually hold: every image whose extension belongs to its
+            // folder's platform, with the title id read out of it, grouped into a shelf.
+            let scanned = scan_library(&settings, &settings_file);
+            report_scanned(&scanned);
+            let shelf = scanned.shelf();
+            app.insert_resource(scanned);
+            shelf
+        };
+
+        app.insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref(), &shelf)));
+        app.insert_resource(shelf);
+        app.insert_resource(settings);
+    }
+
+    // No settings file on the page or on the phone, so `demo` is what fills their
+    // shelf: their build scripts turn it on.
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    {
+        let shelf = if DEMO {
+            Shelf::demo()
+        } else {
+            Shelf::default()
+        };
+        app.insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref(), &shelf)));
+        app.insert_resource(shelf);
+        app.insert_resource(Settings::default());
+    }
 
     // `--capture [seconds]` saves a frame and prints the frame rate once a
     // second, so a build can be checked without a human at the keyboard.

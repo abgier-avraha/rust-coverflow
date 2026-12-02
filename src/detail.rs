@@ -495,6 +495,7 @@ pub(crate) fn detail_input(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     console: Res<CurrentConsole>,
+    shelf: Res<Shelf>,
     switching: Res<ConsoleSwitch>,
     pointer: Res<PointerOn>,
     popups: Res<Popups>,
@@ -566,11 +567,9 @@ pub(crate) fn detail_input(
             && window
                 .is_some_and(|window| cursor.is_some_and(|cursor| cursor.x < window.width() * 0.5));
         if confirm || clicked_the_case {
-            let title = console
-                .console()
-                .games
-                .get(selection.index)
-                .map_or("?", |game| game.title);
+            let title = shelf
+                .game(console.0, selection.index)
+                .map_or("?", |game| game.title.as_str());
             play.start(title);
         }
         return;
@@ -585,7 +584,7 @@ pub(crate) fn detail_input(
         || keys.just_pressed(KeyCode::Enter)
         || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::South));
     if confirm {
-        if !switching.moving() {
+        if !switching.moving() && shelf.count(console.0) > 0 {
             // The same wait a click goes through, rather than opening at once: the view opens on
             // the selected case once the row has it in the middle — see `open_pending_detail` —
             // so the move forward always starts from where the case is standing rather than from
@@ -1309,18 +1308,19 @@ pub(crate) fn fade_action_trim(
 pub(crate) fn update_detail_panel(
     selection: Res<Selection>,
     console: Res<CurrentConsole>,
+    shelf: Res<Shelf>,
     mut lines: Query<(&DetailLine, &mut Text)>,
 ) {
     if !selection.is_changed() && !console.is_changed() {
         return;
     }
 
-    let game = console.console().games.get(selection.index);
+    let game = shelf.game(console.0, selection.index);
     for (line, mut text) in &mut lines {
         text.0 = match *line {
-            DetailLine::Title => game.map_or("?", |game| game.title).to_string(),
-            DetailLine::Meta => game.map_or("", |game| game.meta).to_string(),
-            DetailLine::Body => game.map_or("", |game| game.blurb).to_string(),
+            DetailLine::Title => game.map_or("?", |game| game.title.as_str()).to_string(),
+            DetailLine::Meta => game.map_or("", |game| game.meta.as_str()).to_string(),
+            DetailLine::Body => game.map_or("", |game| game.blurb.as_str()).to_string(),
             // A chip is one part of the meta line — "Action Adventure | 1 Player | 2002" split
             // on its pipes — so the row of tags cannot say anything the line above it does not.
             DetailLine::Chip(part) => game
@@ -1389,6 +1389,7 @@ pub(crate) fn fade_detail_panel(
 pub(crate) fn detail_button(
     detail: Res<DetailView>,
     console: Res<CurrentConsole>,
+    shelf: Res<Shelf>,
     selection: Res<Selection>,
     mut play: ResMut<PlayFlash>,
     mut was_pressed: Local<bool>,
@@ -1433,11 +1434,9 @@ pub(crate) fn detail_button(
     }
 
     if pressed_now && !*was_pressed && detail.is_open() {
-        let title = console
-            .console()
-            .games
-            .get(selection.index)
-            .map_or("?", |game| game.title);
+        let title = shelf
+            .game(console.0, selection.index)
+            .map_or("?", |game| game.title.as_str());
         play.start(title);
     }
     *was_pressed = pressed_now;

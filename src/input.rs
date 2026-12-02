@@ -159,6 +159,7 @@ pub(crate) fn scroll_input(
     mut carried: Local<f32>,
     mut unit_seen: Local<Option<MouseScrollUnit>>,
     console: Res<CurrentConsole>,
+    shelf: Res<Shelf>,
     popups: Res<Popups>,
     mut pace: ResMut<ScrollPace>,
     mut selection: ResMut<Selection>,
@@ -222,7 +223,7 @@ pub(crate) fn scroll_input(
     // one is all the pace will allow, and a second would only be the burst the cap is for.
     if delta != 0 && pace_allows(&mut pace.last, time.elapsed_secs()) {
         let step = delta.signum();
-        selection.index = stepped_index(selection.index, step, console.console().count());
+        selection.index = stepped_index(selection.index, step, shelf.count(console.0));
     }
 }
 
@@ -268,6 +269,7 @@ pub(crate) fn gamepad_input(
     gamepads: Query<&Gamepad>,
     row: Res<ActionRow>,
     console: Res<CurrentConsole>,
+    shelf: Res<Shelf>,
     mut selection: ResMut<Selection>,
     mut cover: ResMut<CoverRotation>,
     mut pushed: Local<i32>,
@@ -327,7 +329,7 @@ pub(crate) fn gamepad_input(
     // than a spun wheel can.
     if step != 0 && pace_allows(&mut pace.last, time.elapsed_secs()) {
         let step = step.signum();
-        selection.index = stepped_index(selection.index, step, console.console().count());
+        selection.index = stepped_index(selection.index, step, shelf.count(console.0));
     }
     // The right stick turns the case, and is a hand on it like the mouse: it banks the speed it
     // is turning at, and `rotate_selected_case` coasts from that once the stick springs back.

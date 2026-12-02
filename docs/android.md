@@ -12,6 +12,9 @@ second copy of Bevy to compile and a second `.so` in the APK. `--abi` swaps the 
 the first build is slow whatever it is building: it is all of Bevy, for a target nothing has
 compiled for yet.
 
+The build turns on the `demo` feature: a phone has no `settings.json` beside its assets, so the
+shelf it shows is the built-in list in `library.rs` rather than a scanned folder.
+
 An SDK and an NDK are all that is needed first, with `ANDROID_HOME` pointing at the SDK. The
 script finds them and a JDK new enough for Gradle, points the Rust build at the NDK's
 compiler for the target, and adds the Rust target itself.

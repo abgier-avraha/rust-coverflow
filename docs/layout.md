@@ -5,10 +5,11 @@
 | Module | What is in it |
 | --- | --- |
 | `main.rs` | The app: module wiring and plugins. Everything else is split out of it |
-| `library.rs` | The consoles, the games on each shelf, and loading their sleeves |
+| `library.rs` | The consoles, the shelf, the demo list, and loading the sleeves |
 | `gamecube.rs` | The case, generated procedurally, and every dimension it uses |
 | `row.rs` | The fan of cases: where each one stands, which is selected, how it eases |
 | `scene.rs` | The camera, the lights and the floor, and the interface over them |
+| `scanner.rs` | The game scanner: the folders walked, the extensions accepted, and each image's title id |
 | `backdrop.rs` | The wave the row sits in front of |
 | `outline.rs` | The stroke round the selected case, drawn as stacked shells |
 | `detail.rs` | The brought-forward view |

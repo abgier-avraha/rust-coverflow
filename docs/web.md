@@ -16,6 +16,9 @@ the version in `Cargo.lock` and says what to install if the two differ, and it r
 `wasm-opt` when that is on the `PATH` — leaving the file as `wasm-bindgen` wrote it when it
 is not.
 
+It builds with `--features demo`, which is what fills the shelf: a page has no `settings.json`
+beside it to scan, so the built-in list in `library.rs` is the one it can show.
+
 `.github/workflows/pages.yml` runs that script on every push to `main` and publishes what
 it makes, so the URL above is whatever `main` is. The one-time setup is
 **Settings → Pages → Build and deployment → Source: GitHub Actions**.

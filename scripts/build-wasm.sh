@@ -45,12 +45,16 @@ if [ "$have" != "$version" ]; then
   exit 1
 fi
 
-echo "==> cargo build --release --target $target"
+echo "==> cargo build --release --target $target (with the demo shelf)"
+# `--features demo`: the page has no settings file beside it, so the shelf it shows is
+# the hardcoded list in `library.rs`. Without it the demo would open on an empty row.
+#
 # `strip = "debuginfo"` and not `symbols`: stripping everything removes the `target_features`
 # custom section as well, and wasm-bindgen reads that to know which wasm features the module needs
 # enabled — it warns, and then cannot be sure the thing it writes will instantiate in a browser.
 # Debug info is the bulk of it either way: 74 MB unstripped, 45 MB with the symbols gone.
 cargo build --release --target "$target" \
+  --features demo \
   --config 'profile.release.lto="thin"' \
   --config 'profile.release.strip="debuginfo"'
 

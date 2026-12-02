@@ -264,7 +264,9 @@ profile=release
 if [ "$release" -eq 0 ]; then
     profile=debug
 fi
-build_args=(build --example "$example")
+# `--features demo`: a phone has no settings file beside its assets, so the shelf it
+# shows is the hardcoded list in `library.rs` rather than a scanned folder.
+build_args=(build --example "$example" --features demo)
 if [ "$release" -eq 1 ]; then
     build_args+=(--release)
 fi

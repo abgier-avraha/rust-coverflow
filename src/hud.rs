@@ -266,6 +266,7 @@ pub(crate) fn spawn_card_line(
 pub(crate) fn update_hud(
     selection: Res<Selection>,
     console: Res<CurrentConsole>,
+    shelf: Res<Shelf>,
     mut fade: ResMut<HudFade>,
     mut parts: Query<(&mut Text, &HudPart)>,
 ) {
@@ -284,11 +285,17 @@ pub(crate) fn update_hud(
     // first — so asking it for the title gave a moment of the previous console's
     // game under the new console's badge, and since the card only redraws when the
     // selection or the console changes, that wrong name then stayed put.
-    let library = console.console();
-    let game = library.games.get(selection.index);
-    let title = game.map_or("?", |game| game.title);
-    let meta = game.map_or("", |game| game.meta);
-    let counter = format!("{} / {}", selection.index + 1, library.count());
+    let games = shelf.games(console.0);
+    let game = games.get(selection.index);
+    let title = game.map_or("?", |game| game.title.as_str());
+    let meta = game.map_or("", |game| game.meta.as_str());
+    // Nothing scanned on this console is a shelf with no cases, and the counter
+    // says so rather than reading "1 / 0" under an empty row.
+    let counter = if games.is_empty() {
+        "0 / 0".to_string()
+    } else {
+        format!("{} / {}", selection.index + 1, games.len())
+    };
 
     for (mut text, part) in &mut parts {
         text.0 = match part {

@@ -85,7 +85,40 @@ with `$schema`. An editor checks a hand edit as it is made and offers the platfo
 completions, and the schema's `platform` enum is built from the consoles themselves, so it can
 only name a console the app knows how to draw.
 
-Nothing scans the folders yet: the row still comes from the list in `src/library.rs`.
+## The scan
+
+At startup the listed folders are scanned — their subfolders too when `nested` is `true`, and
+in the order they are written — for files the platform accepts: `iso` and `gcm` for GameCube,
+`iso` for PlayStation 2. Only raw disc images are accepted: the compressed formats (`rvz`,
+`ciso`, `chd`) and PlayStation 2 `bin` dumps keep their header somewhere the scanner cannot
+read it from, so they are skipped rather than added without a title.
+
+Each image's title id is read where its platform keeps it:
+
+| Platform | Where the title id is | Example |
+| --- | --- | --- |
+| GameCube | The six bytes at offset `0x0000` of the disc header — game code and maker code | `GALE01` |
+| PlayStation 2 | Not in the image at all: `SYSTEM.CNF` on the disc's ISO 9660 filesystem, in the `BOOT2` line | `SLUS-20413` |
+
+A file with an accepted extension is always listed, even when its title id cannot be read
+(the id is then shown as `?`, or the file's own name when there is only a stem). What the scan
+finds becomes the shelf: one case per image, under the console its folder named, titled with the
+title id and drawn with a blank cover. Artwork and metadata are the next step; for now the blank
+case is all there is to see.
+
+## The demo shelf
+
+The hardcoded lists in `src/library.rs` — twelve GameCube games and twelve PlayStation 2 ones,
+each with its scanned sleeve — are behind the `demo` Cargo feature, which is off by default:
+
+```bash
+cargo run --release                 # the games found in settings.json
+cargo run --release --features demo # the hardcoded demo list
+```
+
+The web build turns it on (`scripts/build-wasm.sh`, which the GitHub Pages action runs), as does
+the Android build (`scripts/package-android.sh`): neither has a settings file beside it to read,
+so the demo list is the only shelf those builds have.
 
 ## The toolchain
 

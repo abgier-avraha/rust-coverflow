@@ -25,6 +25,7 @@ use crate::pad::*;
 use crate::popup::*;
 use crate::prompts::*;
 use crate::row::*;
+use crate::scanner::*;
 use crate::scene::*;
 use crate::settings::*;
 use crate::theme::*;
@@ -53,6 +54,68 @@ fn scratch_dir(tag: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create scratch dir");
     dir
+}
+
+/// A GameCube image with just enough of a disc header to carry a title id.
+fn scratch_gamecube_image(root: &Path, name: &str, id: &[u8; 6]) -> PathBuf {
+    let path = root.join(name);
+    let mut image = vec![0u8; 4096];
+    image[..GAMECUBE_TITLE_ID_LENGTH].copy_from_slice(id);
+    std::fs::write(&path, image).expect("write a GameCube image");
+    path
+}
+
+/// A PlayStation 2 image with just enough of an ISO 9660 filesystem: a primary
+/// volume descriptor at sector 16, a root directory at 18 holding `SYSTEM.CNF;1`,
+/// and the file at 19. The sector size, the offsets and the 34-byte root record are
+/// the ones the scanner reads.
+fn scratch_ps2_image(root: &Path, name: &str, cnf: &str) -> PathBuf {
+    const SECTOR: usize = 2048;
+    const PVD_LBA: usize = 16;
+    const ROOT_LBA: usize = 18;
+    const CNF_LBA: usize = 19;
+
+    let path = root.join(name);
+    let mut image = vec![0u8; SECTOR * 20];
+
+    let pvd = PVD_LBA * SECTOR;
+    image[pvd] = 1;
+    image[pvd + 1..pvd + 6].copy_from_slice(b"CD001");
+    image[pvd + 6] = 1;
+    let root_record = pvd + 156;
+    image[root_record] = 34;
+    image[root_record + 2..root_record + 6].copy_from_slice(&(ROOT_LBA as u32).to_le_bytes());
+    image[root_record + 10..root_record + 14].copy_from_slice(&(SECTOR as u32).to_le_bytes());
+    image[root_record + 32] = 1;
+    image[root_record + 33] = 0;
+
+    let directory = ROOT_LBA * SECTOR;
+    let file_name = b"SYSTEM.CNF;1";
+    image[directory] = (33 + file_name.len()) as u8;
+    image[directory + 2..directory + 6].copy_from_slice(&(CNF_LBA as u32).to_le_bytes());
+    image[directory + 10..directory + 14].copy_from_slice(&(cnf.len() as u32).to_le_bytes());
+    image[directory + 32] = file_name.len() as u8;
+    image[directory + 33..directory + 33 + file_name.len()].copy_from_slice(file_name);
+
+    let data = CNF_LBA * SECTOR;
+    image[data..data + cnf.len()].copy_from_slice(cnf.as_bytes());
+
+    std::fs::write(&path, image).expect("write a PlayStation 2 image");
+    path
+}
+
+/// Scan one folder as if it were the only entry in `settings.json`.
+fn scan_one(folder: &Path, platform: Platform, nested: bool) -> ScannedLibrary {
+    let settings = Settings {
+        library: LibrarySettings {
+            folders: vec![LibraryFolder {
+                path: folder.to_path_buf(),
+                platform,
+            }],
+            nested,
+        },
+    };
+    scan_library(&settings, Path::new("settings.json"))
 }
 
 #[test]
@@ -365,6 +428,226 @@ fn the_settings_schema_is_written_beside_the_settings_file() {
 }
 
 #[test]
+fn the_gamecube_title_id_is_at_offset_zero() {
+    let root = scratch_dir("scan-gamecube");
+    let path = scratch_gamecube_image(&root, "star fox.iso", b"GALE01");
+
+    let found = scan_one(&root, Platform::GameCube, true);
+
+    assert_eq!(found.0.len(), 1, "one image should have been found");
+    assert_eq!(found.0[0].path, path);
+    assert_eq!(found.0[0].platform, Platform::GameCube);
+    assert_eq!(found.0[0].title_id.as_deref(), Some("GALE01"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_ps2_title_id_is_read_from_system_cnf() {
+    let root = scratch_dir("scan-ps2");
+    let path = scratch_ps2_image(
+        &root,
+        "game.iso",
+        "BOOT2 = cdrom0:\\SLUS_204.13;1\r\nVER = 1.00\r\n",
+    );
+
+    let found = scan_one(&root, Platform::Ps2, true);
+
+    assert_eq!(found.0.len(), 1, "one image should have been found");
+    assert_eq!(found.0[0].path, path);
+    assert_eq!(found.0[0].platform, Platform::Ps2);
+    assert_eq!(found.0[0].title_id.as_deref(), Some("SLUS-20413"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn only_a_platforms_accepted_extensions_are_scanned() {
+    let root = scratch_dir("scan-extensions");
+    scratch_gamecube_image(&root, "one.iso", b"GALE01");
+    scratch_gamecube_image(&root, "two.GCM", b"GALE02");
+    scratch_gamecube_image(&root, "three.rvz", b"RVZ\x01\x02\x03");
+    std::fs::write(root.join("notes.txt"), "not a game").expect("write notes");
+    std::fs::write(root.join("no-extension"), "not a game").expect("write a file");
+
+    let found = scan_one(&root, Platform::GameCube, true);
+
+    assert_eq!(found.0.len(), 2, "iso and gcm only: rvz is compressed");
+    assert!(found
+        .0
+        .iter()
+        .all(|game| game.platform == Platform::GameCube));
+    let _ = std::fs::remove_dir_all(&root);
+
+    // A `.bin` is a 2352-byte-sector dump, not an ISO 9660 image, so a PlayStation 2
+    // folder accepts `.iso` alone.
+    let root = scratch_dir("scan-extensions-ps2");
+    scratch_ps2_image(&root, "one.iso", "BOOT2 = cdrom0:\\SLUS_204.13;1\r\n");
+    std::fs::write(root.join("two.bin"), "not a game").expect("write a bin");
+
+    assert_eq!(scan_one(&root, Platform::Ps2, true).0.len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_library_folder_is_searched_as_deep_as_the_setting_says() {
+    let root = scratch_dir("scan-nested");
+    scratch_gamecube_image(&root, "top.iso", b"GALE01");
+    let inside = root.join("gamecube");
+    std::fs::create_dir_all(&inside).expect("make a folder");
+    scratch_gamecube_image(&inside, "deep.iso", b"GALE02");
+
+    assert_eq!(
+        scan_one(&root, Platform::GameCube, false).0.len(),
+        1,
+        "top level only"
+    );
+    assert_eq!(
+        scan_one(&root, Platform::GameCube, true).0.len(),
+        2,
+        "and down into the folder"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_image_without_a_readable_title_id_is_still_listed() {
+    let root = scratch_dir("scan-no-id");
+    let path = root.join("unknown.iso");
+    std::fs::write(&path, vec![0u8; 4096]).expect("write an image");
+
+    let found = scan_one(&root, Platform::GameCube, true);
+
+    assert_eq!(
+        found.0.len(),
+        1,
+        "an unreadable header does not hide the file"
+    );
+    assert_eq!(found.0[0].path, path);
+    assert_eq!(found.0[0].title_id, None);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_boot2_line_names_the_game_id() {
+    assert_eq!(
+        parse_boot2("BOOT2 = cdrom0:\\SLUS_204.13;1\r\nVER = 1.00\r\n").as_deref(),
+        Some("SLUS-20413")
+    );
+    assert_eq!(
+        parse_boot2("  boot2=cdrom0:/SLES_123.45;1\n").as_deref(),
+        Some("SLES-12345")
+    );
+    assert_eq!(
+        parse_boot2("BOOT = cdrom0:\\SCUS_941.00;1").as_deref(),
+        Some("SCUS-94100")
+    );
+    assert_eq!(parse_boot2("VER = 1.00\r\n"), None);
+    assert_eq!(parse_boot2(""), None);
+}
+
+#[test]
+fn the_demo_shelf_is_the_hardcoded_library() {
+    let shelf = Shelf::demo();
+
+    for (index, console) in CONSOLES.iter().enumerate() {
+        assert_eq!(shelf.count(index), console.count());
+        for (game, row) in console.games.iter().zip(shelf.games(index)) {
+            assert_eq!(row.title, game.title);
+            assert_eq!(row.meta, game.meta);
+            assert_eq!(row.blurb, game.blurb);
+            assert_eq!(row.slug.as_deref(), Some(game.slug));
+            let sleeve = sleeve_asset(console, game);
+            assert_eq!(row.sleeve.as_deref(), Some(sleeve.as_str()));
+        }
+    }
+}
+
+#[test]
+fn a_scanned_shelf_is_grouped_by_platform_with_a_blank_cover() {
+    let scanned = ScannedLibrary(vec![
+        ScannedGame {
+            path: PathBuf::from("/roms/starfox.iso"),
+            platform: Platform::GameCube,
+            title_id: Some("GALE01".to_string()),
+        },
+        ScannedGame {
+            path: PathBuf::from("/roms/game.iso"),
+            platform: Platform::Ps2,
+            title_id: Some("SLUS-20413".to_string()),
+        },
+        ScannedGame {
+            path: PathBuf::from("/roms/unknown.iso"),
+            platform: Platform::GameCube,
+            title_id: None,
+        },
+    ]);
+
+    let shelf = scanned.shelf();
+
+    assert_eq!(shelf.count(0), 2, "two GameCube games");
+    assert_eq!(shelf.count(1), 1, "one PlayStation 2 game");
+
+    let starfox = shelf.game(0, 0).expect("the first GameCube game");
+    assert_eq!(starfox.title, "GALE01");
+    assert_eq!(starfox.sleeve, None, "there is no artwork to fetch yet");
+    assert_eq!(starfox.slug, None);
+    assert_eq!(starfox.meta, "");
+    assert_eq!(starfox.blurb, "");
+    // A title id that could not be read: the file's own name is the best label there is.
+    assert_eq!(
+        shelf.game(0, 1).expect("the second GameCube game").title,
+        "unknown"
+    );
+    assert_eq!(
+        shelf.game(1, 0).expect("the PlayStation 2 game").title,
+        "SLUS-20413"
+    );
+}
+
+#[test]
+fn a_shelf_with_no_games_is_empty_rather_than_a_panic() {
+    let shelf = Shelf::default();
+
+    assert_eq!(shelf.count(0), 0);
+    assert_eq!(shelf.games(1).len(), 0);
+    assert_eq!(shelf.game(5, 0), None);
+}
+
+#[test]
+fn a_scanned_shelf_has_no_wrap_sidecars_to_read() {
+    let scanned = ScannedLibrary(vec![ScannedGame {
+        path: PathBuf::from("/roms/game.iso"),
+        platform: Platform::GameCube,
+        title_id: Some("GALE01".to_string()),
+    }]);
+
+    let layout = load_wrap_layout(None, &scanned.shelf());
+
+    assert_eq!(layout.len(), CONSOLES.len());
+    for console in &layout {
+        assert!(
+            console.iter().all(|uv| *uv == WrapUv::FALLBACK),
+            "a scanned game has no panel boundaries, so it falls back"
+        );
+    }
+}
+
+#[test]
+fn the_blank_cover_is_opaque() {
+    let image = blank_cover_texture();
+
+    assert_eq!(image.texture_descriptor.size.width, 64);
+    assert_eq!(image.texture_descriptor.size.height, 64);
+    assert!(
+        image.data.chunks_exact(4).all(|pixel| pixel[3] == 255),
+        "a blank cover is a card, not a hole"
+    );
+}
+
+#[test]
 fn parses_the_command_line() {
     assert_eq!(Args::parse(Vec::<String>::new()), Args::default());
     assert_eq!(
@@ -468,7 +751,7 @@ fn a_sleeve_is_loaded_from_the_games_own_folder() {
         "textures/gamecube/star-fox-adventures/wrap.jpg"
     );
     assert!(
-        sleeve_uv_path(Path::new("/tmp/root"), &CONSOLES[0], &GAMES[3])
+        sleeve_uv_path(Path::new("/tmp/root"), &CONSOLES[0], GAMES[3].slug)
             .ends_with("assets/textures/gamecube/donkey-konga-2/wrap.uv")
     );
 }
@@ -1159,6 +1442,28 @@ fn every_platform_names_a_console() {
             console.name
         );
     }
+}
+
+#[test]
+fn every_platform_accepts_lowercase_extensions() {
+    for platform in Platform::ALL {
+        assert!(
+            !platform.extensions().is_empty(),
+            "{} has no accepted extensions",
+            platform.slug()
+        );
+        for extension in platform.extensions() {
+            assert_eq!(
+                *extension,
+                extension.to_ascii_lowercase(),
+                "{}'s extensions are compared in lowercase",
+                platform.slug()
+            );
+        }
+    }
+    assert!(Platform::GameCube.extensions().contains(&"iso"));
+    assert!(Platform::GameCube.extensions().contains(&"gcm"));
+    assert_eq!(Platform::Ps2.extensions(), ["iso"].as_slice());
 }
 
 #[test]

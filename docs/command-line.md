@@ -12,6 +12,10 @@ to write a `shot.png`, and on Android the system starts the app.
 | `--detail` | Open the details on the game the row opens on, as if its case had been clicked |
 | `-h` / `--help` | Print the usage, controls included |
 
+The demo shelf is not a flag in that table because it is not something one run chooses: it is
+the `demo` Cargo feature, off by default, and `cargo run --features demo` builds the app with
+it. See [the demo shelf](getting-started.md#the-demo-shelf).
+
 `--popup`, `--console` and `--detail` are all "as if", and each stands in for a press nobody
 is there to make: a capture has no one to click a case, open a panel, or press `Q`. Those
 three are the whole of what a screenshot could otherwise not reach.

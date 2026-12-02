@@ -127,25 +127,28 @@ pub(crate) fn spawn_library(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     asset_server: &AssetServer,
+    blank: &Handle<Image>,
+    shelf: &Shelf,
     wrap_layout: &[Vec<WrapUv>],
     console: usize,
     selection: usize,
     lift: f32,
 ) -> Vec<FadedInk> {
     let library = &CONSOLES[console % CONSOLES.len()];
+    let games = shelf.games(console);
     let case = CaseMeshes::build(meshes, &wrap_layout[console % wrap_layout.len()]);
     info!(
         "{}: a row of {} cases ({})",
         library.slug,
-        library.count(),
+        games.len(),
         library.name
     );
 
     // One set of materials per case, shared with that case's floor reflection.
     // Everything is double sided because the mirrored copy has a negative Y
     // scale, which flips the winding order.
-    let mut per_case = Vec::with_capacity(library.count());
-    for game in library.games {
+    let mut per_case = Vec::with_capacity(games.len());
+    for game in games {
         let plastic = materials.add(StandardMaterial {
             base_color: Color::srgb(0.22, 0.23, 0.26),
             perceptual_roughness: 0.13,
@@ -169,7 +172,12 @@ pub(crate) fn spawn_library(
         // under the shell's reflectance, though — taken fully glossy, the middle of the row
         // washed out, so this is the shine without the veil.
         let art_material = materials.add(StandardMaterial {
-            base_color_texture: Some(load_art(asset_server, &sleeve_asset(library, game))),
+            base_color_texture: Some(match &game.sleeve {
+                Some(path) => load_art(asset_server, path),
+                // A scanned game has no artwork yet: a blank card rather than no
+                // texture, which would draw the material's white base colour.
+                None => blank.clone(),
+            }),
             perceptual_roughness: 0.42,
             reflectance: 0.24,
             // Blended, so the sleeve fades with the row, and not culled: it is a set of
@@ -322,6 +330,8 @@ pub(crate) fn switch_console(
     mut cover: ResMut<CoverRotation>,
     mut memory: ResMut<RememberedSelection>,
     console: Res<CurrentConsole>,
+    shelf: Res<Shelf>,
+    blank: Res<BlankCover>,
     mut row: ResMut<Row>,
     mut switching: ResMut<ConsoleSwitch>,
     mut fade: ResMut<RowFade>,
@@ -347,8 +357,7 @@ pub(crate) fn switch_console(
     // left, which is what a switch between two consoles at different places in their
     // libraries looked like.
     memory.0[row.console] = selection.index;
-    let library = &CONSOLES[console.0 % CONSOLES.len()];
-    selection.index = remembered_index(memory.0[console.0], library.count());
+    selection.index = remembered_index(memory.0[console.0], shelf.count(console.0));
     cover.reset();
 
     // The badge goes with the row: it names the console, so the old one is wrong
@@ -364,6 +373,8 @@ pub(crate) fn switch_console(
         &mut meshes,
         &mut materials,
         &asset_server,
+        &blank.0,
+        &shelf,
         &wrap_layout.0,
         console.0,
         selection.index,
@@ -519,6 +530,7 @@ pub(crate) fn setup(
     windows: Query<&Window, With<PrimaryWindow>>,
     wrap_layout: Res<WrapLayout>,
     console: Res<CurrentConsole>,
+    shelf: Res<Shelf>,
     selection: Res<Selection>,
 ) {
     // The row and everything on it — the cases, their floor reflections and the
@@ -531,9 +543,11 @@ pub(crate) fn setup(
     // to read. The current console's sleeves are asked for again here, which costs
     // a handle clone: the asset server already has them by path.
     let mut preloaded = Vec::new();
-    for library in CONSOLES.iter() {
-        for game in library.games {
-            preloaded.push(load_art(&asset_server, &sleeve_asset(library, game)));
+    for (index, library) in CONSOLES.iter().enumerate() {
+        for game in shelf.games(index) {
+            if let Some(path) = &game.sleeve {
+                preloaded.push(load_art(&asset_server, path));
+            }
         }
         if let Some(badge) = &library.badge {
             preloaded.push(load_art(&asset_server, badge.path));
@@ -541,11 +555,19 @@ pub(crate) fn setup(
     }
     commands.insert_resource(Preloaded(preloaded));
 
+    // One blank cover for every scanned game, made here rather than loaded from a
+    // file: it is a picture of nothing, and one copy is shared by every case that
+    // needs it.
+    let blank = images.add(blank_cover_texture());
+    commands.insert_resource(BlankCover(blank.clone()));
+
     let inks = spawn_library(
         &mut commands,
         &mut meshes,
         &mut materials,
         &asset_server,
+        &blank,
+        &shelf,
         &wrap_layout.0,
         console.0,
         selection.index,
@@ -562,12 +584,13 @@ pub(crate) fn setup(
     if let Ok(window) = windows.get_single() {
         let aspect = window.width() / window.height().max(1.0);
         let library = console.console();
+        let count = shelf.count(console.0);
         info!(
             "a {}x{} window shows {} of the {} {} cases around the selection (aspect {aspect:.2})",
             window.width(),
             window.height(),
-            visible_cases(aspect, library.count()),
-            library.count(),
+            visible_cases(aspect, count),
+            count,
             library.name
         );
     }

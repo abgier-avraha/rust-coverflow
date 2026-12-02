@@ -9,6 +9,13 @@ resolver = "3"
 description = "Cross-platform 3D emulation launcher (prototype: flat placeholder coverflow)"
 license = "MIT OR Apache-2.0"
 
+[features]
+# The shelf the demo shows: the hardcoded lists in `src/library.rs`, rather than the
+# images found in `settings.json`. Off by default — `cargo run` shows the settings'
+# folders. `scripts/build-wasm.sh` turns it on for the published web demo, and
+# `scripts/package-android.sh` does for the APK, since a phone has no settings file.
+demo = []
+
 [dependencies]
 # `getrandom` has no way to reach the browser's randomness on wasm32-unknown-unknown until it is
 # told to, and refuses to compile there without being told. Nothing here uses it directly: it is in

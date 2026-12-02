@@ -8,7 +8,8 @@ Bevy 0.15 (wgpu).
 ## Quick start
 
 ```bash
-cargo run --release                                 # Windows
+cargo run --release                                 # the games in settings.json
+cargo run --release --features demo                 # the hardcoded demo shelf
 cargo run --release --target aarch64-apple-darwin   # ARM Mac
 scripts/build-wasm.sh                               # Web (web/dist/)
 scripts/package-android.sh --run                    # Android APK (installed on the attached device)
@@ -21,11 +22,13 @@ installed first is in [Getting started](docs/getting-started.md).
 
 ## What it is
 
-A row of twelve game cases, each one generated rather than modelled: a moulded plastic shell
-carrying a wrap-around printed sleeve, printed from the scans in `assets/`. The row stands in
-3D in front of a wave, and a case brought forward opens a detail view with the game's own
-screen beside it. There are two consoles — GameCube and PlayStation 2, twenty-four sleeves
-between them — and each keeps its place when you leave it.
+A row of game cases, each one generated rather than modelled: a moulded plastic shell
+carrying a wrap-around printed sleeve. A desktop run shows the disc images found in
+`settings.json`, titled by their title id for now and drawn with a blank cover until the
+artwork pipeline lands; the web demo and the APK show a built-in set of twelve a console, each
+printed with its own scan. The row stands in 3D in front of a wave, and a case brought forward
+opens a detail view with the game's own screen beside it. There are two consoles — GameCube and
+PlayStation 2 — and each keeps its place when you leave it.
 
 Keyboard, mouse and gamepad all drive it: on the desktop, in a browser, and on an Android
 handheld, where a controller took a patched winit to work at all — see

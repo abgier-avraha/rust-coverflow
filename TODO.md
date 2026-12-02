@@ -778,6 +778,10 @@ through at least ScreenScraper + IGDB, with correct attribution and fallbacks.
 ## Phase 5 — Core game library
 
 - [ ] **(M)** ROM/ISO scanner: per-platform extensions + folder conventions
+- [ ] **(M)** Compressed-image title ids without a full decompress: follow the
+      container's table — RVZ groups, CISO blocks, CHD hunks — and decode only the
+      chunks the title id lives in (the disc header, or the `SYSTEM.CNF` sectors).
+      `Platform::extensions` and `scanner.rs` carry matching TODO notes
 - [ ] **(M)** ROM identification (hash / dat-file / name heuristics)
 - [ ] **(M)** `Game` domain model + platform enum (PS1, PS2, SNES, MD, GB, …)
 - [ ] **(M)** Platform → **case geometry** mapping (which case model to use)
