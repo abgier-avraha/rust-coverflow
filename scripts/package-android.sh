@@ -54,10 +54,18 @@ name="rust-coverflow"      # the APK's file name, and the Gradle module's label
 package="com.abgieravraha.rustcoverflow"
 activity=".MainActivity"
 example="rust_coverflow"   # the `cdylib` example the library is built from
+# The ABIs the APK carries, and the only place they are listed.
+#
+# One APK can hold several: Gradle packs every `jniLibs/<abi>/` folder it finds, and
+# this project sets no `abiFilters`, so a 64-bit phone and a 32-bit one share one
+# file rather than needing two. A device that is 64-bit only — which is most of them
+# from Android 10 on — ignores the 32-bit library rather than rejecting the APK, so
+# what carrying both costs is size and nothing else.
+#
 # Kept in step with the linker setup below by hand: the list is named rather than
 # derived because it is also the Rust target names, and a wrong one is a build
 # that stops rather than an image that will not install.
-default_abis=(aarch64-linux-android)
+default_abis=(aarch64-linux-android armv7-linux-androideabi)
 release=1
 run=0
 abi=""
@@ -227,6 +235,18 @@ jni_folder() {
     i686-linux-android) echo x86 ;;
     esac
 }
+# The directory under the NDK's own `sysroot/usr/lib` that holds an architecture's
+# libraries. The same name as the clang triple for three of the four; 32-bit ARM is
+# the odd one out, and it is the only one that needed this: its compiler is
+# `armv7a-linux-androideabi26-clang` because that is the ABI variant, and its
+# libraries are filed under the plain `arm-linux-androideabi` because the ABI is a
+# property of the target, not of the directory.
+sysroot_triple() {
+    case "$1" in
+    armv7-linux-androideabi) echo arm-linux-androideabi ;;
+    *) clang_triple "$1" ;;
+    esac
+}
 
 # The API level the NDK's clang wrappers are named after, which is the app's
 # `minSdk` — one of the two copies of it that have to agree, the other being
@@ -279,6 +299,13 @@ cargo "${build_args[@]}"
 #    tools — nothing in `android/` mentions the library's name or where it came
 #    from. Stripped on the way through: debug symbols are most of a Bevy `.so` and
 #    nothing on a phone reads them.
+#
+#    Emptied first, because everything in it is this script's own doing — the folder
+#    is git-ignored — and Gradle packs *every* architecture it finds there. Without
+#    this, a run after any run that built a second ABI carries that ABI too: an APK
+#    meant to be 64-bit only is not, and the one number `--abi` was asked to change
+#    does not change.
+rm -rf "$root/android/app/src/main/jniLibs"
 for target in "${abis[@]}"; do
     folder="$(jni_folder "$target")"
     dest="$root/android/app/src/main/jniLibs/$folder"
@@ -307,9 +334,9 @@ for target in "${abis[@]}"; do
     # library imports, so this is by hand — and it is the kind of gap that shows up
     # only on the device: without it the app builds, installs, launches, and dies in
     # `NativeActivity.onCreate` with `library "libc++_shared.so" not found`.
-    cxx="$ndk/toolchains/llvm/prebuilt/$ndk_host/sysroot/usr/lib/$triple/libc++_shared.so"
+    cxx="$ndk/toolchains/llvm/prebuilt/$ndk_host/sysroot/usr/lib/$(sysroot_triple "$target")/libc++_shared.so"
     if [ ! -f "$cxx" ]; then
-        echo "error: no libc++_shared.so in the NDK's sysroot for $triple" >&2
+        echo "error: no libc++_shared.so in the NDK's sysroot for $(sysroot_triple "$target")" >&2
         exit 1
     fi
     cp "$cxx" "$dest/"
@@ -352,9 +379,20 @@ echo "==> ./gradlew $task"
 # 8. Gradle writes its output under its own module's `build/`, which is not
 #    somewhere to remember, so copy it out to `dist/` under the app's name and
 #    report that — the same place `scripts/package-windows.sh` leaves its zip.
-built="$(find "$root/android/app/build/outputs/apk" -type f -name '*.apk' -printf '%T@ %p\n' \
-    2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-)"
-if [ -z "$built" ]; then
+# The APK this run built, named rather than searched for: `ls -t` over both variants
+# once handed back the *debug* APK after a release build, because a debug build a
+# minute earlier was the newer file. The name is Gradle's default — module `app`,
+# one variant — with a search inside that variant's own folder behind it, in case a
+# future `archivesBaseName` changes it.
+#
+# `ls -t` and not `find -printf`: the latter is GNU's, and on macOS — one of the three
+# machines this script is run from — it fails quietly into an empty string, so every
+# build there ended with "no APK turned up" while the file sat one directory over.
+built="$root/android/app/build/outputs/apk/$profile/app-$profile.apk"
+if [ ! -f "$built" ]; then
+    built="$(ls -t "$root"/android/app/build/outputs/apk/"$profile"/*.apk 2>/dev/null | head -n 1)"
+fi
+if [ -z "$built" ] || [ ! -f "$built" ]; then
     echo "warning: the build finished but no APK turned up under android/app/build/" >&2
     exit 1
 fi
@@ -362,9 +400,38 @@ mkdir -p "$root/dist"
 apk="$root/dist/${name}.apk"
 cp "$built" "$apk"
 
+# What went in, said out loud, and checked.
+#
+# An APK that quietly lacks the architecture a device needs is a failed install with
+# nothing to read on the device's side — `INSTALL_FAILED_NO_MATCHING_ABIS` if you get
+# to see it at all, and nothing at all from a file manager. So the architectures that
+# were asked for are looked for in the finished file, and the build stops if one of
+# them is not there: a build that reports a wrong APK is better than one that reports
+# nothing.
+packed=()
+for target in "${abis[@]}"; do
+    packed+=("$(jni_folder "$target")")
+done
+if command -v unzip >/dev/null 2>&1; then
+    # `unzip -l` read once, and matched with `case`, rather than `unzip | grep -q`:
+    # `-q` closes the pipe as soon as it matches, `unzip` dies of SIGPIPE, and under
+    # `pipefail` that is the build reporting a failed check on an APK that is fine.
+    listing="$(unzip -l "$apk")"
+    for folder in "${packed[@]}"; do
+        case "$listing" in
+        *"lib/$folder/lib${example}.so"*) ;;
+        *)
+            echo "error: $folder is not in $apk, though it was built" >&2
+            exit 1
+            ;;
+        esac
+    done
+fi
+
 echo
-echo "APK:  $apk"
+echo "APK:  $apk  ($profile)"
 echo "size: $(du -h "$apk" | cut -f1)"
+echo "abis: ${packed[*]}"
 
 if [ "$run" -eq 1 ]; then
     # Which adb to talk to the device with. On WSL the Linux `adb` cannot see a

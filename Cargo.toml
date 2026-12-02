@@ -160,11 +160,19 @@ jni = "0.21"
 #   vendor/bevy_winit   carries that up to the app as `AndroidGamepadAxisChanged`,
 #                       which `src/pad.rs` maps onto Bevy's own sticks.
 #
-# Everything else about both crates is untouched, so an upgrade is a re-vendor and
-# the same two edits. The versions are pinned by `bevy 0.15.3`'s own requirements.
+#   vendor/wgpu-hal     fixes two 32-bit Android PowerVR Vulkan driver crashes:
+#                       1. `Queue::submit` now passes `wait_semaphore_values` in
+#                          `VkTimelineSemaphoreSubmitInfo` (omitting it left
+#                          `pWaitSemaphoreValues` NULL, causing a SIGSEGV in `vkQueueSubmit`).
+#                       2. `DeviceShared::set_object_name` is skipped on 32-bit ARM Android
+#                          (`vkSetDebugUtilsObjectNameEXT` corrupts scudo heap on PowerVR).
+#
+# Everything else about these crates is untouched, so an upgrade is a re-vendor and
+# the same edits. The versions are pinned by `bevy 0.15.3`'s own requirements.
 [patch.crates-io]
 winit = { path = "vendor/winit" }
 bevy_winit = { path = "vendor/bevy_winit" }
+wgpu-hal = { path = "vendor/wgpu-hal" }
 
 # Standard Bevy guidance: optimise dependencies even in dev builds, but keep
 # our own code compiling fast. Gives a large runtime FPS improvement.

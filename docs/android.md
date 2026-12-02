@@ -4,17 +4,22 @@
 scripts/package-android.sh                              # -> dist/rust-coverflow.apk
 scripts/package-android.sh --debug                       # debuggable, signed with the debug key
 scripts/package-android.sh --run                         # build, install on the attached device, launch it
-scripts/package-android.sh --abi x86_64-linux-android     # for an emulator image
+scripts/package-android.sh --abi x86_64-linux-android     # just one ABI, e.g. for an emulator image
 ```
 
-It builds one ABI — 64-bit ARM, which is every current phone — because a second target is a
-second copy of Bevy to compile and a second `.so` in the APK. `--abi` swaps the target, and
-the first build is slow whatever it is building: it is all of Bevy, for a target nothing has
-compiled for yet.
+It builds two ABIs — 64-bit ARM and 32-bit ARM — and one APK carries both: Gradle packs every
+`jniLibs/<abi>/` folder it finds and the project sets no `abiFilters`, so a phone of either kind
+installs the same file. A device that is 64-bit only, which is most of them from Android 10 on,
+ignores the 32-bit library rather than rejecting the APK.
+
+What the second ABI costs is size: 58 MB of APK becomes 76 MB, the 32-bit library and its C++
+runtime being 17 MB of that compressed. It is also a second copy of Bevy to compile the first
+time, which is where the `--abi` flag earns its keep on the build side: it builds exactly the
+targets named, so a one-architecture build is still one architecture.
 
 An SDK and an NDK are all that is needed first, with `ANDROID_HOME` pointing at the SDK. The
 script finds them and a JDK new enough for Gradle, points the Rust build at the NDK's
-compiler for the target, and adds the Rust target itself.
+compiler for each target, and adds the Rust targets themselves.
 
 ## Two tools make it
 

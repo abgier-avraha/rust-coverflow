@@ -37,6 +37,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!--
+              The same, for a television. Android TV and Google TV launchers list
+              `LEANBACK_LAUNCHER` and not `LAUNCHER`, so without this the app installs
+              on a set-top box and then cannot be found on it — there is no home screen
+              icon and no `MainActivity` to launch from the app drawer, because a TV has
+              neither. Harmless on a phone, where the category matches nothing.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
         </activity>
     </application>
 
@@ -51,6 +63,14 @@
         android:required="false" />
     <uses-feature
         android:name="android.hardware.touchscreen"
+        android:required="false" />
+    <!--
+      And the same for the television it also runs on: `required="false"` says the
+      app does not need the leanback interface, only that it can use it — see the
+      `LEANBACK_LAUNCHER` filter above for the half of this that a TV actually checks.
+    -->
+    <uses-feature
+        android:name="android.software.leanback"
         android:required="false" />
 
 </manifest>
