@@ -26,6 +26,7 @@ use crate::popup::*;
 use crate::prompts::*;
 use crate::row::*;
 use crate::scene::*;
+use crate::settings::*;
 use crate::theme::*;
 use bevy::input::keyboard::{KeyCode, NativeKeyCode};
 
@@ -105,6 +106,262 @@ fn a_directory_without_art_is_not_mistaken_for_the_root() {
     let bare = scratch_dir("bare");
     assert_eq!(locate_asset_root(None, Some(&bare), None, None), None);
     let _ = std::fs::remove_dir_all(&bare);
+}
+
+#[test]
+fn the_settings_file_is_created_with_the_defaults() {
+    let root = scratch_dir("settings-create");
+    let path = settings_path(Some(&root));
+
+    let settings = load_settings(&path);
+
+    assert_eq!(settings, Settings::default());
+    assert_eq!(path, root.join(SETTINGS_FILE));
+    assert!(path.is_file(), "the settings file was not created");
+
+    // The file someone edits by hand, exactly as it lands: the schema pointer
+    // first, two spaces of indent, and a newline at the end.
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read the new settings file"),
+        "{\n  \"$schema\": \"./settings.schema.json\",\n  \"library\": {\n    \"folders\": [],\n    \"nested\": true\n  }\n}\n"
+    );
+
+    // The folders are unset rather than guessed at, and the search is nested: a
+    // folder is someone's to choose, and a game usually sits a level or two inside it.
+    assert!(settings.library_folders(&path).is_empty());
+    assert!(settings.library.nested);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_settings_file_is_read_as_it_was_edited() {
+    let root = scratch_dir("settings-read");
+    let path = settings_path(Some(&root));
+    // An absolute folder path written into the file as JSON, so that the test does
+    // not depend on where the scratch directory is — or on what absolute means.
+    let games = root.join("games");
+    let folder = serde_json::to_string(games.to_str().expect("a UTF-8 scratch path"))
+        .expect("quote the folder");
+    std::fs::write(
+        &path,
+        format!(
+            r#"{{ "library": {{ "folders": [
+                    {{ "path": {folder}, "platform": "gamecube" }},
+                    {{ "path": "roms", "platform": "ps2" }}
+                ], "nested": false }} }}"#
+        ),
+    )
+    .expect("write settings");
+
+    let settings = load_settings(&path);
+
+    assert_eq!(
+        settings.library.folders,
+        vec![
+            LibraryFolder {
+                path: games.clone(),
+                platform: Platform::GameCube,
+            },
+            LibraryFolder {
+                path: PathBuf::from("roms"),
+                platform: Platform::Ps2,
+            },
+        ]
+    );
+    assert!(!settings.library.nested);
+    assert_eq!(
+        settings.library_folders(&path),
+        vec![
+            LibraryFolder {
+                path: games,
+                platform: Platform::GameCube,
+            },
+            LibraryFolder {
+                path: root.join("roms"),
+                platform: Platform::Ps2,
+            },
+        ]
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_settings_file_missing_a_field_falls_back_to_the_default() {
+    let root = scratch_dir("settings-partial");
+    let path = settings_path(Some(&root));
+
+    // No `nested`, so the search has to come from the default.
+    std::fs::write(&path, r#"{ "library": { "folders": [] } }"#).expect("write settings");
+    assert!(
+        load_settings(&path).library.nested,
+        "the default search is nested"
+    );
+
+    // And an empty file is a whole file of defaults rather than an error.
+    std::fs::write(&path, "{}").expect("write settings");
+    assert_eq!(load_settings(&path), Settings::default());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_settings_file_that_does_not_parse_is_left_alone() {
+    let root = scratch_dir("settings-broken");
+    let path = settings_path(Some(&root));
+    let half_edited = r#"{ "library": { "folders": [ { "path": "#;
+    std::fs::write(&path, half_edited).expect("write settings");
+
+    assert_eq!(load_settings(&path), Settings::default());
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read settings"),
+        half_edited,
+        "a file someone is editing must not be rewritten"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_platform_that_is_not_a_console_is_not_a_setting() {
+    let root = scratch_dir("settings-platform");
+    let path = settings_path(Some(&root));
+
+    // A console the app cannot draw, and a folder that names no console at all:
+    // both are parse errors, so the file is reported and left alone.
+    for text in [
+        r#"{ "library": { "folders": [ { "path": "games", "platform": "snes" } ] } }"#,
+        r#"{ "library": { "folders": [ { "path": "games" } ] } }"#,
+    ] {
+        std::fs::write(&path, text).expect("write settings");
+        assert_eq!(load_settings(&path), Settings::default());
+        assert_eq!(std::fs::read_to_string(&path).expect("read settings"), text);
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn relative_library_folders_are_taken_from_beside_the_settings_file() {
+    let root = scratch_dir("settings-relative");
+    let path = settings_path(Some(&root));
+    // The blank entry is what an editor leaves behind, and is skipped rather than
+    // resolving to the settings file's own folder.
+    std::fs::write(
+        &path,
+        r#"{ "library": { "folders": [
+                { "path": "games", "platform": "gamecube" },
+                { "path": "", "platform": "ps2" },
+                { "path": "roms", "platform": "ps2" }
+            ] } }"#,
+    )
+    .expect("write settings");
+
+    let settings = load_settings(&path);
+
+    assert_eq!(
+        settings.library_folders(&path),
+        vec![
+            LibraryFolder {
+                path: root.join("games"),
+                platform: Platform::GameCube,
+            },
+            LibraryFolder {
+                path: root.join("roms"),
+                platform: Platform::Ps2,
+            },
+        ]
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_default_settings_are_written_pretty_printed() {
+    let json = Settings::default().to_json().expect("serialise settings");
+
+    assert!(json.contains("\"library\""), "no library in {json}");
+    assert!(
+        json.contains("\"$schema\": \"./settings.schema.json\""),
+        "no schema pointer in {json}"
+    );
+    assert!(json.contains("\"folders\": []"), "no folders in {json}");
+    assert!(
+        json.contains("\"nested\": true"),
+        "no nested search in {json}"
+    );
+    assert!(json.ends_with('\n'), "the file does not end on a newline");
+    assert_eq!(
+        serde_json::from_str::<Settings>(&json).expect("parse what was written"),
+        Settings::default()
+    );
+}
+
+#[test]
+fn the_settings_schema_lists_every_platform() {
+    let schema = settings_schema();
+    let entry = &schema["properties"]["library"]["properties"]["folders"]["items"];
+
+    let literals: Vec<&str> = entry["properties"]["platform"]["enum"]
+        .as_array()
+        .expect("an enum of platforms")
+        .iter()
+        .map(|literal| literal.as_str().expect("a platform literal"))
+        .collect();
+    assert_eq!(
+        literals,
+        Platform::ALL
+            .iter()
+            .map(|platform| platform.slug())
+            .collect::<Vec<_>>()
+    );
+
+    // Every literal in the schema is one the settings accept, and every platform the
+    // settings accept is a literal in the schema.
+    for literal in &literals {
+        assert!(
+            serde_json::from_value::<Platform>(serde_json::Value::from(*literal)).is_ok(),
+            "{literal} is in the schema but is not a Platform"
+        );
+    }
+    for platform in Platform::ALL {
+        assert!(
+            literals.contains(&platform.slug()),
+            "{} is a Platform but is not in the schema",
+            platform.slug()
+        );
+    }
+
+    // A folder entry carries both of its fields, and nothing else.
+    assert_eq!(
+        entry["required"],
+        serde_json::json!(["path", "platform"]),
+        "a folder entry must carry a path and a platform"
+    );
+    assert_eq!(entry["additionalProperties"], serde_json::json!(false));
+}
+
+#[test]
+fn the_settings_schema_is_written_beside_the_settings_file() {
+    let root = scratch_dir("settings-schema");
+    let settings_file = settings_path(Some(&root));
+
+    write_settings_schema(&settings_file);
+
+    let schema_file = root.join(SETTINGS_SCHEMA_FILE);
+    let text = std::fs::read_to_string(&schema_file).expect("the schema was not written");
+    let written: serde_json::Value = serde_json::from_str(&text).expect("the schema is JSON");
+    assert_eq!(written, settings_schema());
+
+    // And a second start leaves it alone rather than rewriting it.
+    write_settings_schema(&settings_file);
+    assert_eq!(
+        std::fs::read_to_string(&schema_file).expect("read the schema"),
+        text
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -873,6 +1130,35 @@ fn every_console_answers_to_its_slug() {
         Args::parse(["--console".to_string(), "ps2".to_string()]).console,
         Some("ps2".to_string())
     );
+}
+
+/// Every platform names a console, and every console has a platform: the literals in
+/// `settings.json` are the slugs, so a console cannot be added without one.
+#[test]
+fn every_platform_names_a_console() {
+    assert_eq!(Platform::ALL.len(), CONSOLES.len());
+
+    for (platform, console) in Platform::ALL.iter().zip(CONSOLES.iter()) {
+        assert_eq!(
+            platform.slug(),
+            console.slug,
+            "{}'s platform should be its slug",
+            console.name
+        );
+        assert_eq!(
+            serde_json::to_value(platform).expect("serialise a platform"),
+            serde_json::json!(console.slug),
+            "{} should be written as its slug",
+            console.name
+        );
+        assert_eq!(
+            serde_json::from_value::<Platform>(serde_json::json!(console.slug))
+                .expect("parse a slug"),
+            *platform,
+            "{}'s slug should read back as its platform",
+            console.name
+        );
+    }
 }
 
 #[test]

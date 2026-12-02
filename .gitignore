@@ -16,6 +16,12 @@
 # Bevy asset import cache
 /imported_assets/
 
+# The settings file the app creates beside `assets/` on first run, and the schema it
+# writes beside that. Both are per-user — the library folders someone chooses are not
+# the repository's to commit — and the schema is generated from the consoles.
+/settings.json
+/settings.schema.json
+
 # OS / editor noise
 .DS_Store
 Thumbs.db

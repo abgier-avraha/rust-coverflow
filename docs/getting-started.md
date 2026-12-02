@@ -45,6 +45,48 @@ At startup the app finds `assets/` by probing, in order: `--assets <dir>`, the e
 own directory, its ancestors up to five levels, `CARGO_MANIFEST_DIR` and the working
 directory. The first that holds the first game's sleeve wins, and the one chosen is logged.
 
+## Settings
+
+Beside that root sits `settings.json` — the repository root in a development checkout, and
+the folder the executable was unpacked into when packaged. If it is not there the app
+creates it with the defaults; if it is there it is read exactly as written. A file that
+does not parse is reported and left alone, so an edit in progress is never overwritten, and
+the app runs on the defaults for that start.
+
+```json
+{
+  "$schema": "./settings.schema.json",
+  "library": {
+    "folders": [
+      {
+        "path": "H:/Roms/GameCube",
+        "platform": "gamecube"
+      },
+      {
+        "path": "H:/Roms/PS2",
+        "platform": "ps2"
+      }
+    ],
+    "nested": true
+  }
+}
+```
+
+`library.folders` lists the folders the games live in, each an object with the folder's
+`path` and the `platform` its games are for — one of the console slugs in `src/library.rs`,
+`gamecube` or `ps2`. Any number can be listed, and they are scanned in the order they are
+written. A relative path is taken from beside `settings.json` rather than from wherever the
+app was started, so `"games"` means the folder next to the settings file; an entry with an
+empty path is skipped. `library.nested` says whether the folders inside each of them are
+searched as well, and defaults to `true`. A field left out falls back to its default.
+
+The app also writes `settings.schema.json` beside the settings file and points the file at it
+with `$schema`. An editor checks a hand edit as it is made and offers the platforms as
+completions, and the schema's `platform` enum is built from the consoles themselves, so it can
+only name a console the app knows how to draw.
+
+Nothing scans the folders yet: the row still comes from the list in `src/library.rs`.
+
 ## The toolchain
 
 The toolchain is pinned to `1.100.0` in `rust-toolchain.toml` — project-scoped, so it does

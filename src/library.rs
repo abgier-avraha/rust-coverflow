@@ -6,6 +6,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
 
@@ -330,6 +331,37 @@ pub(crate) const CONSOLES: [Console; 2] = [
         games: &PS2_GAMES,
     },
 ];
+
+/// The console a folder of games is for.
+///
+/// The literals are the console slugs — `gamecube`, `ps2` — so a platform in
+/// `settings.json` is one of a fixed set rather than a free string that can be
+/// misspelled, and the schema written beside that file lists the same set. A test
+/// holds this list and [`CONSOLES`] together: a console added there needs a variant
+/// here, and nothing silently accepts a console the app cannot draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Platform {
+    GameCube,
+    Ps2,
+}
+
+/// The two helpers below are read from `settings.json` and the schema beside it,
+/// neither of which the web or Android builds has — they run on the defaults — so
+/// they are left out of those builds rather than warned about as unused.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+impl Platform {
+    /// Every platform, in the order [`CONSOLES`] lists them.
+    pub(crate) const ALL: [Platform; CONSOLES.len()] = [Platform::GameCube, Platform::Ps2];
+
+    /// The literal this platform is written as: the console's slug.
+    pub(crate) fn slug(self) -> &'static str {
+        match self {
+            Platform::GameCube => "gamecube",
+            Platform::Ps2 => "ps2",
+        }
+    }
+}
 
 /// Which console the row is showing.
 ///

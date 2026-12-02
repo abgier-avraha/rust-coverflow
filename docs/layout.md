@@ -19,6 +19,7 @@
 | `popup.rs` | The tuning panels, and the config they add up to |
 | `debug.rs` | The measurements overlay and the capture flag |
 | `cli.rs` | The command line, and finding the assets beside the binary |
+| `settings.rs` | The settings file and its schema: the library folders, their platforms, and how far down they are searched |
 | `theme.rs` | Every number that decides how the interface looks |
 | `tests.rs` | The tests for the whole crate |
 

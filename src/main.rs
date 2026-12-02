@@ -26,6 +26,7 @@ mod popup;
 mod prompts;
 mod row;
 mod scene;
+mod settings;
 mod theme;
 
 #[cfg(test)]
@@ -50,6 +51,7 @@ use crate::popup::*;
 use crate::prompts::*;
 use crate::row::*;
 use crate::scene::*;
+use crate::settings::*;
 
 /// The scale the interface is laid out at on Android, over what the panel reports.
 ///
@@ -120,6 +122,20 @@ pub(crate) fn main() {
     if let Some(root) = &asset_root {
         std::env::set_var("BEVY_ASSET_ROOT", root);
     }
+
+    // The settings file: which folders the games are in, and whether the folders
+    // inside them are searched too. It lives beside `assets/`, which is where the app
+    // was started from in a development checkout and where it was unpacked in a
+    // packaged build, and it is created with the defaults if it is not there. Desktop
+    // only — a browser has no directory to keep one in, and on Android the system
+    // starts the app with no working directory of its own — so those two run on the
+    // defaults. See `settings.rs`.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    let settings_file = settings_path(asset_root.as_deref());
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    let settings = load_settings(&settings_file);
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    let settings = Settings::default();
 
     let mut app = App::new();
 
@@ -226,6 +242,9 @@ pub(crate) fn main() {
     // single slow frame that makes an animation look skippy.
     .init_resource::<WorstFrame>()
     .insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref())))
+    // The library's folders and how far down each is searched, from `settings.json`.
+    // Cloned rather than moved so the report below can still say what it read.
+    .insert_resource(settings.clone())
     .add_systems(
         Startup,
         (setup, spawn_backdrop, spawn_popups, spawn_detail_panel),
@@ -341,6 +360,18 @@ pub(crate) fn main() {
     // warning about not having found one would be both wrong and alarming. See `cli.rs`.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     report_asset_root(asset_root.as_deref());
+
+    // Where the settings came from, and what they say: with the library folders
+    // typed in by hand, a file that was edited into something unreadable has to say
+    // so rather than leave the app quietly carrying on with the defaults.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    report_settings(&settings, &settings_file);
+
+    // The schema beside them, which the file points at with `$schema`: a hand edit is
+    // checked as it is made, and the platforms are offered as completions rather than
+    // guessed at. See `settings::settings_schema`.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    write_settings_schema(&settings_file);
 
     // `--capture [seconds]` saves a frame and prints the frame rate once a
     // second, so a build can be checked without a human at the keyboard.

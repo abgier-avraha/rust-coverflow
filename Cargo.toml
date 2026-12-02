@@ -16,6 +16,13 @@ license = "MIT OR Apache-2.0"
 # as well, and says so in its own error message — that half is in `.cargo/config.toml`.
 getrandom = { version = "0.3", features = ["wasm_js"] }
 
+# The settings file is JSON, and these two are what read and write it. Both are
+# already in Bevy's own dependency graph at the versions Cargo resolves, so
+# declaring them adds nothing to the build; `derive` is for the settings struct
+# rather than for picking a file apart as a `Value`.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 # Bevy 0.15.3: a stable, well-documented Bevy release (MSRV 1.82). The toolchain
 # is pinned in rust-toolchain.toml.
 #
