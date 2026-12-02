@@ -37,6 +37,19 @@ pub(crate) struct HudInk(pub(crate) Color);
 #[derive(Component)]
 pub(crate) struct HudScrim;
 
+/// The box the action row sits in — see [`ACTION_BOX_INK`].
+///
+/// It carries its own two colours for the same reason [`HudScrim`] carries none and
+/// `detail::DetailPlate` carries two: whatever fades them has to fade from the value the
+/// theme chose rather than from a colour invented at the point of fading. The box is ground
+/// for the row rather than part of what the row says, so it fades on the detail view and
+/// not on a press or a console switch.
+#[derive(Component)]
+pub(crate) struct ActionRowBox {
+    pub(crate) fill: Srgba,
+    pub(crate) edge: Srgba,
+}
+
 /// How far the title card has faded in since the selection last changed: 0 the
 /// frame after a change, 1 once it has settled.
 ///
@@ -467,6 +480,7 @@ pub(crate) fn fade_hud(
     mut fade: ResMut<HudFade>,
     mut texts: Query<(&HudInk, &mut TextColor), With<HudPart>>,
     mut scrims: Query<&mut ImageNode, With<HudScrim>>,
+    mut boxes: Query<(&ActionRowBox, &mut BackgroundColor, &mut BorderColor)>,
 ) {
     // While a row is on its way out the card stays hidden. It would otherwise fade
     // in over a row that has already gone, and the point of the switch's two phases
@@ -494,5 +508,14 @@ pub(crate) fn fade_hud(
     let visible = 1.0 - detail.along();
     for mut image in &mut scrims {
         image.color = Color::srgba(1.0, 1.0, 1.0, SCRIM_ALPHA * visible);
+    }
+
+    // The row's box goes the same way, and for the same reason: it is the ground the
+    // actions sit on rather than anything they say. Each colour keeps its own alpha and is
+    // scaled by the fade — an opaque fill set to `visible` would come back at full strength
+    // the moment the detail view closed, and its semi-transparency is most of what it is.
+    for (style, mut fill, mut edge) in &mut boxes {
+        fill.0 = style.fill.with_alpha(style.fill.alpha * visible).into();
+        edge.0 = style.edge.with_alpha(style.edge.alpha * visible).into();
     }
 }

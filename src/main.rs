@@ -294,7 +294,7 @@ pub(crate) fn main() {
                 // prompts: one chain per picture, built the frame after it loads. Bevy
                 // builds none, and a 128 px prompt drawn at 36 is 3.6:1 of minification
                 // for a linear sampler to resample out of a 2x2 neighbourhood.
-                prompt_mipmaps,
+                prompt_textures,
                 // Last of the row, because a device change replaces the prompts' pictures
                 // and this is what decides how much of them shows.
                 fade_action_trim,

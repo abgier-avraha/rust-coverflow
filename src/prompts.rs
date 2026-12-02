@@ -18,7 +18,8 @@ use bevy::input::gamepad::{
 };
 use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseWheel};
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureFormat;
+use bevy::render::render_resource::{Extent3d, TextureFormat};
+use bevy::window::PrimaryWindow;
 
 use crate::detail::*;
 use crate::hud::*;
@@ -261,8 +262,11 @@ pub(crate) fn prompt_image(asset_server: &AssetServer, path: String) -> Handle<I
 
 /// The pictures a prompt can be wearing: the row's four, the Play button's, and the two
 /// beside the platform badge. Two of them can be the same file — the row's Space cap is the
-/// Play button's too — and a picture's chain is built once however many prompts point at
+/// Play button's too — and a picture is cut and chained once however many prompts point at
 /// it, because there is one asset behind the handle.
+///
+/// A pair rather than the picture alone: the size a prompt is *drawn* at is its node's, and
+/// that is what decides the resolution the picture wants.
 ///
 /// A type of its own rather than spelled out where it is used, where three `With` filters
 /// inside an `Or` are long enough that clippy reads the parameter as a type nobody can
@@ -270,34 +274,46 @@ pub(crate) fn prompt_image(asset_server: &AssetServer, path: String) -> Handle<I
 type PromptImage<'w, 's> = Query<
     'w,
     's,
-    &'static ImageNode,
+    (&'static ImageNode, &'static Node),
     Or<(With<ActionPrompt>, With<PlayPrompt>, With<PlatformPrompt>)>,
 >;
 
-/// Build each prompt's mip chain, once its picture has loaded.
+/// Give each prompt the resolution it is drawn at, then a mip chain below that.
 ///
-/// Bevy 0.15 loads an image at one mip level and builds no chain for it —
-/// `ImageLoaderSettings` has nothing to ask for one with — and this app's answer everywhere
-/// else has been to ship art at the size it is drawn. See `library::load_art`, whose doc
-/// says as much about the badges. A prompt cannot be shipped that way: the set is cut at
-/// 128 px squares and drawn at [`PROMPT_SIZE`], 36, with the keyboard's Space cap at 54.
-/// That is 3.6:1 of minification, and a linear sampler resamples that from a 2x2
-/// neighbourhood and no more. Measured in a capture of the row: a keycap's edge went from
-/// black to its full white inside a single pixel, and its legend — a couple of pixels of
-/// type in the source — came out as a ragged mixture of greys.
+/// Two steps, because a prompt has three sizes to answer for: the set is cut at
+/// [`PROMPT_SOURCE_SIZE`], the interface draws one at `PROMPT_SIZE` — 36, or 54 for the
+/// keyboard's Space cap — and a window at 200% puts twice as many pixels under it again.
 ///
-/// So the chain is built here: half the size at a time down to 1 px, each texel the average
-/// of four from the level above. Premultiplied, because the keycaps are drawn on
-/// transparent *black* — 6327 of `T_F_Key_White.png`'s 16384 pixels are (0, 0, 0, 0) — and
-/// an average that ignored alpha would pull a dark rim out of every edge of a white cap.
-/// Averaged in linear light, because averaging sRGB-encoded numbers darkens everything
-/// between the colours being averaged.
+/// The first step is the one that makes them sharp. Bevy 0.15 loads an image at one mip
+/// level and builds no chain for it — `ImageLoaderSettings` has nothing to ask for one with
+/// — and the chain the second step builds cannot help at the size they are drawn: levels are
+/// whole halvings, 36 is not one of them, and the sampler's answer to a size between two
+/// levels is to blend the pair. [`downscale_to`] cuts the picture to the number of physical
+/// pixels it will cover instead, which leaves a 1:1 mapping and nothing to resample; the doc
+/// there has the whole argument.
 ///
-/// `smooth_sampler` already asks for `mipmap_filter: Linear`, so once the levels exist the
-/// GPU blends between them as the picture shrinks — 36 px of prompt falls between the 64
-/// and the 32 — which is where the smoothing comes from.
-pub(crate) fn prompt_mipmaps(mut images: ResMut<Assets<Image>>, prompts: PromptImage) {
-    for prompt in &prompts {
+/// The second step is for anything smaller than that cut: a prompt drawn at half its size
+/// lands on a real level instead of being point-sampled from the full picture. Half the size
+/// at a time down to 1 px, each texel the average of four from the level above, premultiplied
+/// and in linear light, for the reasons [`add_mip_chain`] gives.
+pub(crate) fn prompt_textures(
+    mut images: ResMut<Assets<Image>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    prompts: PromptImage,
+) {
+    let Ok(window) = windows.get_single() else {
+        return;
+    };
+    // Physical pixels, which is what the picture has to have: a `Node` is in logical ones,
+    // and a window at 150% puts half again as many pixels under the same 36.
+    let scale = window.scale_factor();
+
+    for (prompt, node) in &prompts {
+        let Val::Px(width) = node.width else {
+            continue;
+        };
+        let wanted = (width * scale).round().max(1.0) as u32;
+
         // Read first, and only ask for `&mut` when there is something to write:
         // `Assets::get_mut` queues a `Modified` event whether or not anything is written
         // through it, and a modified image is re-extracted and re-uploaded to the GPU. With
@@ -307,13 +323,24 @@ pub(crate) fn prompt_mipmaps(mut images: ResMut<Assets<Image>>, prompts: PromptI
             // Not loaded yet. The next frame will have it.
             continue;
         };
+        let size = image.texture_descriptor.size.width;
+        // A cut happens once, and only downwards: the picture arrives at one size, so
+        // "still the size the set ships at" is the whole test. A file drawn at two different
+        // sizes would be cut for the first of them and left at it afterwards rather than
+        // rewritten every frame.
+        let cut = size == PROMPT_SOURCE_SIZE && wanted < size;
         // One level deep means the chain has not been built. That is the whole of the
         // bookkeeping, and it is what makes this run once per picture.
-        if image.texture_descriptor.mip_level_count > 1 {
+        if !cut && image.texture_descriptor.mip_level_count > 1 {
             continue;
         }
         if let Some(mut image) = images.get_mut(&prompt.image) {
-            add_mip_chain(&mut image);
+            if cut {
+                downscale_to(&mut image, wanted);
+            }
+            if image.texture_descriptor.mip_level_count == 1 {
+                add_mip_chain(&mut image);
+            }
         }
     }
 }
@@ -404,6 +431,159 @@ pub(crate) fn to_srgb(linear: f32) -> u8 {
         1.055 * linear.powf(1.0 / 2.4) - 0.055
     };
     (encoded * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// The size the prompt set is cut at, in pixels — every file in `textures/input` is this
+/// square, whatever the button it draws.
+pub(crate) const PROMPT_SOURCE_SIZE: u32 = 128;
+
+/// Cut a picture down to the size it is drawn at, so that the GPU has nothing to resample.
+///
+/// This is the difference between a prompt that is soft and one that is crisp, and it is
+/// worth saying why a mip chain cannot do it. The set ships at [`PROMPT_SOURCE_SIZE`] and
+/// the interface draws a prompt at `PROMPT_SIZE`, 36 — 3.6:1. A chain only ever offers whole
+/// halvings, so no level *is* 36: the sampler answers by blending the 64 level with the 32
+/// and magnifying what comes out, which is a deliberate blur. Sharpness is not a filter, it
+/// is a *coincidence of grids* — one texel landing under one pixel — and 3.6 is not a
+/// coincidence.
+///
+/// So the picture is cut down here instead: a Lanczos-3 window over the whole source, in
+/// premultiplied linear light, once per picture as it loads. Every texel of what is left is
+/// then under exactly one pixel of the interface, and the sampler has a 1:1 mapping, which
+/// is to say nothing to do. It is the same answer `library` gives for the badges — ship art
+/// at the size it is drawn — reached at load time, because this set is 1580 files and 36 is
+/// not the only size one of them is drawn at.
+///
+/// Reductions only, RGBA8 only, and a no-op at the size it is already: a window at 200% draws
+/// a prompt at 72, which is below 128 and gets its own cut, where one at 400% wants 144 and
+/// is left the whole 128 to magnify. `&mut Image` in and out, so a test can drive it with a
+/// picture small enough to check by hand — see
+/// `cutting_a_picture_down_keeps_its_colour_and_its_coverage`.
+pub(crate) fn downscale_to(image: &mut Image, size: u32) {
+    const CHANNELS: usize = 4;
+    // Lanczos-3: three lobes either side of the centre, which is where a downscale stops
+    // being worth the taps it costs.
+    const SUPPORT: f32 = 3.0;
+
+    if !matches!(
+        image.texture_descriptor.format,
+        TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb
+    ) {
+        return;
+    }
+
+    let Extent3d { width, height, .. } = image.texture_descriptor.size;
+    let (source, target) = (width as usize, size as usize);
+    // Square only, which is what the set is: anything else would need a size per axis, and
+    // nothing here draws one.
+    if width != height || target == 0 || target >= source {
+        return;
+    }
+
+    // Where each output texel reaches back to, and how much of each source texel it takes.
+    // One table for both passes, the picture being square. The kernel is stretched by the
+    // ratio, which is what makes this a filter rather than a point sample: at 3.6:1 an
+    // output texel reaches over eleven source texels instead of four.
+    let ratio = source as f32 / target as f32;
+    let mut taps: Vec<Vec<(usize, f32)>> = Vec::with_capacity(target);
+    for index in 0..target {
+        let centre = (index as f32 + 0.5) * ratio;
+        let reach = SUPPORT * ratio.max(1.0);
+        let first = (centre - reach).floor().max(0.0) as usize;
+        let last = ((centre + reach).ceil() as usize).min(source);
+        let mut weights: Vec<(usize, f32)> = (first..last)
+            .map(|texel| {
+                let distance = (texel as f32 + 0.5 - centre) / ratio.max(1.0);
+                (texel, lanczos(distance, SUPPORT))
+            })
+            .collect();
+        // Normalised, so the reduction never changes overall brightness — the sum of a
+        // windowed kernel's weights is not 1, and not the same for every output texel
+        // either, which is what would show as ripples across a flat field.
+        let total: f32 = weights.iter().map(|(_, weight)| weight).sum();
+        for (_, weight) in &mut weights {
+            *weight /= total;
+        }
+        taps.push(weights);
+    }
+
+    // Premultiplied and in linear light, which is the only way averaging is averaging: an
+    // average of sRGB numbers darkens everything between the colours being averaged, and one
+    // that ignored alpha pulls a dark rim out of the edge of a white cap.
+    let mut premultiplied = vec![0.0f32; source * source * CHANNELS];
+    for texel in 0..source * source {
+        let at = texel * CHANNELS;
+        let alpha = image.data[at + 3] as f32 / 255.0;
+        for channel in 0..3 {
+            premultiplied[at + channel] = to_linear(image.data[at + channel]) * alpha;
+        }
+        premultiplied[at + 3] = alpha;
+    }
+
+    // Horizontally, into a source-tall scratch: every row reduced to `target` texels.
+    let mut wide = vec![0.0f32; target * source * CHANNELS];
+    for y in 0..source {
+        for (x, weights) in taps.iter().enumerate() {
+            let out = (y * target + x) * CHANNELS;
+            for (texel, weight) in weights {
+                let at = (y * source + texel) * CHANNELS;
+                for channel in 0..CHANNELS {
+                    wide[out + channel] += premultiplied[at + channel] * weight;
+                }
+            }
+        }
+    }
+
+    // Vertically, into the picture: every column reduced to `target` rows.
+    let mut data = Vec::with_capacity(target * target * CHANNELS);
+    for weights in &taps {
+        for x in 0..target {
+            let mut texel = [0.0f32; CHANNELS];
+            for (y, weight) in weights {
+                let at = (y * target + x) * CHANNELS;
+                for channel in 0..CHANNELS {
+                    texel[channel] += wide[at + channel] * weight;
+                }
+            }
+            // Back out of the premultiplication, so the picture is stored the way every
+            // other picture here is. No coverage leaves no colour to divide by.
+            let coverage = texel[3];
+            for channel in 0..3 {
+                let linear = if coverage > 0.0 {
+                    texel[channel] / coverage
+                } else {
+                    0.0
+                };
+                data.push(to_srgb(linear));
+            }
+            data.push((coverage * 255.0).round().clamp(0.0, 255.0) as u8);
+        }
+    }
+
+    image.data = data;
+    image.texture_descriptor.size = Extent3d {
+        width: size,
+        height: size,
+        depth_or_array_layers: 1,
+    };
+    image.texture_descriptor.mip_level_count = 1;
+}
+
+/// A Lanczos window: `sinc x` times `sinc x/a`, and nothing past `a`.
+///
+/// The reason to reach for it rather than a box average is in the negative lobes — a texel
+/// just inside a hard edge is weighted *against* the far side of it, which is what keeps a
+/// keycap's outline an outline after a 3.6:1 reduction instead of a grey ramp several pixels
+/// wide. The lobes are also why it is only ever used to shrink: magnified, they ring.
+pub(crate) fn lanczos(distance: f32, support: f32) -> f32 {
+    if distance == 0.0 {
+        return 1.0;
+    }
+    if distance.abs() >= support {
+        return 0.0;
+    }
+    let x = std::f32::consts::PI * distance;
+    support * x.sin() * (x / support).sin() / (x * x)
 }
 
 /// Where the prompt for the input that *confirms* a selection lives.

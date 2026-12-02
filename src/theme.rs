@@ -253,10 +253,12 @@ pub(crate) const ICON_OUTLINE_PX: f32 = 2.0;
 ///
 /// The prompts ship as 128 px squares. It was 32 — a 4:1 downscale, which is a clean one —
 /// and it is 36, because beside `LABEL_SIZE` words the caps came out smaller than the text
-/// they sit next to. 128/36 is 3.6:1, which is *not* a clean one, so prompts are loaded
-/// through `prompt_image` rather than simply through the asset server: Bevy's default
-/// sampler is nearest, and nearest on a fractional ratio drops the odd hairline out of a
-/// cap's outline.
+/// they sit next to. 128/36 is 3.6:1, which is *not* a clean one, and that is the whole of
+/// why prompts are resampled on the way in rather than simply loaded: 3.6 is not a mip
+/// level, so a sampler can only blend the levels either side of it, and the caps came out
+/// soft however that blend was built. `prompts::downscale_to` cuts each picture to the size
+/// this constant asks for instead — a logical size, so a window at 200% gets 72 — which puts
+/// one texel under one pixel and needs no filtering at all.
 pub(crate) const PROMPT_SIZE: f32 = 36.0;
 
 /// Folder under `assets/` holding one directory per game's sleeve.
@@ -460,16 +462,37 @@ pub(crate) const HUD_SCRIM_HEIGHT: f32 = 440.0;
 
 /// An action's label and icon at rest.
 ///
-/// There is no fill behind them any more: concept-art/1.png draws the actions as
-/// bare icon-and-label pairs sitting on the scrim, and a filled rounded action around
-/// each one read as a button floating over the artwork rather than as part of the
-/// interface.
+/// There is no fill behind an *individual* action: concept-art/1.png draws the actions as
+/// bare icon-and-label pairs, and a filled rounded box round each one read as four buttons
+/// floating over the artwork rather than as part of the interface. The row as a whole sits
+/// in one box now — see [`ACTION_BOX_INK`] — which is a different thing: a tray the four of
+/// them share, rather than a button under each.
 pub(crate) const ITEM_INK: Srgba = Srgba::new(0.86, 0.90, 0.99, 1.0);
 /// The same, while the pointer, a key or a pad is on it.
 pub(crate) const ITEM_INK_STRONG: Srgba = Srgba::new(0.97, 0.98, 1.0, 1.0);
 /// The rule under an item with the focus, which is the only cue a player with a
 /// pad and no pointer gets.
 pub(crate) const ITEM_RING: Srgba = Srgba::new(0.60, 0.76, 1.0, 0.95);
+
+/// The box the four actions share: one rounded rectangle behind the whole row.
+///
+/// Behind each action a box is four buttons; behind all four it is a tray, and the row
+/// still reads as a run of words with one thing around the lot. The fill is the detail
+/// panel's glass at a lighter weight — dark enough to hold the words off the reflection
+/// underneath, transparent enough that the artwork still shows through, which is what makes
+/// it a box drawn over the scene rather than a bar cut out of it. The edge is the same pale
+/// blue hairline: thin enough at 720 that it reads as a lit rim rather than as a border, and
+/// drawn inside the box's own width rather than added to it.
+///
+/// The padding is the air between the first prompt and the corner, and it is what the box
+/// is *for* beyond the edge — without it the row would be flush against a line drawn round
+/// it, which looks like a clipping rather than a container.
+pub(crate) const ACTION_BOX_RADIUS: f32 = 100.0;
+pub(crate) const ACTION_BOX_PAD_X: f32 = 30.0;
+pub(crate) const ACTION_BOX_PAD_Y: f32 = 8.0;
+pub(crate) const ACTION_BOX_EDGE_PX: f32 = 1.0;
+pub(crate) const ACTION_BOX_INK: Srgba = Srgba::new(0.008, 0.022, 0.070, 0.95);
+pub(crate) const ACTION_BOX_EDGE: Srgba = Srgba::new(0.50, 0.42, 0.95, 0.60);
 
 /// How far the pointer may travel between pressing and releasing and still count as a
 /// click, in pixels.

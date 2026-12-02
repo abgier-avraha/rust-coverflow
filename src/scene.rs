@@ -905,10 +905,16 @@ pub(crate) fn setup(
             );
 
             // The action row: four items, evenly spaced, with nothing drawn between
-            // them. No fill and no rounded box — concept-art/1.png draws the actions
-            // as bare label pairs on the scrim, and a pill around each one read as
-            // four buttons floating over the artwork — and the hairline rules that
-            // divided the items are gone the same way.
+            // them, sitting together in one rounded box.
+            //
+            // The box is round the *row* and not round each action. That distinction is
+            // the whole of it: concept-art/1.png draws the actions as bare label pairs on
+            // the scrim, a pill round each one read as four buttons floating over the
+            // artwork, and a box behind all four is a tray rather than four buttons —
+            // the row still reads as one run of words with one thing around it. Its fill,
+            // its hairline and its corner radius are [`ACTION_BOX_INK`] and its
+            // neighbours in `theme`, and `fade_hud` takes it away with the rest of the
+            // interface when the detail view opens.
             //
             // An item is exactly as wide as what is inside it: a prompt, a gap, the
             // icon and its air if the action has one, a gap, and the label. No fixed
@@ -966,13 +972,28 @@ pub(crate) fn setup(
             // pixel the words' bearing is.
             const ICON_RIGHT_GAP: f32 = 2.5;
             panel
-                .spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(ITEM_GAP),
-                    margin: UiRect::top(Val::Px(22.0)),
-                    ..default()
-                })
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(ITEM_GAP),
+                        margin: UiRect::top(Val::Px(22.0)),
+                        // The air inside the box: between the first prompt and the corner,
+                        // and between the tallest ink and the top and bottom edges.
+                        padding: UiRect::axes(Val::Px(ACTION_BOX_PAD_X), Val::Px(ACTION_BOX_PAD_Y)),
+                        border: UiRect::all(Val::Px(ACTION_BOX_EDGE_PX)),
+                        ..default()
+                    },
+                    BackgroundColor(ACTION_BOX_INK.into()),
+                    BorderColor(ACTION_BOX_EDGE.into()),
+                    BorderRadius::all(Val::Px(ACTION_BOX_RADIUS)),
+                    // So the box can be taken away with the rest of the interface when the
+                    // detail view opens — see `fade_hud`.
+                    ActionRowBox {
+                        fill: ACTION_BOX_INK,
+                        edge: ACTION_BOX_EDGE,
+                    },
+                ))
                 .with_children(|row| {
                     for (index, (icon, label)) in ACTIONS.iter().enumerate() {
                         let look = item_look(false, false, false);

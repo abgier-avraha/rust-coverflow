@@ -890,6 +890,39 @@ fn the_hotkeys_are_the_ones_the_prompts_advertise() {
 }
 
 #[test]
+fn the_action_row_sits_in_a_box_of_dark_glass() {
+    // Three words do all the work in the look — dark, semi-transparent, hairline — and each
+    // of them fails in a way that still draws: an opaque fill stops being glass and becomes
+    // a bar across the artwork, a fill lighter than the words puts them on a pale ground,
+    // and an edge that thickens stops reading as a rim and starts reading as a border. The
+    // geometry (radius, padding) is left alone here: it is visible at a glance and tuned by
+    // eye, where these three are tuned by accident.
+    let luma = |colour: Srgba| 0.2126 * colour.red + 0.7152 * colour.green + 0.0722 * colour.blue;
+    let glass = |colour: Srgba| colour.alpha > 0.0 && colour.alpha < 1.0;
+    let hairline = |px: f32| (0.0..=1.0).contains(&px);
+
+    assert!(
+        luma(ACTION_BOX_INK) < luma(ITEM_INK),
+        "the box's fill is lighter than the words it holds"
+    );
+    for (name, colour) in [("fill", ACTION_BOX_INK), ("edge", ACTION_BOX_EDGE)] {
+        assert!(
+            glass(colour),
+            "the box's {name} is not semi-transparent, so the artwork behind it cannot show"
+        );
+    }
+
+    assert!(
+        hairline(ACTION_BOX_EDGE_PX),
+        "the box's edge is not a hairline"
+    );
+    assert!(
+        luma(ACTION_BOX_EDGE) > luma(ACTION_BOX_INK),
+        "the box's edge does not read against its own fill"
+    );
+}
+
+#[test]
 fn every_icon_fills_about_the_same_area_and_keeps_its_corners_clear() {
     // Four icons drawn from four different bits of maths, so nothing but a
     // test will notice if one of them comes out as a blob or disappears.
@@ -2209,6 +2242,79 @@ fn prompt_mipmaps_halve_and_keep_their_colour() {
     // Averaged unpremultiplied this texel would be mid grey at 128 alpha.
     assert_eq!(&image.data[16..19], &[255, 255, 255]);
     assert_eq!(image.data[19], 128);
+}
+
+/// Cutting a picture down to the size it is drawn keeps its colour and its coverage.
+///
+/// This is the step that makes a prompt sharp — see `downscale_to` — and every way it can go
+/// wrong is quiet. An unnormalised kernel ripples a flat field, one applied to sRGB-encoded
+/// numbers shifts the hue, and one that averaged alpha with colour pulls a grey rim round a
+/// white keycap on a transparent ground. A prompt is 128 px of keycap art cut to 36, so all
+/// three would show on every button in the row.
+#[test]
+fn cutting_a_picture_down_keeps_its_colour_and_its_coverage() {
+    let square = |size: u32, data: Vec<u8>| {
+        Image::new(
+            Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            data,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        )
+    };
+
+    // A flat field of one colour, 8 → 3: the same colour out of every texel. The ratio is
+    // deliberately not a whole one — it is 2.67, nearer the 3.6 the prompts are cut at than
+    // a halving is — because a kernel with the wrong weights is exact at 2:1 and wrong here.
+    let mut flat = square(8, [255, 0, 0, 255].repeat(64));
+    downscale_to(&mut flat, 3);
+    assert_eq!(flat.texture_descriptor.size.width, 3);
+    assert_eq!(flat.texture_descriptor.mip_level_count, 1);
+    assert_eq!(flat.data.len(), 3 * 3 * 4);
+    for texel in flat.data.as_chunks::<4>().0 {
+        assert_eq!(texel, &[255, 0, 0, 255]);
+    }
+
+    // Half covered, cut to one texel: white at half alpha — the ink's own colour, not a grey
+    // made of that ink and the transparent black it was premultiplied against.
+    let mut pair = square(
+        2,
+        vec![
+            255, 255, 255, 255, // white
+            0, 0, 0, 0, // transparent black
+            255, 255, 255, 255, // white
+            0, 0, 0, 0, // transparent black
+        ],
+    );
+    downscale_to(&mut pair, 1);
+    assert_eq!(&pair.data[0..3], &[255, 255, 255]);
+    assert_eq!(pair.data[3], 128);
+
+    // Already at the size asked for, asked to go *up*, or not a picture this cuts at all:
+    // nothing is touched. A rewrite here would be a `Modified` event and a re-upload.
+    let mut same = square(4, [10, 20, 30, 255].repeat(16));
+    let before = same.data.clone();
+    downscale_to(&mut same, 4);
+    assert_eq!(same.data, before);
+    downscale_to(&mut same, 9);
+    assert_eq!(same.data, before);
+    let mut float = Image::new(
+        Extent3d {
+            width: 2,
+            height: 2,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![0u8; 2 * 2 * 16],
+        TextureFormat::Rgba32Float,
+        RenderAssetUsages::default(),
+    );
+    downscale_to(&mut float, 1);
+    assert_eq!(float.texture_descriptor.size.width, 2);
 }
 
 /// The chain runs all the way down rather than stopping when the picture gets small, and
