@@ -139,14 +139,12 @@ pub(crate) fn main() {
         std::env::set_var("BEVY_ASSET_ROOT", root);
     }
 
-    // Where the settings file is: beside `assets/`, which is the repository root in a
-    // development checkout and the folder the executable was unpacked into when
-    // packaged. It is read below, once `DefaultPlugins` has installed the logger, so
-    // that a file that cannot be parsed has somewhere to complain. Desktop only — a
-    // browser has no directory to keep one in, and on Android the system starts the
-    // app with no working directory of its own. See `settings.rs`.
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    let settings_file = settings_path(asset_root.as_deref());
+    // Where the settings file is: under the user's data directory, with the covers and
+    // the scanned shelf rather than beside `assets/`. It is read below, once
+    // `DefaultPlugins` has installed the logger, so that a file that cannot be parsed
+    // has somewhere to complain. Desktop only — a browser has no directory to keep one
+    // in, and on Android the system starts the app with no working directory of its
+    // own. See `settings.rs` and `storage.rs`.
 
     let mut app = App::new();
 
@@ -387,6 +385,12 @@ pub(crate) fn main() {
     // covers fetched — see `scanner::load_in_background`.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
+        // A start from an older build has its settings and covers beside `assets/`;
+        // move them under the user's data directory before anything reads them.
+        if let (Some(asset_root), Some(user_root)) = (asset_root.as_deref(), user_root.as_deref()) {
+            storage::migrate(asset_root, user_root);
+        }
+
         let shelf = if DEMO {
             Shelf::demo()
         } else {
@@ -406,17 +410,19 @@ pub(crate) fn main() {
         app.insert_resource(ShelfGeneration::default());
 
         if !DEMO {
-            // The settings file, the scan and the covers, off the main thread. Their
-            // messages are drained once a frame — see `scene::receive_library_loads` —
-            // so each cover is used as soon as it is on disk.
-            let (sender, receiver) = std::sync::mpsc::channel();
-            let settings_file = settings_file.clone();
-            std::thread::spawn(move || load_in_background(settings_file, user_root, sender));
-            app.insert_resource(LibraryLoads(std::sync::Mutex::new(receiver)));
-            app.add_systems(
-                Update,
-                (receive_library_loads, rebuild_scanned_shelf).chain(),
-            );
+            if let Some(root) = user_root.clone() {
+                // The settings file, the scan and the covers, off the main thread. Their
+                // messages are drained once a frame — see `scene::receive_library_loads` —
+                // so each cover is used as soon as it is on disk.
+                let (sender, receiver) = std::sync::mpsc::channel();
+                let settings_file = settings_path(&root);
+                std::thread::spawn(move || load_in_background(settings_file, Some(root), sender));
+                app.insert_resource(LibraryLoads(std::sync::Mutex::new(receiver)));
+                app.add_systems(
+                    Update,
+                    (receive_library_loads, rebuild_scanned_shelf).chain(),
+                );
+            }
         }
     }
 

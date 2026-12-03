@@ -29,6 +29,7 @@ use crate::row::*;
 use crate::scanner::*;
 use crate::scene::*;
 use crate::settings::*;
+use crate::storage::*;
 use crate::theme::*;
 use bevy::input::keyboard::{KeyCode, NativeKeyCode};
 
@@ -194,9 +195,60 @@ fn a_directory_without_art_is_not_mistaken_for_the_root() {
 }
 
 #[test]
+fn settings_are_migrated_from_beside_the_assets() {
+    let root = scratch_dir("storage-migrate-settings");
+    let asset = root.join("install");
+    let user = root.join("data");
+    std::fs::create_dir_all(&asset).expect("make the old install");
+    let edited = "{\n  \"library\": {\n    \"folders\": []\n  }\n}\n";
+    std::fs::write(asset.join(SETTINGS_FILE), edited).expect("write the old settings");
+    std::fs::write(asset.join(SETTINGS_SCHEMA_FILE), "{}").expect("write the old schema");
+
+    migrate(&asset, &user);
+
+    assert_eq!(
+        std::fs::read_to_string(user.join(SETTINGS_FILE)).expect("read the migrated settings"),
+        edited,
+        "the file someone edited is moved whole"
+    );
+    assert!(user.join(SETTINGS_SCHEMA_FILE).is_file());
+
+    // A second start has nothing to move, and never overwrites what is there now.
+    std::fs::write(user.join(SETTINGS_FILE), "edited under the new root").expect("edit it");
+    migrate(&asset, &user);
+    assert_eq!(
+        std::fs::read_to_string(user.join(SETTINGS_FILE)).expect("read the settings"),
+        "edited under the new root"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn covers_are_migrated_from_assets_into_the_user_data_directory() {
+    let root = scratch_dir("storage-migrate-covers");
+    let asset = root.join("install");
+    let user = root.join("data");
+    let old = asset.join("assets/covers/gametdb/gc/US");
+    std::fs::create_dir_all(&old).expect("make the old covers");
+    std::fs::write(old.join("GALE01.png"), PNG_HEAD).expect("write an old cover");
+
+    migrate(&asset, &user);
+
+    assert_eq!(
+        std::fs::read(user.join("covers/gametdb/gc/US/GALE01.png"))
+            .expect("read the migrated cover"),
+        PNG_HEAD,
+        "a cover fetched by an older build is kept"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn the_settings_file_is_created_with_the_defaults() {
     let root = scratch_dir("settings-create");
-    let path = settings_path(Some(&root));
+    let path = settings_path(&root);
 
     let settings = load_settings(&path);
 
@@ -222,7 +274,7 @@ fn the_settings_file_is_created_with_the_defaults() {
 #[test]
 fn the_settings_file_is_read_as_it_was_edited() {
     let root = scratch_dir("settings-read");
-    let path = settings_path(Some(&root));
+    let path = settings_path(&root);
     // An absolute folder path written into the file as JSON, so that the test does
     // not depend on where the scratch directory is — or on what absolute means.
     let games = root.join("games");
@@ -275,7 +327,7 @@ fn the_settings_file_is_read_as_it_was_edited() {
 #[test]
 fn a_settings_file_missing_a_field_falls_back_to_the_default() {
     let root = scratch_dir("settings-partial");
-    let path = settings_path(Some(&root));
+    let path = settings_path(&root);
 
     // No `nested`, so the search has to come from the default.
     std::fs::write(&path, r#"{ "library": { "folders": [] } }"#).expect("write settings");
@@ -294,7 +346,7 @@ fn a_settings_file_missing_a_field_falls_back_to_the_default() {
 #[test]
 fn a_settings_file_that_does_not_parse_is_left_alone() {
     let root = scratch_dir("settings-broken");
-    let path = settings_path(Some(&root));
+    let path = settings_path(&root);
     let half_edited = r#"{ "library": { "folders": [ { "path": "#;
     std::fs::write(&path, half_edited).expect("write settings");
 
@@ -311,7 +363,7 @@ fn a_settings_file_that_does_not_parse_is_left_alone() {
 #[test]
 fn a_platform_that_is_not_a_console_is_not_a_setting() {
     let root = scratch_dir("settings-platform");
-    let path = settings_path(Some(&root));
+    let path = settings_path(&root);
 
     // A console the app cannot draw, and a folder that names no console at all:
     // both are parse errors, so the file is reported and left alone.
@@ -330,7 +382,7 @@ fn a_platform_that_is_not_a_console_is_not_a_setting() {
 #[test]
 fn relative_library_folders_are_taken_from_beside_the_settings_file() {
     let root = scratch_dir("settings-relative");
-    let path = settings_path(Some(&root));
+    let path = settings_path(&root);
     // The blank entry is what an editor leaves behind, and is skipped rather than
     // resolving to the settings file's own folder.
     std::fs::write(
@@ -430,7 +482,7 @@ fn the_settings_schema_lists_every_platform() {
 #[test]
 fn the_settings_schema_is_written_beside_the_settings_file() {
     let root = scratch_dir("settings-schema");
-    let settings_file = settings_path(Some(&root));
+    let settings_file = settings_path(&root);
 
     write_settings_schema(&settings_file);
 

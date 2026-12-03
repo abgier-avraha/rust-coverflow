@@ -2,18 +2,19 @@
 //!
 //! Split out of `main.rs`, which is app wiring and nothing else.
 //!
-//! `settings.json` sits beside `assets/` — the repository root in a development
-//! checkout, and the folder the executable was unpacked into when packaged — and is
-//! created with the defaults the first time the app starts without one. It is meant
-//! to be edited by hand, so nothing here rewrites a file that already exists: one
-//! that cannot be parsed is reported and left exactly as it was found.
+//! `settings.json` sits in the user's data directory — beside the covers and the
+//! scanned shelf rather than in `assets/`, which is a source folder and may be
+//! read-only — and is created with the defaults the first time the app starts without
+//! one. It is meant to be edited by hand, so nothing here rewrites a file that already
+//! exists: one that cannot be parsed is reported and left exactly as it was found. A
+//! file an older build left beside `assets/` is moved over on the first start; see
+//! [`crate::storage::migrate`].
 //!
 //! The schema for it is written beside it — `settings.schema.json` — so an editor can
 //! check a hand edit as it is made. Its platform literals are the consoles themselves,
 //! so the file can only name a console the app knows how to draw.
 //!
-//! Nothing reads the library out of the folders yet. The row is still the list in
-//! `library.rs`; this is the place that list is going to come from.
+//! The folders it names are what the shelf is built from: see [`crate::scanner`].
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -135,15 +136,13 @@ impl Settings {
     }
 }
 
-/// Where `settings.json` lives: beside `assets/`, which in a development checkout
-/// is the repository root and in a packaged build is the folder holding the
-/// executable.
+/// Where `settings.json` lives: under the user's data directory, beside the covers and
+/// the scanned shelf rather than in `assets/`, which is a source folder and may be
+/// read-only. [`crate::storage::migrate`] moves a file left beside `assets/` by an older
+/// build over here on the first start.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-pub(crate) fn settings_path(asset_root: Option<&Path>) -> PathBuf {
-    asset_root.map_or_else(
-        || PathBuf::from(SETTINGS_FILE),
-        |root| root.join(SETTINGS_FILE),
-    )
+pub(crate) fn settings_path(user_root: &Path) -> PathBuf {
+    user_root.join(SETTINGS_FILE)
 }
 
 /// The JSON Schema for `settings.json`.

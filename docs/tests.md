@@ -1,7 +1,7 @@
 # Tests
 
 ```bash
-cargo test-host   # 138 tests, against the host target
+cargo test-host   # 140 tests, against the host target
 cargo lint        # clippy
 cargo fmt
 ```
@@ -11,9 +11,10 @@ geometry, the coverflow layout and how much of it fits a window, the camera, the
 row's four states and its focus order, the scrim, the icons, drag and stick maths,
 frame-rate independence, asset lookup, the settings file and its schema, the scanner and its
 title-id and name readers, the alphabetised library and its cache, the GameTDB cover URLs and
-cache, the shelf the demo and the scan build from it, the blank cover, the backdrop's shader,
-which family a pad belongs to, and the pad's own key, axis and hat tables — the last of those
-being the part of `pad.rs` that a phone would otherwise be the only way to check.
+cache, the migration of older user data into the data directory, the shelf the demo and the scan
+build from it, the blank cover, the backdrop's shader, which family a pad belongs to, and the
+pad's own key, axis and hat tables — the last of those being the part of `pad.rs` that a phone
+would otherwise be the only way to check.
 
 `cargo test-host` runs them against the host target, because the executable the default
 target builds cannot be run as a test harness — the alias in `.cargo/config.toml` passes

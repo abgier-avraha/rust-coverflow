@@ -47,11 +47,19 @@ directory. The first that holds the first game's sleeve wins, and the one chosen
 
 ## Settings
 
-Beside that root sits `settings.json` — the repository root in a development checkout, and
-the folder the executable was unpacked into when packaged. If it is not there the app
-creates it with the defaults; if it is there it is read exactly as written. A file that
-does not parse is reported and left alone, so an edit in progress is never overwritten, and
-the app runs on the defaults for that start.
+`settings.json` sits in the user's data directory — `%LOCALAPPDATA%\rust-coverflow` on
+Windows, `~/Library/Application Support/rust-coverflow` on macOS, and
+`$XDG_DATA_HOME/rust-coverflow` (or `~/.local/share/rust-coverflow`) elsewhere — beside the
+covers and the scanned shelf, rather than in `assets/`, which is a source folder and may be
+read-only. If it is not there the app creates it with the defaults; if it is there it is read
+exactly as written. A file that does not parse is reported and left alone, so an edit in
+progress is never overwritten, and the app runs on the defaults for that start.
+
+A start from an older build, whose `settings.json` and `settings.schema.json` sat beside
+`assets/` and whose covers sat under `assets/covers/`, moves both over to the user data
+directory on its first run. Only what is missing at the destination is moved, so the second
+start has nothing to do and a file someone has since edited under the new root is never
+overwritten.
 
 ```json
 {

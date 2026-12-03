@@ -71,9 +71,11 @@ scans of third-party copyrighted material, committed so that a clone has somethi
 and the demo something to serve. Replace them before distributing anything — the detail, and
 the licence of everything else in `assets/`, is in [Assets](docs/assets.md).
 
-The covers and the scanned shelf are the user's, not the repository's: they are kept under the
-platform's data directory — `%LOCALAPPDATA%\rust-coverflow` on Windows,
-`~/Library/Application Support/rust-coverflow` on macOS, `$XDG_DATA_HOME/rust-coverflow` (or
-`~/.local/share/rust-coverflow`) elsewhere — rather than under `assets/`, which is a source
-folder and may be read-only. They are third-party copyrighted material too, and are never
-committed. See [Getting started](docs/getting-started.md#covers-and-the-shelf-cache).
+The settings and its schema, the covers and the scanned shelf are all the user's, and sit
+together in one place: the platform's data directory — `%LOCALAPPDATA%\rust-coverflow` on
+Windows, `~/Library/Application Support/rust-coverflow` on macOS,
+`$XDG_DATA_HOME/rust-coverflow` (or `~/.local/share/rust-coverflow`) elsewhere — rather than
+under `assets/`, which is a source folder and may be read-only. A start from an older build
+moves its `settings.json`, `settings.schema.json` and `assets/covers/` over on the first run.
+The covers are third-party copyrighted material and are never committed. See
+[Getting started](docs/getting-started.md#covers-and-the-shelf-cache).

@@ -66,3 +66,78 @@ pub(crate) fn write_atomic(file: &Path, bytes: &[u8]) -> bool {
         }
     }
 }
+
+/// Move what an older build left beside `assets/` under the user's data directory.
+///
+/// The settings file and the fetched covers used to sit in the source folder; they are
+/// the user's and belong with the rest of the user's data. Only what is missing at the
+/// destination is moved, so a second start has nothing to do and a file someone has
+/// since edited under the new root is never overwritten.
+pub(crate) fn migrate(asset_root: &Path, user_root: &Path) {
+    // `settings.json`, and the schema written beside it, which a later start rewrites
+    // from the code anyway.
+    for name in ["settings.json", "settings.schema.json"] {
+        let from = asset_root.join(name);
+        let to = user_root.join(name);
+        if from.is_file() && !to.exists() && copy_file(&from, &to) {
+            info!("migrated {} to {}", from.display(), to.display());
+        }
+    }
+
+    // The covers, which used to be under `assets/covers/` and are now `covers/` beside
+    // the library cache.
+    let from = asset_root.join("assets").join("covers");
+    let to = user_root.join("covers");
+    if from.is_dir() && !to.exists() && copy_tree(&from, &to) {
+        info!(
+            "migrated the covers in {} to {}",
+            from.display(),
+            to.display()
+        );
+    }
+}
+
+/// Copy one file, making its directory on the way in.
+fn copy_file(from: &Path, to: &Path) -> bool {
+    if let Some(dir) = to.parent() {
+        if let Err(error) = fs::create_dir_all(dir) {
+            warn!("could not make {}: {error}", dir.display());
+            return false;
+        }
+    }
+    match fs::copy(from, to) {
+        Ok(_) => true,
+        Err(error) => {
+            warn!(
+                "could not copy {} to {}: {error}",
+                from.display(),
+                to.display()
+            );
+            false
+        }
+    }
+}
+
+/// Copy a tree, one file at a time, leaving anything already at the destination in
+/// place.
+fn copy_tree(from: &Path, to: &Path) -> bool {
+    let entries = match fs::read_dir(from) {
+        Ok(entries) => entries,
+        Err(error) => {
+            warn!("could not read {}: {error}", from.display());
+            return false;
+        }
+    };
+
+    let mut copied = true;
+    for entry in entries.filter_map(|entry| entry.ok()) {
+        let path = entry.path();
+        let destination = to.join(entry.file_name());
+        if path.is_dir() {
+            copied &= copy_tree(&path, &destination);
+        } else if path.is_file() && !destination.exists() {
+            copied &= copy_file(&path, &destination);
+        }
+    }
+    copied
+}

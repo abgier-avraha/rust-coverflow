@@ -25,6 +25,9 @@ The box art is the one thing not to redistribute:
   `library.json`. Like the sleeves they are third-party copyrighted material; unlike them they are
   never committed and are filled per user on a start. See
   [Getting started](getting-started.md#covers-and-the-shelf-cache).
+- **The settings** — `settings.json` and the generated `settings.schema.json`, under the user's
+  data directory beside the covers and the scanned shelf. A file an older build left in `assets/`
+  is moved over on the first start.
 - **The typeface** — Poppins, in `assets/fonts/`, SIL Open Font License, committed with
   its licence text. Drop another font in and point `FONT_REGULAR` / `FONT_BOLD` at it.
 
