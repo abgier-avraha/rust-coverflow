@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::backdrop::*;
 use crate::cli::*;
+use crate::covers::*;
 use crate::debug::*;
 use crate::detail::*;
 use crate::gamecube::*;
@@ -56,12 +57,33 @@ fn scratch_dir(tag: &str) -> PathBuf {
     dir
 }
 
+/// A cover's bytes as far as the cache is concerned: the signature is what a store
+/// checks, and the tests only ever ask whether the file is there, not whether a
+/// picture is in it.
+const PNG_HEAD: &[u8] = b"\x89PNG\r\n\x1a\nnot really a picture";
+
 /// A GameCube image with just enough of a disc header to carry a title id.
 fn scratch_gamecube_image(root: &Path, name: &str, id: &[u8; 6]) -> PathBuf {
     let path = root.join(name);
     let mut image = vec![0u8; 4096];
     image[..GAMECUBE_TITLE_ID_LENGTH].copy_from_slice(id);
     std::fs::write(&path, image).expect("write a GameCube image");
+    path
+}
+
+/// Where a `user://` cover asset lives on disk, under a scratch data root.
+fn cover_in(root: &Path, asset: &str) -> PathBuf {
+    root.join(asset.strip_prefix("user://").expect("a user asset path"))
+}
+
+/// The same image with the game's name in its disc header, at `0x0020`.
+fn scratch_gamecube_disc(root: &Path, name: &str, id: &[u8; 6], title: &str) -> PathBuf {
+    let path = scratch_gamecube_image(root, name, id);
+    let mut image = std::fs::read(&path).expect("read the GameCube image");
+    let title = title.as_bytes();
+    image[GAMECUBE_NAME_OFFSET as usize..GAMECUBE_NAME_OFFSET as usize + title.len()]
+        .copy_from_slice(title);
+    std::fs::write(&path, image).expect("write the game's name");
     path
 }
 
@@ -115,7 +137,7 @@ fn scan_one(folder: &Path, platform: Platform, nested: bool) -> ScannedLibrary {
             nested,
         },
     };
-    scan_library(&settings, Path::new("settings.json"))
+    scan_library(&settings, Path::new("settings.json"), None)
 }
 
 #[test]
@@ -572,16 +594,22 @@ fn a_scanned_shelf_is_grouped_by_platform_with_a_blank_cover() {
             path: PathBuf::from("/roms/starfox.iso"),
             platform: Platform::GameCube,
             title_id: Some("GALE01".to_string()),
+            title: None,
+            sleeve: None,
         },
         ScannedGame {
             path: PathBuf::from("/roms/game.iso"),
             platform: Platform::Ps2,
             title_id: Some("SLUS-20413".to_string()),
+            title: None,
+            sleeve: None,
         },
         ScannedGame {
             path: PathBuf::from("/roms/unknown.iso"),
             platform: Platform::GameCube,
             title_id: None,
+            title: None,
+            sleeve: None,
         },
     ]);
 
@@ -622,6 +650,8 @@ fn a_scanned_shelf_has_no_wrap_sidecars_to_read() {
         path: PathBuf::from("/roms/game.iso"),
         platform: Platform::GameCube,
         title_id: Some("GALE01".to_string()),
+        title: None,
+        sleeve: None,
     }]);
 
     let layout = load_wrap_layout(None, &scanned.shelf());
@@ -636,15 +666,390 @@ fn a_scanned_shelf_has_no_wrap_sidecars_to_read() {
 }
 
 #[test]
-fn the_blank_cover_is_opaque() {
+fn the_blank_cover_is_one_solid_grey() {
     let image = blank_cover_texture();
 
     assert_eq!(image.texture_descriptor.size.width, 64);
     assert_eq!(image.texture_descriptor.size.height, 64);
+    let pixels = image.data.as_chunks::<4>().0;
     assert!(
-        image.data.chunks_exact(4).all(|pixel| pixel[3] == 255),
-        "a blank cover is a card, not a hole"
+        pixels.iter().all(|pixel| *pixel == [26, 28, 38, 255]),
+        "the blank cover is one colour, the dark grey it had for its face"
     );
+}
+
+#[test]
+fn a_gametdb_cover_url_names_the_console_the_region_and_the_id() {
+    // Both consoles are served from `wii` on the art host: `gc` is not a folder there.
+    assert_eq!(
+        GameTdb::GameCube.cover_url("US", "GALE01").as_deref(),
+        Some("https://art.gametdb.com/wii/coverfullHQ/US/GALE01.png")
+    );
+    assert_eq!(
+        GameTdb::Wii.cover_url("US", "RZDE01").as_deref(),
+        Some("https://art.gametdb.com/wii/coverfullHQ/US/RZDE01.png")
+    );
+    // The secondary region, for a disc whose American art is missing.
+    assert_eq!(
+        GameTdb::GameCube.cover_url("EN", "GALE01").as_deref(),
+        Some("https://art.gametdb.com/wii/coverfullHQ/EN/GALE01.png")
+    );
+    assert_eq!(GAMETDB_REGIONS, ["US", "EN"]);
+    // A file name is not a title id, and is not put in a URL.
+    assert_eq!(GameTdb::GameCube.cover_url("US", "star fox.iso"), None);
+}
+
+#[test]
+fn a_gametdb_page_url_names_the_game() {
+    // GameTDB routes GameCube discs through `Wii` too.
+    assert_eq!(
+        GameTdb::GameCube.page_url("GALE01").as_deref(),
+        Some("https://www.gametdb.com/Wii/GALE01")
+    );
+    assert_eq!(
+        GameTdb::Wii.page_url("RZDE01").as_deref(),
+        Some("https://www.gametdb.com/Wii/RZDE01")
+    );
+    assert_eq!(GameTdb::GameCube.page_url("star fox.iso"), None);
+}
+
+#[test]
+fn covers_are_fetched_ten_at_a_time() {
+    assert_eq!(FETCH_BATCH, 10);
+}
+
+#[test]
+fn the_cover_cache_sits_under_the_assets_root() {
+    assert_eq!(
+        cover_asset(GameTdb::GameCube, "US", "GALE01").as_deref(),
+        Some("user://covers/gametdb/gc/US/GALE01.png")
+    );
+    assert_eq!(
+        cover_asset(GameTdb::GameCube, "EN", "GALE01").as_deref(),
+        Some("user://covers/gametdb/gc/EN/GALE01.png")
+    );
+    assert_eq!(cover_asset(GameTdb::GameCube, "US", ""), None);
+    assert_eq!(console_for(Platform::GameCube), Some(GameTdb::GameCube));
+    // GameTDB publishes no PlayStation 2 art.
+    assert_eq!(console_for(Platform::Ps2), None);
+}
+
+#[test]
+fn a_cover_is_cached_once_and_read_back_without_a_request() {
+    let root = scratch_dir("covers-cache");
+    let file = cover_in(
+        &root,
+        &cover_asset(GameTdb::GameCube, "US", "GALE01").expect("an asset path"),
+    );
+    assert_eq!(cached(&root, Platform::GameCube, "GALE01"), None);
+
+    assert!(store(&file, PNG_HEAD));
+    assert_eq!(
+        cached(&root, Platform::GameCube, "GALE01").as_deref(),
+        Some("user://covers/gametdb/gc/US/GALE01.png")
+    );
+    assert_eq!(std::fs::read(&file).expect("read the cover"), PNG_HEAD);
+    // The `.tmp` the write went through is gone.
+    assert!(!file.with_extension("png.tmp").exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn what_is_not_a_png_is_not_cached() {
+    let root = scratch_dir("covers-not-png");
+    let file = cover_in(
+        &root,
+        &cover_asset(GameTdb::GameCube, "US", "GALE01").expect("an asset path"),
+    );
+
+    assert!(!store(&file, b"<html>404</html>"));
+    assert!(!file.exists());
+    assert_eq!(cached(&root, Platform::GameCube, "GALE01"), None);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_cover_cached_in_the_secondary_region_is_found() {
+    let root = scratch_dir("covers-secondary");
+    let file = cover_in(
+        &root,
+        &cover_asset(GameTdb::GameCube, "EN", "GALE01").expect("an asset path"),
+    );
+    assert!(!file.exists());
+    assert!(store(&file, PNG_HEAD));
+
+    assert_eq!(
+        cached(&root, Platform::GameCube, "GALE01").as_deref(),
+        Some("user://covers/gametdb/gc/EN/GALE01.png"),
+        "the English art is found after the American one is missing"
+    );
+
+    let scanned = ScannedLibrary(vec![ScannedGame {
+        path: PathBuf::from("/roms/starfox.iso"),
+        platform: Platform::GameCube,
+        title_id: Some("GALE01".to_string()),
+        title: None,
+        sleeve: None,
+    }]);
+    let run = cache(&root, &scanned.0, |_, _, _, _| {});
+    assert_eq!(
+        run.cached, 1,
+        "found without asking for the American art again"
+    );
+    assert_eq!(run.fetched, 0);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn caching_covers_counts_what_it_already_has() {
+    let root = scratch_dir("covers-run");
+    let file = cover_in(
+        &root,
+        &cover_asset(GameTdb::GameCube, "US", "GALE01").expect("an asset path"),
+    );
+    assert!(store(&file, PNG_HEAD));
+
+    let scanned = ScannedLibrary(vec![
+        ScannedGame {
+            path: PathBuf::from("/roms/starfox.iso"),
+            platform: Platform::GameCube,
+            title_id: Some("GALE01".to_string()),
+            title: None,
+            sleeve: None,
+        },
+        ScannedGame {
+            path: PathBuf::from("/roms/game.iso"),
+            platform: Platform::Ps2,
+            title_id: Some("SLUS-20413".to_string()),
+            title: None,
+            sleeve: None,
+        },
+        ScannedGame {
+            path: PathBuf::from("/roms/unknown.iso"),
+            platform: Platform::GameCube,
+            title_id: None,
+            title: None,
+            sleeve: None,
+        },
+    ]);
+
+    let run = cache(&root, &scanned.0, |_, _, _, _| {});
+
+    assert_eq!(run.cached, 1, "the one already under assets/covers");
+    assert_eq!(run.skipped, 2, "no GameTDB console, and no title id");
+    assert_eq!(run.fetched, 0, "a filled cache costs no request");
+    assert!(!run.stopped);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_scanned_shelf_uses_a_cached_cover() {
+    let root = scratch_dir("covers-shelf");
+    let file = cover_in(
+        &root,
+        &cover_asset(GameTdb::GameCube, "US", "GALE01").expect("an asset path"),
+    );
+    assert!(store(&file, PNG_HEAD));
+
+    let scanned = ScannedLibrary(vec![
+        ScannedGame {
+            path: PathBuf::from("/roms/starfox.iso"),
+            platform: Platform::GameCube,
+            title_id: Some("GALE01".to_string()),
+            title: None,
+            sleeve: Some("user://covers/gametdb/gc/US/GALE01.png".to_string()),
+        },
+        ScannedGame {
+            path: PathBuf::from("/roms/game.iso"),
+            platform: Platform::Ps2,
+            title_id: Some("SLUS-20413".to_string()),
+            title: None,
+            sleeve: None,
+        },
+    ]);
+
+    let shelf = scanned.shelf();
+
+    assert_eq!(
+        shelf
+            .game(0, 0)
+            .expect("the GameCube game")
+            .sleeve
+            .as_deref(),
+        Some("user://covers/gametdb/gc/US/GALE01.png")
+    );
+    // GameTDB publishes no PS2 art, so a PS2 game keeps the blank cover.
+    assert_eq!(
+        shelf.game(1, 0).expect("the PlayStation 2 game").sleeve,
+        None
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_cover_found_later_is_written_into_the_shelf() {
+    let scanned = ScannedLibrary(vec![ScannedGame {
+        path: PathBuf::from("/roms/starfox.iso"),
+        platform: Platform::GameCube,
+        title_id: Some("GALE01".to_string()),
+        title: None,
+        sleeve: None,
+    }]);
+    let mut shelf = scanned.shelf();
+    assert_eq!(shelf.game(0, 0).expect("the GameCube game").sleeve, None);
+
+    shelf.game_mut(0, 0).expect("the GameCube game").sleeve =
+        Some("user://covers/gametdb/gc/US/GALE01.png".to_string());
+
+    assert_eq!(
+        shelf
+            .game(0, 0)
+            .expect("the GameCube game")
+            .sleeve
+            .as_deref(),
+        Some("user://covers/gametdb/gc/US/GALE01.png")
+    );
+    assert_eq!(shelf.game_mut(5, 0), None);
+}
+
+#[test]
+fn a_gamecube_game_is_titled_from_offset_0x20() {
+    let root = scratch_dir("scan-name");
+    let path = scratch_gamecube_disc(&root, "starfox.iso", b"GALE01", "Super Smash Bros. Melee");
+
+    let found = scan_one(&root, Platform::GameCube, true);
+
+    assert_eq!(found.0.len(), 1, "one image should have been found");
+    assert_eq!(found.0[0].path, path);
+    assert_eq!(
+        found.0[0].title_id.as_deref(),
+        Some("GALE01"),
+        "the id still keys the covers"
+    );
+    assert_eq!(found.0[0].title.as_deref(), Some("Super Smash Bros. Melee"));
+
+    let shelf = found.shelf();
+    assert_eq!(
+        shelf.game(0, 0).expect("the GameCube game").title,
+        "Super Smash Bros. Melee",
+        "the name is what is drawn under the box"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_ps2_image_keeps_its_title_id_under_the_box() {
+    let root = scratch_dir("scan-name-ps2");
+    let path = root.join("game.iso");
+    std::fs::write(&path, vec![0u8; 4096]).expect("write a PlayStation 2 image");
+
+    let found = scan_one(&root, Platform::Ps2, true);
+
+    assert_eq!(found.0.len(), 1);
+    assert_eq!(found.0[0].title, None, "there is no name to read yet");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_scanned_library_is_alphabetised_by_title() {
+    let mut library = ScannedLibrary(vec![
+        ScannedGame {
+            path: PathBuf::from("/roms/zelda.iso"),
+            platform: Platform::GameCube,
+            title_id: Some("GZLE01".to_string()),
+            title: Some("Zelda".to_string()),
+            sleeve: None,
+        },
+        ScannedGame {
+            path: PathBuf::from("/roms/animal-crossing.iso"),
+            platform: Platform::GameCube,
+            title_id: Some("GAFE01".to_string()),
+            title: Some("Animal Crossing".to_string()),
+            sleeve: None,
+        },
+        ScannedGame {
+            path: PathBuf::from("/roms/metroid.iso"),
+            platform: Platform::GameCube,
+            title_id: Some("GM8E01".to_string()),
+            title: Some("Metroid Prime".to_string()),
+            sleeve: None,
+        },
+    ]);
+
+    library.sort();
+
+    let titles: Vec<&str> = library
+        .0
+        .iter()
+        .map(|game| game.title.as_deref().expect("a name"))
+        .collect();
+    assert_eq!(
+        titles,
+        ["Animal Crossing", "Metroid Prime", "Zelda"],
+        "the row is read in title order, not in scan order"
+    );
+
+    let shelf = library.shelf();
+    assert_eq!(
+        shelf.game(0, 0).expect("the first Cube game").title,
+        "Animal Crossing"
+    );
+    assert_eq!(shelf.game(0, 2).expect("the last Cube game").title, "Zelda");
+}
+
+#[test]
+fn the_scanned_library_is_cached_between_starts() {
+    let root = scratch_dir("library-cache");
+    let sleeve = cover_in(&root, "user://covers/gametdb/gc/US/GALE01.png");
+    assert!(store(&sleeve, PNG_HEAD));
+    let mut library = ScannedLibrary(vec![
+        ScannedGame {
+            path: PathBuf::from("/roms/starfox.iso"),
+            platform: Platform::GameCube,
+            title_id: Some("GALE01".to_string()),
+            title: Some("Star Fox Adventures".to_string()),
+            sleeve: Some("user://covers/gametdb/gc/US/GALE01.png".to_string()),
+        },
+        ScannedGame {
+            path: PathBuf::from("/roms/game.iso"),
+            platform: Platform::Ps2,
+            title_id: Some("SLUS-20413".to_string()),
+            title: None,
+            sleeve: None,
+        },
+    ]);
+    library.sort();
+
+    save_cached_library(&root, &library);
+    let read = load_cached_library(&root);
+
+    assert_eq!(read, library, "the shelf from before the app was closed");
+    assert!(
+        root.join(LIBRARY_FILE).is_file(),
+        "the library is kept under the user data directory"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_library_cache_that_does_not_parse_is_an_empty_shelf() {
+    let root = scratch_dir("library-cache-broken");
+    std::fs::write(root.join(LIBRARY_FILE), "{ \"games\": ").expect("write a broken library");
+
+    let read = load_cached_library(&root);
+
+    assert_eq!(read, ScannedLibrary::default());
+    assert_eq!(read.shelf().count(0), 0, "the scan fills it behind this");
+
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

@@ -145,6 +145,13 @@ crate-type = ["cdylib"]
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 
+# GameTDB covers are a plain HTTPS GET of one PNG, and this is that and no more.
+# `tls` is rustls with ring, so the Windows cross-build needs no system TLS; gated
+# to the desktop because the web and Android builds have no settings file to scan
+# and so no covers to fetch. See `covers.rs`.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+ureq = { version = "2", default-features = false, features = ["tls"] }
+
 # Android packaging. See `scripts/package-android.sh`, and `android/` for the
 # project itself.
 #

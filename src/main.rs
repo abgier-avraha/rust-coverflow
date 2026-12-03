@@ -14,6 +14,8 @@
 
 mod backdrop;
 mod cli;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod covers;
 mod debug;
 mod detail;
 mod gamecube;
@@ -29,6 +31,8 @@ mod row;
 mod scanner;
 mod scene;
 mod settings;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod storage;
 mod theme;
 
 #[cfg(test)]
@@ -145,6 +149,20 @@ pub(crate) fn main() {
     let settings_file = settings_path(asset_root.as_deref());
 
     let mut app = App::new();
+
+    // Covers and the scanned library live in the user's data directory, not under
+    // `assets/`: that is a source folder and may be read-only. Registering it as an
+    // asset source beside `assets` is what lets a cover be loaded as `user://…`
+    // without anything being written into the repository.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    let user_root = storage::user_root();
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    if let Some(root) = user_root.as_deref().and_then(Path::to_str) {
+        app.register_asset_source(
+            storage::USER_SOURCE,
+            bevy::asset::io::AssetSourceBuilder::platform_default(root, None),
+        );
+    }
 
     app.add_plugins(
         DefaultPlugins
@@ -364,42 +382,42 @@ pub(crate) fn main() {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     report_asset_root(asset_root.as_deref());
 
-    // The shelf: the hardcoded demo list, or the games the settings' folders hold.
-    // See `DEMO`. The demo needs no settings file at all, which is why it is also
-    // where the web and Android builds run.
+    // The shelf: the demo list at once, or an empty one the background scan fills.
+    // Either way the window opens now rather than after a folder has been read and its
+    // covers fetched — see `scanner::load_in_background`.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
-        let settings = if DEMO {
-            Settings::default()
-        } else {
-            load_settings(&settings_file)
-        };
-
         let shelf = if DEMO {
             Shelf::demo()
         } else {
-            // Where the settings came from, and what they say: with the library folders
-            // typed in by hand, a file that was edited into something unreadable has to
-            // say so rather than leave the app quietly carrying on with the defaults.
-            report_settings(&settings, &settings_file);
-
-            // The schema beside them, which the file points at with `$schema`: a hand edit
-            // is checked as it is made, and the platforms are offered as completions rather
-            // than guessed at. See `settings::settings_schema`.
-            write_settings_schema(&settings_file);
-
-            // What the folders actually hold: every image whose extension belongs to its
-            // folder's platform, with the title id read out of it, grouped into a shelf.
-            let scanned = scan_library(&settings, &settings_file);
-            report_scanned(&scanned);
-            let shelf = scanned.shelf();
-            app.insert_resource(scanned);
-            shelf
+            // The shelf from before the app was closed, read at once rather than after
+            // a folder has been walked: the row is up on the first frame and the scan
+            // fills in anything that changed behind it.
+            user_root
+                .as_deref()
+                .map(load_cached_library)
+                .unwrap_or_default()
+                .shelf()
         };
-
+        app.insert_resource(AssetRoot(asset_root.clone()));
         app.insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref(), &shelf)));
         app.insert_resource(shelf);
-        app.insert_resource(settings);
+        app.insert_resource(Settings::default());
+        app.insert_resource(ShelfGeneration::default());
+
+        if !DEMO {
+            // The settings file, the scan and the covers, off the main thread. Their
+            // messages are drained once a frame — see `scene::receive_library_loads` —
+            // so each cover is used as soon as it is on disk.
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let settings_file = settings_file.clone();
+            std::thread::spawn(move || load_in_background(settings_file, user_root, sender));
+            app.insert_resource(LibraryLoads(std::sync::Mutex::new(receiver)));
+            app.add_systems(
+                Update,
+                (receive_library_loads, rebuild_scanned_shelf).chain(),
+            );
+        }
     }
 
     // No settings file on the page or on the phone, so `demo` is what fills their

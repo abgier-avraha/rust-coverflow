@@ -16,52 +16,72 @@
 //! the lists.
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Mutex;
 
+use crate::covers;
 use crate::library::{Platform, Shelf, ShelfGame, CONSOLES};
-use crate::settings::{LibraryFolder, Settings};
+use crate::settings::{
+    load_settings, report_settings, write_settings_schema, LibraryFolder, Settings,
+};
+use crate::storage;
 
 /// One game found in a library folder.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ScannedGame {
     /// The image itself.
     pub(crate) path: PathBuf,
     /// The console it is for, from the folder it was found in.
     pub(crate) platform: Platform,
     /// The disc's own title id, when it could be read: `GALE01` for a GameCube
-    /// image, `SLUS-20413` for a PlayStation 2 one.
+    /// image, `SLUS-20413` for a PlayStation 2 one — what the covers are keyed by.
     pub(crate) title_id: Option<String>,
+    /// The disc's own name, when it could be read: the GameCube header's at
+    /// [`GAMECUBE_NAME_OFFSET`]. `None` for a PlayStation 2 disc, which keeps its
+    /// title id under the box for now.
+    pub(crate) title: Option<String>,
+    /// The sleeve on disk, as the asset path the case can be loaded from — `user://…`,
+    /// under the user's data directory — when one has been fetched.
+    pub(crate) sleeve: Option<String>,
 }
 
-/// Everything the scan found, for the app to log — and, in time, to put on the
-/// shelf.
-#[derive(Resource, Debug)]
+/// Everything the scan found, for the app to log and put on the shelf. Written to the
+/// user's data directory as `library.json`, so a start shows the shelf from before the
+/// app was closed while the scan catches up behind it.
+#[derive(Resource, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct ScannedLibrary(pub(crate) Vec<ScannedGame>);
 
+/// The file the scanned library is cached in, under the user data directory.
+pub(crate) const LIBRARY_FILE: &str = "library.json";
+
 impl ScannedLibrary {
-    /// The scan as shelves: each image under the console its folder named, with the
-    /// title id as its title and a blank cover.
+    /// The scan as shelves: each image under the console its folder named.
     ///
-    /// There is no artwork or metadata yet, so the words under the title and the
-    /// paragraph in the detail view are empty, and the case draws [`blank_cover_texture`].
-    /// An image whose title id could not be read is labelled with its file's own name,
-    /// which is at least the name it has on disk.
+    /// The games are already in shelf order — alphabetised by title, then by path — so
+    /// this only chooses the words to draw. A cover already on disk is the sleeve; one
+    /// that has not been fetched yet draws the blank cover.
     pub(crate) fn shelf(&self) -> Shelf {
         let mut shelves: Vec<Vec<ShelfGame>> = CONSOLES.iter().map(|_| Vec::new()).collect();
         for game in &self.0 {
-            let title = game.title_id.clone().unwrap_or_else(|| {
-                game.path
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "?".to_string())
-            });
+            let title = game
+                .title
+                .clone()
+                .or_else(|| game.title_id.clone())
+                .unwrap_or_else(|| {
+                    game.path
+                        .file_stem()
+                        .map(|stem| stem.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "?".to_string())
+                });
             shelves[game.platform.console()].push(ShelfGame {
                 title,
                 meta: String::new(),
                 blurb: String::new(),
-                sleeve: None,
+                sleeve: game.sleeve.clone(),
                 slug: None,
             });
         }
@@ -69,8 +89,176 @@ impl ScannedLibrary {
     }
 }
 
+/// Read the scanned library from the user's data directory, if it is there.
+///
+/// A missing or unreadable file is an empty shelf rather than an error: the scan runs
+/// behind this and fills it in.
+pub(crate) fn load_cached_library(user_root: &Path) -> ScannedLibrary {
+    let path = user_root.join(LIBRARY_FILE);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return ScannedLibrary::default();
+        }
+        Err(error) => {
+            warn!("could not read {}: {error}", path.display());
+            return ScannedLibrary::default();
+        }
+    };
+
+    match serde_json::from_str::<ScannedLibrary>(&text) {
+        Ok(mut library) => {
+            // The file is written in shelf order, but sorting again costs nothing and
+            // means a file from an older build still comes out alphabetised.
+            library.sort();
+            // A cover that has since been deleted is not a sleeve any more: the cache
+            // would otherwise point at a file the asset server cannot load.
+            for game in &mut library.0 {
+                let present = game.sleeve.as_deref().is_some_and(|sleeve| {
+                    sleeve
+                        .strip_prefix("user://")
+                        .is_some_and(|rest| user_root.join(rest).is_file())
+                });
+                if !present {
+                    game.sleeve = None;
+                }
+            }
+            info!("library: {} games from {}", library.0.len(), path.display());
+            library
+        }
+        Err(error) => {
+            warn!(
+                "could not read the library in {}: {error}; scanning afresh",
+                path.display()
+            );
+            ScannedLibrary::default()
+        }
+    }
+}
+
+/// Write the scanned library to the user's data directory, so the next start has it.
+pub(crate) fn save_cached_library(user_root: &Path, library: &ScannedLibrary) {
+    let path = user_root.join(LIBRARY_FILE);
+    let mut text = match serde_json::to_string_pretty(library) {
+        Ok(text) => text,
+        Err(error) => {
+            warn!("could not write the library: {error}");
+            return;
+        }
+    };
+    text.push('\n');
+
+    if !storage::write_atomic(&path, text.as_bytes()) {
+        warn!("could not write {}", path.display());
+    }
+}
+
+impl ScannedLibrary {
+    /// Put the games in shelf order: alphabetised by title — the name under the box,
+    /// falling back to the title id, then to nothing — then by path, so two games with
+    /// the same name keep a stable order.
+    pub(crate) fn sort(&mut self) {
+        self.0.sort_by_key(|game| {
+            let title = game
+                .title
+                .as_deref()
+                .or(game.title_id.as_deref())
+                .map(str::to_lowercase)
+                .unwrap_or_default();
+            (game.platform.console(), title, game.path.clone())
+        });
+    }
+}
+
+/// The shelf the scan last put up, counted so a rebuild happens once per scan rather
+/// than once per cover: covers land on a row that is already standing.
+#[derive(Resource, Default)]
+pub(crate) struct ShelfGeneration(pub(crate) u64);
+
+/// What the background load has to say to the app.
+#[derive(Debug)]
+pub(crate) enum LibraryLoad {
+    /// The scan finished: the shelf, with whatever covers were already cached.
+    Scanned(Shelf),
+    /// One cover: the console's game at `index`, as the sleeve's asset path.
+    Cover {
+        console: usize,
+        index: usize,
+        sleeve: String,
+    },
+}
+
+/// The background load's end of the channel, drained once a frame.
+#[derive(Resource)]
+pub(crate) struct LibraryLoads(pub(crate) Mutex<Receiver<LibraryLoad>>);
+
+/// Read the settings, scan the folders and fetch the covers, off the main thread.
+///
+/// The window is open before this runs: the row is built empty, the shelf arrives when
+/// the scan finishes and each cover arrives as it is fetched — see
+/// `scene::receive_library_loads`. The settings are read here too, rather than before
+/// `app.run`, so that a folder of thousands or a slow network cannot hold the window
+/// shut.
+pub(crate) fn load_in_background(
+    settings_file: PathBuf,
+    user_root: Option<PathBuf>,
+    sender: Sender<LibraryLoad>,
+) {
+    let settings = load_settings(&settings_file);
+    report_settings(&settings, &settings_file);
+    write_settings_schema(&settings_file);
+
+    let mut scanned = scan_library(&settings, &settings_file, user_root.as_deref());
+    report_scanned(&scanned);
+
+    if let Some(root) = user_root.as_deref() {
+        save_cached_library(root, &scanned);
+    }
+
+    // The shelf goes out first, with the covers already on disk: the row can be built
+    // and printed while the missing ones are still being fetched.
+    let shelf = scanned.shelf();
+    if sender.send(LibraryLoad::Scanned(shelf)).is_err() {
+        return;
+    }
+
+    let Some(user_root) = user_root else {
+        return;
+    };
+    // The games are cloned for the run so the callback can write each cover back into
+    // the shelf it came from, and save it, while the covers are being fetched.
+    let games = scanned.0.clone();
+    let run = covers::cache(&user_root, &games, |game_index, console, index, sleeve| {
+        if let Some(game) = scanned.0.get_mut(game_index) {
+            game.sleeve = Some(sleeve.to_string());
+        }
+        save_cached_library(&user_root, &scanned);
+        let _ = sender.send(LibraryLoad::Cover {
+            console,
+            index,
+            sleeve: sleeve.to_string(),
+        });
+    });
+    info!(
+        "covers: {} fetched, {} already cached, {} not on GameTDB, {} skipped{}",
+        run.fetched,
+        run.cached,
+        run.missing,
+        run.skipped,
+        if run.stopped {
+            " (stopped early: the rest come next start)"
+        } else {
+            ""
+        }
+    );
+}
+
 /// Scan every folder in `settings`, in the order they were written.
-pub(crate) fn scan_library(settings: &Settings, settings_file: &Path) -> ScannedLibrary {
+pub(crate) fn scan_library(
+    settings: &Settings,
+    settings_file: &Path,
+    user_root: Option<&Path>,
+) -> ScannedLibrary {
     let mut games = Vec::new();
     for folder in settings.library_folders(settings_file) {
         scan_folder(&folder, settings.library.nested, &mut games);
@@ -85,7 +273,17 @@ pub(crate) fn scan_library(settings: &Settings, settings_file: &Path) -> Scanned
     });
     games.dedup_by(|a, b| a.path == b.path && a.platform == b.platform);
 
-    ScannedLibrary(games)
+    // A cover already on disk is the sleeve; the rest are fetched behind this.
+    for game in &mut games {
+        game.sleeve = game
+            .title_id
+            .as_deref()
+            .and_then(|id| user_root.and_then(|root| covers::cached(root, game.platform, id)));
+    }
+
+    let mut library = ScannedLibrary(games);
+    library.sort();
+    library
 }
 
 /// One library folder's images, walking down into it when `nested` says so.
@@ -144,6 +342,8 @@ fn scan_folder(folder: &LibraryFolder, nested: bool, games: &mut Vec<ScannedGame
 
             games.push(ScannedGame {
                 title_id: read_title_id(folder.platform, &path),
+                title: read_game_name(folder.platform, &path),
+                sleeve: None,
                 path,
                 platform: folder.platform,
             });
@@ -224,6 +424,53 @@ fn read_gamecube_title_id(path: &Path) -> Option<String> {
     }
 
     String::from_utf8(id.to_vec()).ok()
+}
+
+/// Where a GameCube disc keeps its game's name: `0x03E0` bytes at offset `0x0020` of
+/// the disc header, NUL-terminated and NUL-padded. It is the name drawn under the box —
+/// `Super Smash Bros. Melee` for *GALE01* — where the title id is what the covers are
+/// keyed by.
+pub(crate) const GAMECUBE_NAME_OFFSET: u64 = 0x0020;
+/// The length of that field, in bytes.
+pub(crate) const GAMECUBE_NAME_LENGTH: usize = 0x03E0;
+
+/// Read a game's name, the way its platform writes it down.
+///
+/// A GameCube image carries it in the disc header at a fixed offset. A PlayStation 2
+/// image carries no name in the image itself: it is in `TITLE` in `SYSTEM.CNF`, which
+/// is not read yet, so a PS2 game keeps its title id under the box for now.
+pub(crate) fn read_game_name(platform: Platform, path: &Path) -> Option<String> {
+    match platform {
+        Platform::GameCube => read_gamecube_name(path),
+        Platform::Ps2 => None,
+    }
+}
+
+/// The name at offset `0x0020` of a GameCube disc header.
+///
+/// Quiet on failure: the title id reader opens the same file and has already said what
+/// is wrong with it, so a second warning for the same read would only be noise.
+fn read_gamecube_name(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+
+    let mut name = [0u8; GAMECUBE_NAME_LENGTH];
+    file.seek(SeekFrom::Start(GAMECUBE_NAME_OFFSET))
+        .and_then(|_| file.read_exact(&mut name))
+        .ok()?;
+
+    // NUL-terminated and NUL-padded: what is printable before the first NUL is the
+    // name. A header whose field is empty, or not text at all, names nothing, so the
+    // title id is left to stand in for it.
+    let end = name
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(name.len());
+    let name = std::str::from_utf8(&name[..end]).ok()?.trim();
+    let printable = name
+        .chars()
+        .all(|character| character.is_ascii_graphic() || character == ' ');
+
+    (printable && !name.is_empty()).then(|| name.to_string())
 }
 
 /// The sector size of the ISO 9660 filesystems a PlayStation 2 disc uses.

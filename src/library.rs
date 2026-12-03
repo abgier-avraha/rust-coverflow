@@ -427,7 +427,7 @@ impl ShelfGame {
 /// from the images the scanner found, grouped by the platform their folder named.
 /// Everything that used to read `Console::games` reads this instead, so a shelf can be
 /// the hardcoded dozen, a scanned folder, or nothing at all.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Debug)]
 pub(crate) struct Shelf(pub(crate) Vec<Vec<ShelfGame>>);
 
 impl Shelf {
@@ -466,6 +466,16 @@ impl Shelf {
     /// One game, if the console's shelf reaches that far.
     pub(crate) fn game(&self, console: usize, index: usize) -> Option<&ShelfGame> {
         self.games(console).get(index)
+    }
+
+    /// One game, mutably: a cover that arrives after the row was built is written
+    /// into the shelf here, so it is still there after a console switch.
+    pub(crate) fn game_mut(&mut self, console: usize, index: usize) -> Option<&mut ShelfGame> {
+        let count = self.0.len();
+        if count == 0 {
+            return None;
+        }
+        self.0[console % count].get_mut(index)
     }
 }
 
@@ -970,31 +980,24 @@ pub(crate) fn icon_outline_texture(icon: Icon) -> Image {
 }
 /// A blank sleeve for a game with no artwork yet.
 ///
-/// One picture for every scanned game: a dark card with a faint frame, so the case
-/// catches the light like a cover rather than reading as a hole in the row. The
-/// artwork and metadata that will replace it are fetched later; the title id is drawn
-/// by the title card, not baked in here.
+/// One picture for every scanned game: a single dark card, so the case catches the
+/// light as a surface rather than reading as a hole in the row. The artwork and
+/// metadata that will replace it are fetched later; the title id is drawn by the title
+/// card, not baked in here.
 pub(crate) fn blank_cover_texture() -> Image {
     const W: u32 = 64;
     const H: u32 = 64;
+    // The card's own colour: the dark grey the two-tone blank used for its face, now
+    // across the whole card. Dark, so it does not compete with the words on the title
+    // card, and single, so it does not read as a printed sleeve that has no art.
+    const INK: [f32; 3] = [0.10, 0.11, 0.15];
     let mut data = vec![0u8; (W * H * 4) as usize];
 
-    for y in 0..H {
-        for x in 0..W {
-            // A two-pixel rim, so the card has an edge to catch the light on, and a
-            // dark face that does not compete with the words on the title card.
-            let rim = x < 2 || y < 2 || x >= W - 2 || y >= H - 2;
-            let colour = if rim {
-                [0.19f32, 0.20, 0.25]
-            } else {
-                [0.10f32, 0.11, 0.15]
-            };
-            let pixel = ((y * W + x) * 4) as usize;
-            for channel in 0..3 {
-                data[pixel + channel] = (colour[channel] * 255.0).round() as u8;
-            }
-            data[pixel + 3] = 255;
+    for pixel in data.as_chunks_mut::<4>().0 {
+        for channel in 0..3 {
+            pixel[channel] = (INK[channel] * 255.0).round() as u8;
         }
+        pixel[3] = 255;
     }
 
     let mut image = Image::new(

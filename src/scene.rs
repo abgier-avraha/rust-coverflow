@@ -25,6 +25,8 @@ use crate::library::*;
 use crate::outline::*;
 use crate::prompts::*;
 use crate::row::*;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+use crate::scanner::*;
 use crate::theme::*;
 
 /// Spawn the case row, lighting, a floor and the camera.
@@ -390,6 +392,137 @@ pub(crate) fn switch_console(
         console.0,
     );
     row.console = console.0;
+}
+
+/// Take the background scan's messages: the shelf once the scan is done, and each
+/// cover as it lands.
+///
+/// A cover is written into the row's own material rather than rebuilding the row: the
+/// case is already standing, and the picture appears when the file it points at is
+/// there — the asset server loads it asynchronously. The shelf is written too, so a
+/// cover fetched while one console is on screen is still there after a switch.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) fn receive_library_loads(
+    loads: Res<LibraryLoads>,
+    mut shelf: ResMut<Shelf>,
+    mut generation: ResMut<ShelfGeneration>,
+    console: Res<CurrentConsole>,
+    row_materials: Res<RowMaterials>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+) {
+    let Ok(receiver) = loads.0.lock() else {
+        return;
+    };
+    while let Ok(load) = receiver.try_recv() {
+        match load {
+            LibraryLoad::Scanned(scanned) => {
+                // The row is rebuilt around it by `rebuild_scanned_shelf`.
+                *shelf = scanned;
+                generation.0 = generation.0.wrapping_add(1);
+            }
+            LibraryLoad::Cover {
+                console: covered,
+                index,
+                sleeve,
+            } => {
+                if let Some(game) = shelf.game_mut(covered, index) {
+                    game.sleeve = Some(sleeve.clone());
+                }
+                if covered != console.0 {
+                    continue;
+                }
+
+                // The row may not have been rebuilt around this shelf yet. The shelf
+                // carries the cover now, so a rebuild in this frame picks it up.
+                let Some(case) = row_materials.0.get(index) else {
+                    continue;
+                };
+                let art = load_art(&asset_server, &sleeve);
+                for handle in [&case.art, &case.art_reflection] {
+                    if let Some(material) = materials.get_mut(handle) {
+                        material.base_color_texture = Some(art.clone());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Rebuild the row when a scan has changed the shelf.
+///
+/// Covers arrive after the scan and must not rebuild anything — they land on a row
+/// that is already standing — so this watches the scan's generation rather than the
+/// shelf as a whole. The first frame only records the generation: `setup` has already
+/// built the row from this same shelf, which may be the one read out of the scan cache.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) fn rebuild_scanned_shelf(
+    mut commands: Commands,
+    mut selection: ResMut<Selection>,
+    mut cover: ResMut<CoverRotation>,
+    console: Res<CurrentConsole>,
+    shelf: Res<Shelf>,
+    mut row: ResMut<Row>,
+    switching: Res<ConsoleSwitch>,
+    asset_root: Res<AssetRoot>,
+    blank: Res<BlankCover>,
+    mut wrap_layout: ResMut<WrapLayout>,
+    mut fade: ResMut<RowFade>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+    mut counts: Local<Option<Vec<usize>>>,
+    old: Query<Entity, With<OfConsole>>,
+) {
+    let now: Vec<usize> = (0..CONSOLES.len())
+        .map(|console| shelf.count(console))
+        .collect();
+
+    // A switch is itself about to rebuild the row, and the two would fight over the
+    // same entities. Record what the row will be built from and let the switch do it.
+    if switching.moving() {
+        *counts = Some(now);
+        return;
+    }
+
+    let Some(previous) = counts.replace(now.clone()) else {
+        // The first frame: the row on screen was built from this same shelf.
+        return;
+    };
+    if previous == now {
+        return;
+    }
+
+    for entity in &old {
+        commands.entity(entity).despawn_recursive();
+    }
+    selection.index = remembered_index(selection.index, shelf.count(console.0));
+    cover.reset();
+
+    // The resource the switch will read on the way to the other console: it has to be
+    // the layout for this shelf, or a switch would index a shorter list of boundaries
+    // than the row has cases.
+    *wrap_layout = WrapLayout(load_wrap_layout(asset_root.0.as_deref(), &shelf));
+    let inks = spawn_library(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &asset_server,
+        &blank.0,
+        &shelf,
+        &wrap_layout.0,
+        console.0,
+        selection.index,
+        0.0,
+    );
+    fade.inks = inks;
+    row.console = console.0;
+    spawn_badge(
+        &mut commands,
+        &asset_server,
+        asset_server.load(FONT_REGULAR),
+        console.0,
+    );
 }
 
 /// The platform badge, top-left: the console's own artwork, or its name where a

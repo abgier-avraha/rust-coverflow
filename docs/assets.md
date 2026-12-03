@@ -20,6 +20,11 @@ The box art is the one thing not to redistribute:
   loader — `scripts/rasterise_icons.py` is what rasterises one into the other.
 - **The input prompts** — `assets/textures/input/`: a prompt for every button of every pad
   someone might plug in, five families and several styles each, one 128 px square apiece.
+- **The covers** — `covers/gametdb/` under the user's data directory, fetched from GameTDB by the
+  app, keyed by console, region and title id, with the scanned shelf cached beside them as
+  `library.json`. Like the sleeves they are third-party copyrighted material; unlike them they are
+  never committed and are filled per user on a start. See
+  [Getting started](getting-started.md#covers-and-the-shelf-cache).
 - **The typeface** — Poppins, in `assets/fonts/`, SIL Open Font License, committed with
   its licence text. Drop another font in and point `FONT_REGULAR` / `FONT_BOLD` at it.
 

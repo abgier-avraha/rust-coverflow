@@ -251,3 +251,12 @@ pub(crate) fn report_asset_root(root: Option<&Path>) {
 /// be built on its own — the sleeves are meshes with their panel boundaries baked
 /// into the UVs, and every console's panels are cut differently.
 pub(crate) struct WrapLayout(pub(crate) Vec<Vec<WrapUv>>);
+
+/// Where `assets/` was found, for anything that reads beside it after startup.
+///
+/// `setup` and the scanner take the root as an argument because they run before or
+/// beside the app; a cover arriving later needs it again, and the probe that found it
+/// is not something to repeat.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[derive(Resource)]
+pub(crate) struct AssetRoot(pub(crate) Option<PathBuf>);
