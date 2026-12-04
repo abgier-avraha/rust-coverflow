@@ -58,14 +58,11 @@ ps2)
         "gran-turismo-3-a-spec:gran-turismo-3-a-spec-ps2-hiresscans"
         "gran-turismo-4:gran-turismo-4-ps2-hiresscans"
         "tony-hawks-pro-skater-4:tony-hawks-pro-skater-4-ps2-hiresscans"
-        "tony-hawks-underground:tony-hawks-underground-ps2-hiresscans"
         "time-splitters:time-splitters-ps2-hiresscans"
         "dragon-ball-z-sagas:dragon-ball-z-sagas-ps2-hiresscans"
         "pac-man-world-2:pac-man-world-2-ps2-hiresscans"
         "summoner:summoner-ps2-hiresscans"
         "tom-clancys-ghost-recon-2:tom-clancys-ghost-recon-2-ps2-hiresscans"
-        "front-mission-4:front-mission-4-ps2-hiresscans"
-        "athens-2004:athens-2004-ps2-hiresscans"
         "hot-wheels-stunt-track-challenge:hot-wheels-stunt-track-challenge-ps2-hiresscans"
     )
     ;;

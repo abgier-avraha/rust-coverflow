@@ -30,10 +30,10 @@ and the blank cover until either arrives. A desktop run opens at once, on the sh
 before the app was closed, alphabetised by title — the GameCube header's own name, or the
 PlayStation 2 name looked up by serial in `assets/title-db/ps2-titles.csv` — and drawn as each
 game's cover is fetched. The scan then runs behind it and rebuilds the row if the folder changed.
-The web demo and the APK open on a built-in set of twelve a console, each printed with its own
-scan. The row stands in 3D in front of a wave, and a case brought forward opens a detail view with
-the game's own screen beside it. There are two consoles — GameCube and PlayStation 2 — and each
-keeps its place when you leave it.
+The web demo and the APK open on a built-in set — twelve GameCube games and nine PlayStation 2
+ones, each printed with its own scan. The row stands in 3D in front of a wave, and a case brought
+forward opens a detail view with the game's own screen beside it. There are two consoles —
+GameCube and PlayStation 2 — and each keeps its place when you leave it.
 
 Keyboard, mouse and gamepad all drive it: on the desktop, in a browser, and on an Android
 handheld, where a controller took a patched winit to work at all — see

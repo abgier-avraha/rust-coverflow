@@ -215,7 +215,7 @@ ties, so the row reads in title order rather than in the order the folders happe
 
 ## The demo shelf
 
-The hardcoded lists in `src/library.rs` — twelve GameCube games and twelve PlayStation 2 ones,
+The hardcoded lists in `src/library.rs` — twelve GameCube games and nine PlayStation 2 ones,
 each with its scanned sleeve — are behind the `demo` Cargo feature, which is off by default:
 
 ```bash

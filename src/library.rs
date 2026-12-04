@@ -123,14 +123,14 @@ pub(crate) const GAMES: [Game; 12] = [
     },
 ];
 
-/// The PlayStation 2 library: twelve American releases, each with its own scanned
+/// The PlayStation 2 library: nine American releases, each with its own scanned
 /// sleeve, fetched from the same uploader's "…-ps2-hiresscans" sets by
 /// `scripts/fetch_test_art.sh ps2`.
 ///
 /// The titles and years are the ones the items carry. The genres are the shelf's
 /// own one-word labels — the items record a title and a year and nothing else —
 /// so they are shorter than the GameCube's lines, which also give a player count.
-pub(crate) const PS2_GAMES: [Game; 12] = [
+pub(crate) const PS2_GAMES: [Game; 9] = [
     Game {
         slug: "gran-turismo-3-a-spec",
         title: "Gran Turismo 3: A-Spec",
@@ -151,13 +151,6 @@ pub(crate) const PS2_GAMES: [Game; 12] = [
         meta: "Sports | 2002",
         blurb: "Skateboarding with the clock off: each skater has a two-minute run, \
                 and a career past it.",
-    },
-    Game {
-        slug: "tony-hawks-underground",
-        title: "Tony Hawk's Underground",
-        meta: "Sports | 2003",
-        blurb: "Off the board and on foot as well as on it, building a skater up from \
-                nothing.",
     },
     Game {
         slug: "time-splitters",
@@ -192,20 +185,6 @@ pub(crate) const PS2_GAMES: [Game; 12] = [
         title: "Tom Clancy's Ghost Recon 2",
         meta: "Shooter | 2004",
         blurb: "A squad of Ghosts moved one part at a time through hostile ground.",
-    },
-    Game {
-        slug: "front-mission-4",
-        title: "Front Mission 4",
-        meta: "Strategy RPG | 2004",
-        blurb: "A strategy role-playing game of giant mechs, one squad at a time and \
-                each part fitted out.",
-    },
-    Game {
-        slug: "athens-2004",
-        title: "Athens 2004",
-        meta: "Sports | 2004",
-        blurb: "The Athens Olympics as a set of events, played solo or against each \
-                other.",
     },
     Game {
         slug: "hot-wheels-stunt-track-challenge",

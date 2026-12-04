@@ -66,9 +66,9 @@ use crate::settings::*;
 /// Whether the shelf is the hardcoded demo list rather than the settings' folders.
 ///
 /// Off by default: `cargo run` shows the images found in `settings.json`. The `demo`
-/// feature puts the twelve-a-console list back, which is what the web build enables for
-/// the published demo (`scripts/build-wasm.sh`) and the Android build does too, since a
-/// phone has no settings file to read.
+/// feature puts the hardcoded list for each console back, which is what the web build
+/// enables for the published demo (`scripts/build-wasm.sh`) and the Android build does
+/// too, since a phone has no settings file to read.
 const DEMO: bool = cfg!(feature = "demo");
 
 /// The scale the interface is laid out at on Android, over what the panel reports.
