@@ -25,14 +25,15 @@ installed first is in [Getting started](docs/getting-started.md).
 ## What it is
 
 A row of game cases, each one generated rather than modelled: a moulded plastic shell
-carrying a wrap-around printed sleeve. A desktop run opens at once, on the shelf from before the
-app was closed, alphabetised by title — the GameCube header's own name, or the title id for a
-PlayStation 2 disc — and drawn with each game's GameTDB cover as it is fetched, or the blank
-cover until it is. The scan then runs behind it and rebuilds the row if the folder changed. The
-web demo and the APK open on a built-in set of twelve a console, each printed with its own scan.
-The row stands in 3D in front of a wave, and a case brought forward opens a detail view with the
-game's own screen beside it. There are two consoles — GameCube and PlayStation 2 — and each keeps
-its place when you leave it.
+carrying a printed sleeve — a flattened case on GameCube, its front alone on PlayStation 2,
+and the blank cover until either arrives. A desktop run opens at once, on the shelf from
+before the app was closed, alphabetised by title — the GameCube header's own name, or the
+PlayStation 2 name looked up by serial in `assets/title-db/ps2-titles.csv` — and drawn as each
+game's cover is fetched. The scan then runs behind it and rebuilds the row if the folder changed.
+The web demo and the APK open on a built-in set of twelve a console, each printed with its own
+scan. The row stands in 3D in front of a wave, and a case brought forward opens a detail view with
+the game's own screen beside it. There are two consoles — GameCube and PlayStation 2 — and each
+keeps its place when you leave it.
 
 Keyboard, mouse and gamepad all drive it: on the desktop, in a browser, and on an Android
 handheld, where a controller took a patched winit to work at all — see

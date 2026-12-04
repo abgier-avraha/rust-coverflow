@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::library::{Platform, CONSOLES};
+use crate::libretro::{self, ThumbnailsFetched};
 use crate::storage::{self, USER_SOURCE};
 
 /// Where GameTDB's pages live: what names a disc and links its art.
@@ -163,19 +164,43 @@ pub(crate) fn cached(user_root: &Path, platform: Platform, id: &str) -> Option<S
 pub(crate) enum Fetched {
     /// On disk — either already there, or fetched now — as the sleeve's asset path.
     OnDisk(String),
-    /// GameTDB has no cover for this disc.
+    /// No source has a cover for this disc.
     Missing,
     /// The request or the write could not be made: the network or the disk is out.
     Failed,
 }
 
 /// Fetch one cover into the cache, unless it is already there.
-pub(crate) fn fetch(user_root: &Path, platform: Platform, id: &str) -> Fetched {
+///
+/// GameTDB first for the consoles it publishes — GameCube and Wii — then
+/// libretro-thumbnails by name, which is the only source a PlayStation 2 disc has. A
+/// name that could not be read is left to GameTDB alone, since that is the only source
+/// that takes a title id.
+pub(crate) fn fetch(
+    user_root: &Path,
+    platform: Platform,
+    id: &str,
+    title: Option<&str>,
+) -> Fetched {
     if let Some(asset) = cached(user_root, platform, id) {
         info!("cover: {id} already cached at {asset}");
         return Fetched::OnDisk(asset);
     }
 
+    let gametdb = fetch_gametdb(user_root, platform, id);
+    if !matches!(gametdb, Fetched::Missing) {
+        return gametdb;
+    }
+
+    match libretro::fetch(user_root, platform, title) {
+        ThumbnailsFetched::OnDisk(asset) => Fetched::OnDisk(asset),
+        ThumbnailsFetched::Missing => Fetched::Missing,
+        ThumbnailsFetched::Failed => Fetched::Failed,
+    }
+}
+
+/// One cover as GameTDB has it: the primary region, then the secondary.
+fn fetch_gametdb(user_root: &Path, platform: Platform, id: &str) -> Fetched {
     let Some(console) = console_for(platform) else {
         return Fetched::Missing;
     };
@@ -184,8 +209,8 @@ pub(crate) fn fetch(user_root: &Path, platform: Platform, id: &str) -> Fetched {
         info!("cover: {id} is named at {page}");
     }
 
-    // The primary region, then the secondary: a disc whose American art is missing
-    // often has English art, and a 404 costs one request to learn.
+    // A disc whose American art is missing often has English art, and a 404 costs one
+    // request to learn.
     for region in GAMETDB_REGIONS {
         let (Some(url), Some(asset), Some(file)) = (
             console.cover_url(region, id),
@@ -253,7 +278,7 @@ pub(crate) struct CoverRun {
     pub(crate) stopped: bool,
 }
 
-/// Fill the cache for every game that has a title id and a GameTDB console.
+/// Fill the cache for every game that has a title id, or a name a source can search by.
 ///
 /// `on_cover` is called for each cover fetched now, with the console and the game's
 /// position in that console's row — what the app needs to swap the picture in while
@@ -267,7 +292,7 @@ pub(crate) fn cache(
     // Each console's games keep shelf order, so a game's position in its row is how
     // many of that console came before it.
     let mut next = vec![0usize; CONSOLES.len()];
-    let mut jobs: Vec<(usize, usize, usize, Platform, String)> = Vec::new();
+    let mut jobs: Vec<(usize, usize, usize, Platform, String, Option<String>)> = Vec::new();
 
     for (game_index, game) in games.iter().enumerate() {
         let console = game.platform.console();
@@ -278,11 +303,26 @@ pub(crate) fn cache(
             run.skipped += 1;
             continue;
         };
-        if console_for(game.platform).is_none() {
+        let title = game
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty());
+        // GameTDB takes a title id; libretro-thumbnails takes a name. A game with neither
+        // a GameTDB console nor a name has nothing to ask anything with.
+        let askable = console_for(game.platform).is_some()
+            || (libretro::repo_for(game.platform).is_some() && title.is_some());
+        if !askable {
             run.skipped += 1;
             continue;
         }
-        if cached(user_root, game.platform, id).is_some() {
+        let already = cached(user_root, game.platform, id)
+            .or_else(|| title.and_then(|title| libretro::cached(user_root, game.platform, title)));
+        // Wide art the index has a sharp version of is not done: it is fetched again, and
+        // the case is handed the sharper picture when it lands.
+        let outdated =
+            title.is_some_and(|title| libretro::wants_fetch(user_root, game.platform, title));
+        if already.is_some() && !outdated {
             run.cached += 1;
             info!("cover: {id} already cached");
             continue;
@@ -293,17 +333,37 @@ pub(crate) fn cache(
             continue;
         }
 
-        jobs.push((game_index, console, index, game.platform, id.to_string()));
+        jobs.push((
+            game_index,
+            console,
+            index,
+            game.platform,
+            id.to_string(),
+            title.map(str::to_string),
+        ));
+    }
+
+    // The index is one answer for the whole folder rather than one per game, so it is
+    // read here, once, before any of the batch asks the site by name.
+    let mut warmed = [false; CONSOLES.len()];
+    for (_, _, _, platform, _, title) in &jobs {
+        if title.is_some() && libretro::repo_for(*platform).is_some() && !warmed[platform.console()]
+        {
+            warmed[platform.console()] = true;
+            libretro::warm_index(user_root, *platform);
+        }
     }
 
     // Ten at a time, and each batch joined before the next: a slow link stays busy, a
-    // failure stops the run rather than racing on behind it, and GameTDB sees no more
+    // failure stops the run rather than racing on behind it, and the sources see no more
     // than `FETCH_BATCH` requests at once.
     for batch in jobs.chunks(FETCH_BATCH) {
         let fetched: Vec<Fetched> = std::thread::scope(|scope| {
             let handles: Vec<_> = batch
                 .iter()
-                .map(|(_, _, _, platform, id)| scope.spawn(move || fetch(user_root, *platform, id)))
+                .map(|(_, _, _, platform, id, title)| {
+                    scope.spawn(move || fetch(user_root, *platform, id, title.as_deref()))
+                })
                 .collect();
             handles
                 .into_iter()
@@ -311,7 +371,7 @@ pub(crate) fn cache(
                 .collect()
         });
 
-        for ((game_index, console, index, _, _), outcome) in batch.iter().zip(fetched) {
+        for ((game_index, console, index, _, _, _), outcome) in batch.iter().zip(fetched) {
             match outcome {
                 Fetched::OnDisk(asset) => {
                     run.fetched += 1;

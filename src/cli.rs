@@ -159,12 +159,16 @@ pub(crate) fn load_wrap_uv(path: &Path) -> WrapUv {
     })
 }
 
-/// Panel boundaries for every console's every game, in shelf order, so the sleeve
-/// meshes can be built before the app starts.
+/// How each game's artwork is shaped, in shelf order, so the sleeve meshes can be built
+/// before the app starts.
 ///
-/// A demo game has a `wrap.uv` sidecar under its own folder; a scanned one has no
-/// artwork and so no sidecar, and falls back to an even split.
-pub(crate) fn load_wrap_layout(root: Option<&Path>, shelf: &Shelf) -> Vec<Vec<WrapUv>> {
+/// A demo game has a `wrap.uv` sidecar under its own folder, and the demo sleeves are
+/// wrap-around scans. A scanned game's artwork comes from the source its console reads:
+/// GameTDB's flattened case wraps, and libretro-thumbnails' front cover does not. A game
+/// whose cover has not arrived yet is still that source's shape — the mesh is built
+/// before the picture lands, so the shape is decided from where the picture will come
+/// from rather than from the file that is not there.
+pub(crate) fn load_cover_layout(root: Option<&Path>, shelf: &Shelf) -> Vec<Vec<Cover>> {
     CONSOLES
         .iter()
         .enumerate()
@@ -173,8 +177,17 @@ pub(crate) fn load_wrap_layout(root: Option<&Path>, shelf: &Shelf) -> Vec<Vec<Wr
                 .games(console)
                 .iter()
                 .map(|game| match (root, &game.slug) {
-                    (Some(root), Some(slug)) => load_wrap_uv(&sleeve_uv_path(root, spec, slug)),
-                    _ => WrapUv::FALLBACK,
+                    (Some(root), Some(slug)) => {
+                        Cover::Wrap(load_wrap_uv(&sleeve_uv_path(root, spec, slug)))
+                    }
+                    _ => match game.sleeve.as_deref() {
+                        // Artwork already on disk says which source it came from.
+                        Some(sleeve) if is_front_cover(sleeve) => Cover::Front,
+                        Some(_) => Cover::FALLBACK,
+                        // Nothing yet: whatever the console's own source draws.
+                        None if spec.front_covers => Cover::Front,
+                        None => Cover::FALLBACK,
+                    },
                 })
                 .collect()
         })
@@ -242,15 +255,14 @@ pub(crate) fn report_asset_root(root: Option<&Path>) {
     }
 }
 
-/// Where each face of each case samples its sleeve, read from the games'
-/// `wrap.uv` sidecars before the app starts. In library order.
-#[derive(Resource)]
-/// The panel boundaries of every console's sleeves, in library order.
+/// How each game's artwork is shaped, in library order: a wrap-around sleeve, or the
+/// front of the box alone.
 ///
-/// One list per console, and one entry per game within it, so a console's row can
-/// be built on its own — the sleeves are meshes with their panel boundaries baked
-/// into the UVs, and every console's panels are cut differently.
-pub(crate) struct WrapLayout(pub(crate) Vec<Vec<WrapUv>>);
+/// One list per console, and one entry per game within it, so a console's row can be
+/// built on its own — the artwork's shape is baked into the mesh, and the two sources
+/// draw it differently.
+#[derive(Resource)]
+pub(crate) struct CoverLayout(pub(crate) Vec<Vec<Cover>>);
 
 /// Where `assets/` was found, for anything that reads beside it after startup.
 ///

@@ -14,9 +14,11 @@
 //!
 //! * [`CaseMeshes::shell`] - the moulded plastic: a square-cornered box with
 //!   chamfered faces and nothing else moulded into it.
-//! * [`CaseMeshes::art`] - the printed sleeve panels. The panel boundaries are
-//!   baked into the UVs, so there is one of these per game rather than one per
-//!   case: each game's sleeve may be split slightly differently.
+//! * [`CaseMeshes::art`] - the printed sleeve panels. What those panels are is baked
+//!   into the UVs, so there is one of these per game rather than one per case: a
+//!   wrap-around sleeve is the whole case laid flat as `back | spine | front`, split by
+//!   its own sidecar, while a front cover is the front face alone and leaves the spine
+//!   and back bare.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -175,6 +177,25 @@ impl WrapUv {
     pub fn front(&self) -> (f32, f32) {
         (self.front_start, 1.0)
     }
+}
+
+/// What a game's artwork is: the whole case laid flat, or just the front of the box.
+///
+/// GameTDB serves a flattened case — `back | spine | front` in one image — and the demo
+/// sleeves are cut the same way, so their panel boundaries are read from a `wrap.uv`
+/// sidecar. libretro-thumbnails serves the front alone, with no spine or back to find:
+/// that image goes on the front face as a whole and the other faces stay bare plastic.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Cover {
+    /// A wrap-around sleeve, split into its panels by these boundaries.
+    Wrap(WrapUv),
+    /// The front of the box on its own.
+    Front,
+}
+
+impl Cover {
+    /// Used when there is no artwork yet, and nothing to say it is the front alone.
+    pub(crate) const FALLBACK: Cover = Cover::Wrap(WrapUv::FALLBACK);
 }
 
 /// A rounded-rectangle outline in the XY plane, wound anticlockwise.
@@ -437,9 +458,9 @@ fn spine_panel(builder: &mut Builder, (u0, u1): (f32, f32)) {
     }
 }
 
-/// The printed sleeve as a single mesh: front panel, spine and back panel, each
-/// sampling its own slice of the wrap texture.
-fn build_art(uv: WrapUv) -> Mesh {
+/// The printed sleeve as a single mesh: the front panel, and — for a wrap-around
+/// sleeve — the spine and back panel, each sampling its own slice of the texture.
+fn build_art(cover: Cover) -> Mesh {
     let mut builder = Builder::default();
 
     // Exactly the flat face of the shell: the case size less the chamfer.
@@ -451,9 +472,16 @@ fn build_art(uv: WrapUv) -> Mesh {
     let front_z = CASE_D * 0.5 + ART_LIFT;
     let back_z = -(CASE_D * 0.5 + ART_LIFT);
 
-    panel_grid(&mut builder, w, h, front_z, true, uv.front());
-    panel_grid(&mut builder, w, h, back_z, false, uv.back());
-    spine_panel(&mut builder, uv.spine());
+    match cover {
+        Cover::Wrap(uv) => {
+            panel_grid(&mut builder, w, h, front_z, true, uv.front());
+            panel_grid(&mut builder, w, h, back_z, false, uv.back());
+            spine_panel(&mut builder, uv.spine());
+        }
+        // The front of the box alone: the whole image across the flat face, and
+        // nothing on the spine or the back, where the moulded plastic shows through.
+        Cover::Front => panel_grid(&mut builder, w, h, front_z, true, (0.0, 1.0)),
+    }
 
     builder.build()
 }
@@ -466,7 +494,7 @@ fn build_art(uv: WrapUv) -> Mesh {
 pub struct CaseMeshes {
     pub shell: Handle<Mesh>,
     /// One printed sleeve per game, in the same order as the library, because
-    /// [`WrapUv`] is baked into the mesh's UVs.
+    /// [`Cover`] is baked into the mesh's UVs — and into which panels it has at all.
     pub art: Vec<Handle<Mesh>>,
     /// The same two meshes with the reflection's fade in their vertex colours,
     /// for the mirrored copy. Separate handles because the fade lives in the
@@ -476,10 +504,10 @@ pub struct CaseMeshes {
 }
 
 impl CaseMeshes {
-    /// `wrap_uvs` holds the panel boundaries for each game's sleeve.
-    pub fn build(meshes: &mut Assets<Mesh>, wrap_uvs: &[WrapUv]) -> Self {
+    /// `covers` holds the shape of each game's artwork.
+    pub fn build(meshes: &mut Assets<Mesh>, covers: &[Cover]) -> Self {
         let shell = build_shell();
-        let art: Vec<Mesh> = wrap_uvs.iter().map(|uv| build_art(*uv)).collect();
+        let art: Vec<Mesh> = covers.iter().map(|cover| build_art(*cover)).collect();
 
         Self {
             reflection_shell: meshes.add(vertex_coloured(&shell, reflection_alpha)),
@@ -606,7 +634,7 @@ mod tests {
         let back = shell.iter().map(|p| p[2]).fold(f32::MAX, f32::min);
         assert!((back + hd).abs() < 1e-6, "got {back}");
 
-        let art = positions(&build_art(WrapUv::FALLBACK));
+        let art = positions(&build_art(Cover::FALLBACK));
         // Each panel lies flat on its own plane; the spine strip does not, and
         // it deliberately reaches the silhouette, so select by plane.
         let on_plane = |plane: f32| {
@@ -643,7 +671,7 @@ mod tests {
 
     #[test]
     fn the_back_panel_faces_away_from_the_front() {
-        let mesh = build_art(WrapUv::FALLBACK);
+        let mesh = build_art(Cover::FALLBACK);
         let points = positions(&mesh);
         let directions = normals(&mesh);
 
@@ -666,6 +694,36 @@ mod tests {
             );
         }
         assert!(count > 0, "no back panel vertices found");
+    }
+
+    /// A front cover is the front of the box alone: the whole picture across the flat
+    /// face, and no panels at all on the spine or the back, where the moulded plastic
+    /// shows through.
+    #[test]
+    fn a_front_cover_is_only_the_front_face() {
+        let mesh = build_art(Cover::Front);
+        let points = positions(&mesh);
+        assert!(!points.is_empty(), "no front panel vertices found");
+
+        assert!(
+            points.iter().all(|p| p[2] > 0.0),
+            "every vertex of a front cover should sit on the front face"
+        );
+        let widest = points.iter().map(|p| p[0].abs()).fold(f32::MIN, f32::max);
+        let tallest = points.iter().map(|p| p[1].abs()).fold(f32::MIN, f32::max);
+        assert!((widest - (CASE_W * 0.5 - EDGE_BEVEL)).abs() < 1e-4);
+        assert!((tallest - (CASE_H * 0.5 - EDGE_BEVEL)).abs() < 1e-4);
+
+        // And it samples the whole image, rather than the front slice of a wrap.
+        let (min_u, max_u) = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(VertexAttributeValues::Float32x2(uvs)) => (
+                uvs.iter().map(|uv| uv[0]).fold(f32::MAX, f32::min),
+                uvs.iter().map(|uv| uv[0]).fold(f32::MIN, f32::max),
+            ),
+            other => panic!("unexpected uv data: {other:?}"),
+        };
+        assert!(min_u.abs() < 1e-6, "the front cover starts at U 0: {min_u}");
+        assert!((max_u - 1.0).abs() < 1e-6, "and reaches U 1: {max_u}");
     }
 
     #[test]
@@ -701,7 +759,7 @@ mod tests {
 
     #[test]
     fn the_spine_wraps_over_the_chamfers() {
-        let points = positions(&build_art(WrapUv::FALLBACK));
+        let points = positions(&build_art(Cover::FALLBACK));
 
         // Everything on or outboard of the left wall.
         let wall = CASE_W * 0.5 - EDGE_BEVEL;
@@ -765,7 +823,7 @@ mod tests {
 
     #[test]
     fn meshes_are_well_formed() {
-        for mesh in [build_shell(), build_art(WrapUv::FALLBACK)] {
+        for mesh in [build_shell(), build_art(Cover::FALLBACK)] {
             let vertex_count = mesh.count_vertices();
             assert!(vertex_count > 0);
             assert!(mesh.attribute(Mesh::ATTRIBUTE_NORMAL).is_some());
@@ -789,7 +847,7 @@ mod tests {
     /// it had vertex colours at all.
     #[test]
     fn a_vertex_coloured_mesh_keeps_its_geometry_and_gains_an_alpha() {
-        let plain = build_art(WrapUv::FALLBACK);
+        let plain = build_art(Cover::FALLBACK);
         let coloured = vertex_coloured(&plain, |_| 1.0);
 
         assert_eq!(coloured.count_vertices(), plain.count_vertices());

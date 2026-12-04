@@ -111,10 +111,15 @@ Each image's title id is read where its platform keeps it:
 
 A GameCube disc also carries the game's name at offset `0x0020` of the header: `0x03E0` bytes,
 NUL-terminated and NUL-padded. That is what is drawn under the box — `Super Smash Bros. Melee`
-for `GALE01` — while the title id is what the covers are keyed by. A PlayStation 2 image carries
-no name in the image itself (it is in `TITLE` in `SYSTEM.CNF`, which is not read yet), so a PS2
-game keeps its title id under the box. A GameCube header whose name is empty or not text falls
-back to the title id, and an image with neither falls back to its file's own name.
+for `GALE01` — while the title id is what the covers are keyed by. A GameCube header whose name
+is empty or not text falls back to the title id, and an image with neither falls back to its
+file's own name.
+
+A PlayStation 2 disc carries no name in the image itself, so the serial the scanner reads is
+looked up in `assets/title-db/ps2-titles.csv` — `GameID;Name;Region;…`, one row per disc, with
+the serial normalised the same way the scan normalises it, so `SLUS-20413` and `SLUS_204.13`
+reach the same name. A serial the file does not have keeps its title id under the box, and so
+does every PS2 game when the CSV is missing.
 
 A file with an accepted extension is always listed, even when its title id cannot be read
 (the id is then shown as `?`, or the file's own name when there is only a stem). What the scan
@@ -130,7 +135,13 @@ discs. The game's page is `https://www.gametdb.com/Wii/{GAMEID}` — GameTDB rou
 through `Wii` as well — and it links the art at
 `https://art.gametdb.com/wii/coverfullHQ/US/{GAMEID}.png`, which is the URL actually fetched: the
 page is HTML, and names the disc rather than being the picture. Both consoles' art is served from
-`wii` on the art host; there is no `gc` folder there.
+`wii` on the art host; there is no `gc` folder there. A flattened case wraps: its three panels are
+split by the game's `wrap.uv` sidecar, or at the even split when it has none, and the printed
+sleeve then covers the spine and the back of the case as well as its front.
+
+A cover already on disk is the sleeve: the scan looks for one under the game's title id
+(`covers/gametdb/…`) and then under its name (`covers/libretro/…`), so cached artwork is on the
+row from the first frame rather than fetched again.
 
 Covers are kept in the **user's data directory**, not under `assets/`, which is a source folder
 and may be read-only:
@@ -153,6 +164,47 @@ with the run ending on one line counting them. The cache is read before any requ
 the network is touched once per game and never again; a start that hit the per-run cap or the
 network going out picks up the rest next time. Each cover is swapped into its case as it is
 written — the row does not wait for the whole folder to be scraped.
+
+### libretro-thumbnails
+
+GameTDB publishes no PlayStation 2 art, so libretro-thumbnails is the second source:
+`https://raw.githubusercontent.com/libretro-thumbnails/Sony_-_PlayStation_2/master/Named_Boxarts/{NAME}.png`
+is the front of the box, one per game, and it needs no key, no cookie and no challenge.
+
+It is the **front alone** — there is no spine or back in the image to split out — so it is drawn
+differently from a flattened case: the whole picture goes on the case's front face, and the spine
+and the back stay bare plastic. Which of the two a sleeve is comes from where it was fetched —
+`covers/libretro/` for the front, `covers/gametdb/` and the demo sidecars for a wrap — so a case
+whose cover has not arrived yet is still built as the shape its source will bring it.
+
+The site's box art comes in two folders, and the sharper one is a partial set:
+`Named_Boxarts_1024` holds 1024-wide covers for 115 of the PlayStation 2's 8,508 titles, and
+`Named_Boxarts` holds 512-wide ones for the rest. Both are indexed, and a title the sharp folder
+has is taken from there; anything else comes from the wide one, so the row is never left blank for
+want of the sharper scan. The two are kept under separate names —
+`{name}.png` and `{name}-1024.png` — so a wide cover that the sharp folder turns out to have is
+fetched again on a later start and swapped onto the case, rather than sitting there half the
+resolution of the one beside it.
+
+The names cannot be guessed from a title, because they are No-Intro's own:
+`Final Fantasy X (USA, Canada).png`, `Ratchet _ Clank (Europe) (En,Fr,De,Es,It) (v1.00).png` — an
+ampersand is written `_`, and the region, languages and version are all tags after the title. The
+repository's tree is therefore the index: the branch's tree, then a subtree per folder, which names
+every file — answered in one go and kept as `covers/libretro/index/{REPOSITORY}.json` in the user
+data directory, so a start reads it rather than asking again. It is read afresh once a month, since
+the pile only grows, and a start with the network down uses the copy from last time.
+
+The tags then decide: the first region in `(USA`, `(Europe`, `(Japan)` order wins, a beta, demo,
+prototype, unlicensed, sample or test is never taken, and the shorter name breaks a tie — the plain
+release rather than a re-release. A title with no file under any of that is not on the site, and the
+game keeps its blank cover. Those covers are kept under
+`covers/libretro/{gamecube|ps2}/{name}.png`, keyed by the game's name with its punctuation dropped.
+
+The site is tried after GameTDB for GameCube discs — which keeps to GameTDB and its art by title
+id — and is the only source for PlayStation 2 ones. A disc whose name was never read is left alone
+rather than searched for by its serial, which the site does not file covers under.
+
+
 
 `library.json` is written once the scan is done and again as each cover lands, so the next start
 reads it and has the coverflow from before the app was closed on the first frame, while the scan

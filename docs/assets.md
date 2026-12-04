@@ -20,14 +20,19 @@ The box art is the one thing not to redistribute:
   loader — `scripts/rasterise_icons.py` is what rasterises one into the other.
 - **The input prompts** — `assets/textures/input/`: a prompt for every button of every pad
   someone might plug in, five families and several styles each, one 128 px square apiece.
-- **The covers** — `covers/gametdb/` under the user's data directory, fetched from GameTDB by the
-  app, keyed by console, region and title id, with the scanned shelf cached beside them as
-  `library.json`. Like the sleeves they are third-party copyrighted material; unlike them they are
-  never committed and are filled per user on a start. See
-  [Getting started](getting-started.md#covers-and-the-shelf-cache).
+- **The covers** — `covers/gametdb/` and `covers/libretro/` under the user's data directory,
+  fetched from GameTDB and libretro-thumbnails by the app, keyed by console, region and title id
+  (or name), with the scanned shelf cached beside them as `library.json` and the libretro index
+  under `covers/libretro/index/`. GameTDB's are flattened cases and wrap around the case;
+  libretro-thumbnails' are the front alone and cover only its front face. Like the sleeves they
+  are third-party copyrighted material; unlike them they are never committed and are filled per
+  user on a start. See [Getting started](getting-started.md#covers-and-the-shelf-cache).
 - **The settings** — `settings.json` and the generated `settings.schema.json`, under the user's
   data directory beside the covers and the scanned shelf. A file an older build left in `assets/`
   is moved over on the first start.
+- **The titles** — `assets/title-db/ps2-titles.csv`, the names of every PlayStation 2 disc by
+  serial, `GameID;Name;Region;…`. A list of names rather than artwork, so it is committed with
+  the source and read from beside `assets/`; a serial it does not have keeps its title id.
 - **The typeface** — Poppins, in `assets/fonts/`, SIL Open Font License, committed with
   its licence text. Drop another font in and point `FONT_REGULAR` / `FONT_BOLD` at it.
 

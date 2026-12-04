@@ -17,6 +17,7 @@
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,7 @@ use std::sync::Mutex;
 
 use crate::covers;
 use crate::library::{Platform, Shelf, ShelfGame, CONSOLES};
+use crate::libretro;
 use crate::settings::{
     load_settings, report_settings, write_settings_schema, LibraryFolder, Settings,
 };
@@ -201,6 +203,7 @@ pub(crate) struct LibraryLoads(pub(crate) Mutex<Receiver<LibraryLoad>>);
 /// shut.
 pub(crate) fn load_in_background(
     settings_file: PathBuf,
+    asset_root: Option<PathBuf>,
     user_root: Option<PathBuf>,
     sender: Sender<LibraryLoad>,
 ) {
@@ -208,7 +211,10 @@ pub(crate) fn load_in_background(
     report_settings(&settings, &settings_file);
     write_settings_schema(&settings_file);
 
-    let mut scanned = scan_library(&settings, &settings_file, user_root.as_deref());
+    // The PS2 names are shipped data, read from beside `assets/` rather than from the
+    // user data directory: a list of names is not the user's.
+    let titles = TitleDb::load(asset_root.as_deref());
+    let mut scanned = scan_library(&settings, &settings_file, user_root.as_deref(), &titles);
     report_scanned(&scanned);
 
     if let Some(root) = user_root.as_deref() {
@@ -240,7 +246,7 @@ pub(crate) fn load_in_background(
         });
     });
     info!(
-        "covers: {} fetched, {} already cached, {} not on GameTDB, {} skipped{}",
+        "covers: {} fetched, {} already cached, {} not on any cover source, {} skipped{}",
         run.fetched,
         run.cached,
         run.missing,
@@ -258,10 +264,11 @@ pub(crate) fn scan_library(
     settings: &Settings,
     settings_file: &Path,
     user_root: Option<&Path>,
+    titles: &TitleDb,
 ) -> ScannedLibrary {
     let mut games = Vec::new();
     for folder in settings.library_folders(settings_file) {
-        scan_folder(&folder, settings.library.nested, &mut games);
+        scan_folder(&folder, settings.library.nested, titles, &mut games);
     }
 
     // Two folders that overlap, or the same folder listed twice, must not put the
@@ -273,12 +280,20 @@ pub(crate) fn scan_library(
     });
     games.dedup_by(|a, b| a.path == b.path && a.platform == b.platform);
 
-    // A cover already on disk is the sleeve; the rest are fetched behind this.
+    // A cover already on disk is the sleeve; the rest are fetched behind this. A game's
+    // cover is kept under its title id when it came from GameTDB, and under its name
+    // when it came from libretro-thumbnails, which files PlayStation 2 art by name — so
+    // both places are looked in before a case is left blank.
     for game in &mut games {
         game.sleeve = game
             .title_id
             .as_deref()
-            .and_then(|id| user_root.and_then(|root| covers::cached(root, game.platform, id)));
+            .and_then(|id| user_root.and_then(|root| covers::cached(root, game.platform, id)))
+            .or_else(|| {
+                game.title.as_deref().and_then(|title| {
+                    user_root.and_then(|root| libretro::cached(root, game.platform, title))
+                })
+            });
     }
 
     let mut library = ScannedLibrary(games);
@@ -287,7 +302,12 @@ pub(crate) fn scan_library(
 }
 
 /// One library folder's images, walking down into it when `nested` says so.
-fn scan_folder(folder: &LibraryFolder, nested: bool, games: &mut Vec<ScannedGame>) {
+fn scan_folder(
+    folder: &LibraryFolder,
+    nested: bool,
+    titles: &TitleDb,
+    games: &mut Vec<ScannedGame>,
+) {
     if !folder.path.is_dir() {
         warn!(
             "library folder {} for {} is not a folder",
@@ -340,9 +360,10 @@ fn scan_folder(folder: &LibraryFolder, nested: bool, games: &mut Vec<ScannedGame
                 continue;
             }
 
+            let title_id = read_title_id(folder.platform, &path);
             games.push(ScannedGame {
-                title_id: read_title_id(folder.platform, &path),
-                title: read_game_name(folder.platform, &path),
+                title: read_game_name(folder.platform, &path, title_id.as_deref(), titles),
+                title_id,
                 sleeve: None,
                 path,
                 platform: folder.platform,
@@ -426,7 +447,70 @@ fn read_gamecube_title_id(path: &Path) -> Option<String> {
     String::from_utf8(id.to_vec()).ok()
 }
 
-/// Where a GameCube disc keeps its game's name: `0x03E0` bytes at offset `0x0020` of
+/// Every PlayStation 2 disc's name, read from `assets/title-db/ps2-titles.csv` by serial.
+///
+/// The file is shipped with the app — it is a list of names, not the user's — so it is read
+/// from beside `assets/` rather than from the user data directory. An entry's id is put
+/// through [`normalise_title_id`], the same way the scanner puts the serial it reads out of
+/// `SYSTEM.CNF` through it, so `SLUS-20413` and `SLUS_204.13` reach the same name.
+#[derive(Debug, Default)]
+pub(crate) struct TitleDb(HashMap<String, String>);
+
+/// Where the names live, under the assets root.
+pub(crate) const PS2_TITLES_FILE: &str = "title-db/ps2-titles.csv";
+
+impl TitleDb {
+    /// Read the names for every serial in the file, or an empty set when there is none.
+    pub(crate) fn load(asset_root: Option<&Path>) -> Self {
+        let Some(root) = asset_root else {
+            return Self::default();
+        };
+        let path = root.join("assets").join(PS2_TITLES_FILE);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                info!(
+                    "titles: no {} - PS2 games keep their title id",
+                    path.display()
+                );
+                return Self::default();
+            }
+            Err(error) => {
+                warn!("could not read {}: {error}", path.display());
+                return Self::default();
+            }
+        };
+
+        let mut titles = HashMap::new();
+        for line in text.lines() {
+            // `GameID;Name;Region;…` — the first field is the serial, the second the name.
+            // A name with a pipe or a semicolon in it is not one this file has.
+            let mut fields = line.split(';');
+            let (Some(id), Some(name)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            let id = id.trim();
+            let name = name.trim();
+            if id.eq_ignore_ascii_case("GameID") {
+                // The header row, which names the columns rather than a disc.
+                continue;
+            }
+            if id.is_empty() || name.is_empty() {
+                continue;
+            }
+            titles
+                .entry(normalise_title_id(id))
+                .or_insert_with(|| name.to_string());
+        }
+        info!("titles: {} PS2 names from {}", titles.len(), path.display());
+        Self(titles)
+    }
+
+    /// The name for a serial, when the file has one.
+    pub(crate) fn title(&self, id: &str) -> Option<&str> {
+        self.0.get(&normalise_title_id(id)).map(String::as_str)
+    }
+}
 /// the disc header, NUL-terminated and NUL-padded. It is the name drawn under the box —
 /// `Super Smash Bros. Melee` for *GALE01* — where the title id is what the covers are
 /// keyed by.
@@ -437,12 +521,18 @@ pub(crate) const GAMECUBE_NAME_LENGTH: usize = 0x03E0;
 /// Read a game's name, the way its platform writes it down.
 ///
 /// A GameCube image carries it in the disc header at a fixed offset. A PlayStation 2
-/// image carries no name in the image itself: it is in `TITLE` in `SYSTEM.CNF`, which
-/// is not read yet, so a PS2 game keeps its title id under the box for now.
-pub(crate) fn read_game_name(platform: Platform, path: &Path) -> Option<String> {
+/// image carries no name in the image itself: it is in `TITLE` in `SYSTEM.CNF`, which is
+/// not read yet, so the serial the scanner reads is looked up in the title database
+/// instead — see [`TitleDb`].
+pub(crate) fn read_game_name(
+    platform: Platform,
+    path: &Path,
+    title_id: Option<&str>,
+    titles: &TitleDb,
+) -> Option<String> {
     match platform {
         Platform::GameCube => read_gamecube_name(path),
-        Platform::Ps2 => None,
+        Platform::Ps2 => title_id.and_then(|id| titles.title(id)).map(str::to_string),
     }
 }
 

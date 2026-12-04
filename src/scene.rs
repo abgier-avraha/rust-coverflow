@@ -131,14 +131,14 @@ pub(crate) fn spawn_library(
     asset_server: &AssetServer,
     blank: &Handle<Image>,
     shelf: &Shelf,
-    wrap_layout: &[Vec<WrapUv>],
+    cover_layout: &[Vec<Cover>],
     console: usize,
     selection: usize,
     lift: f32,
 ) -> Vec<FadedInk> {
     let library = &CONSOLES[console % CONSOLES.len()];
     let games = shelf.games(console);
-    let case = CaseMeshes::build(meshes, &wrap_layout[console % wrap_layout.len()]);
+    let case = CaseMeshes::build(meshes, &cover_layout[console % cover_layout.len()]);
     info!(
         "{}: a row of {} cases ({})",
         library.slug,
@@ -340,7 +340,7 @@ pub(crate) fn switch_console(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
-    wrap_layout: Res<WrapLayout>,
+    cover_layout: Res<CoverLayout>,
     old: Query<Entity, With<OfConsole>>,
 ) {
     // The row that is leaving has to be given its time: nothing is rebuilt until
@@ -377,7 +377,7 @@ pub(crate) fn switch_console(
         &asset_server,
         &blank.0,
         &shelf,
-        &wrap_layout.0,
+        &cover_layout.0,
         console.0,
         selection.index,
         switching.lift(),
@@ -466,7 +466,7 @@ pub(crate) fn rebuild_scanned_shelf(
     switching: Res<ConsoleSwitch>,
     asset_root: Res<AssetRoot>,
     blank: Res<BlankCover>,
-    mut wrap_layout: ResMut<WrapLayout>,
+    mut cover_layout: ResMut<CoverLayout>,
     mut fade: ResMut<RowFade>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -502,7 +502,7 @@ pub(crate) fn rebuild_scanned_shelf(
     // The resource the switch will read on the way to the other console: it has to be
     // the layout for this shelf, or a switch would index a shorter list of boundaries
     // than the row has cases.
-    *wrap_layout = WrapLayout(load_wrap_layout(asset_root.0.as_deref(), &shelf));
+    *cover_layout = CoverLayout(load_cover_layout(asset_root.0.as_deref(), &shelf));
     let inks = spawn_library(
         &mut commands,
         &mut meshes,
@@ -510,7 +510,7 @@ pub(crate) fn rebuild_scanned_shelf(
         &asset_server,
         &blank.0,
         &shelf,
-        &wrap_layout.0,
+        &cover_layout.0,
         console.0,
         selection.index,
         0.0,
@@ -661,7 +661,7 @@ pub(crate) fn setup(
     mut images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    wrap_layout: Res<WrapLayout>,
+    cover_layout: Res<CoverLayout>,
     console: Res<CurrentConsole>,
     shelf: Res<Shelf>,
     selection: Res<Selection>,
@@ -701,7 +701,7 @@ pub(crate) fn setup(
         &asset_server,
         &blank,
         &shelf,
-        &wrap_layout.0,
+        &cover_layout.0,
         console.0,
         selection.index,
         switching.lift(),

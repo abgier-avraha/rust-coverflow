@@ -22,6 +22,8 @@ mod gamecube;
 mod hud;
 mod input;
 mod library;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod libretro;
 mod outline;
 mod pad;
 mod popup;
@@ -404,7 +406,10 @@ pub(crate) fn main() {
                 .shelf()
         };
         app.insert_resource(AssetRoot(asset_root.clone()));
-        app.insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref(), &shelf)));
+        app.insert_resource(CoverLayout(load_cover_layout(
+            asset_root.as_deref(),
+            &shelf,
+        )));
         app.insert_resource(shelf);
         app.insert_resource(Settings::default());
         app.insert_resource(ShelfGeneration::default());
@@ -416,7 +421,10 @@ pub(crate) fn main() {
                 // so each cover is used as soon as it is on disk.
                 let (sender, receiver) = std::sync::mpsc::channel();
                 let settings_file = settings_path(&root);
-                std::thread::spawn(move || load_in_background(settings_file, Some(root), sender));
+                let asset_root = asset_root.clone();
+                std::thread::spawn(move || {
+                    load_in_background(settings_file, asset_root, Some(root), sender)
+                });
                 app.insert_resource(LibraryLoads(std::sync::Mutex::new(receiver)));
                 app.add_systems(
                     Update,
@@ -435,7 +443,10 @@ pub(crate) fn main() {
         } else {
             Shelf::default()
         };
-        app.insert_resource(WrapLayout(load_wrap_layout(asset_root.as_deref(), &shelf)));
+        app.insert_resource(CoverLayout(load_cover_layout(
+            asset_root.as_deref(),
+            &shelf,
+        )));
         app.insert_resource(shelf);
         app.insert_resource(Settings::default());
     }

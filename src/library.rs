@@ -228,6 +228,24 @@ pub(crate) fn sleeve_uv_path(root: &Path, console: &Console, slug: &str) -> Path
         .join(SLEEVE_UV_FILE)
 }
 
+/// The folder under the user data directory libretro-thumbnails writes into: the one
+/// cover folder whose images are the front of the box alone rather than the whole case
+/// laid flat.
+pub(crate) const FRONT_COVER_DIR: &str = "covers/libretro";
+
+/// Whether a sleeve is the front of the box alone, rather than a wrap-around scan.
+///
+/// A scanned PlayStation 2 cover comes from libretro-thumbnails, which keeps the front
+/// of the case and nothing else: it goes on the front face, and the spine and back stay
+/// bare plastic. Everything else wraps — GameTDB's flattened cases and the demo
+/// sleeves both carry `back | spine | front` in one image, split by its sidecar.
+pub(crate) fn is_front_cover(asset: &str) -> bool {
+    asset.split_once("://").is_some_and(|(_, path)| {
+        path.strip_prefix(FRONT_COVER_DIR)
+            .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
 /// A console's badge: the artwork, and the box it is drawn in.
 ///
 /// The box is the file's own aspect ratio, because a picture drawn into a box of
@@ -294,6 +312,15 @@ pub(crate) struct Console {
     pub(crate) name: &'static str,
     /// Folder under `assets/textures/` holding one `wrap.jpg` per game.
     pub(crate) sleeve_dir: &'static str,
+    /// Whether a cover fetched for this console is the front of the box alone rather
+    /// than the whole case laid flat.
+    ///
+    /// A PlayStation 2 disc has no GameTDB art, so its cover comes from
+    /// libretro-thumbnails, which stores the front and nothing else; a GameCube disc's
+    /// comes from GameTDB, which stores the flattened case. The demo sleeves have
+    /// their own sidecars and wrap either way, which is why this is read only for a
+    /// game whose artwork has not arrived yet.
+    pub(crate) front_covers: bool,
     /// The badge to draw, or `None` to draw the console's name as text.
     pub(crate) badge: Option<Badge>,
     /// What the console's case is printed as.
@@ -318,6 +345,8 @@ pub(crate) const CONSOLES: [Console; 2] = [
         slug: "gamecube",
         name: "GameCube",
         sleeve_dir: SLEEVE_DIR,
+        // GameTDB serves the flattened case: back, spine and front in one image.
+        front_covers: false,
         badge: Some(GAMECUBE_BADGE),
         case: GAMECUBE_CASE,
         games: &GAMES,
@@ -326,6 +355,8 @@ pub(crate) const CONSOLES: [Console; 2] = [
         slug: "ps2",
         name: "PlayStation 2",
         sleeve_dir: "textures/ps2",
+        // libretro-thumbnails serves the front of the box and nothing else.
+        front_covers: true,
         badge: Some(PS2_BADGE),
         case: PS2_CASE,
         games: &PS2_GAMES,

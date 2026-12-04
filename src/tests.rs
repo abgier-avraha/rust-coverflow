@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 
 use crate::backdrop::*;
 use crate::cli::*;
+use crate::libretro;
+use crate::libretro::{cover_url, key, pick, repo_for, Index, REGIONS};
+
 use crate::covers::*;
 use crate::debug::*;
 use crate::detail::*;
@@ -129,6 +132,18 @@ fn scratch_ps2_image(root: &Path, name: &str, cnf: &str) -> PathBuf {
 
 /// Scan one folder as if it were the only entry in `settings.json`.
 fn scan_one(folder: &Path, platform: Platform, nested: bool) -> ScannedLibrary {
+    scan_one_with(None, folder, platform, nested)
+}
+
+/// The same, with an assets root to read the PS2 titles from, and a user data
+/// directory to find covers in.
+fn scan_one_owned(
+    asset_root: Option<&Path>,
+    user_root: Option<&Path>,
+    folder: &Path,
+    platform: Platform,
+    nested: bool,
+) -> ScannedLibrary {
     let settings = Settings {
         library: LibrarySettings {
             folders: vec![LibraryFolder {
@@ -138,7 +153,18 @@ fn scan_one(folder: &Path, platform: Platform, nested: bool) -> ScannedLibrary {
             nested,
         },
     };
-    scan_library(&settings, Path::new("settings.json"), None)
+    let titles = TitleDb::load(asset_root);
+    scan_library(&settings, Path::new("settings.json"), user_root, &titles)
+}
+
+/// Scan one folder with an assets root beside it and nowhere to look for covers.
+fn scan_one_with(
+    asset_root: Option<&Path>,
+    folder: &Path,
+    platform: Platform,
+    nested: bool,
+) -> ScannedLibrary {
+    scan_one_owned(asset_root, None, folder, platform, nested)
 }
 
 #[test]
@@ -697,24 +723,67 @@ fn a_shelf_with_no_games_is_empty_rather_than_a_panic() {
 }
 
 #[test]
-fn a_scanned_shelf_has_no_wrap_sidecars_to_read() {
-    let scanned = ScannedLibrary(vec![ScannedGame {
-        path: PathBuf::from("/roms/game.iso"),
-        platform: Platform::GameCube,
-        title_id: Some("GALE01".to_string()),
-        title: None,
-        sleeve: None,
-    }]);
+fn a_scanned_shelf_wraps_gamecube_art_and_fronts_playstation_2_art() {
+    let scanned = ScannedLibrary(vec![
+        ScannedGame {
+            path: PathBuf::from("/roms/starfox.iso"),
+            platform: Platform::GameCube,
+            title_id: Some("GALE01".to_string()),
+            title: None,
+            sleeve: None,
+        },
+        ScannedGame {
+            path: PathBuf::from("/roms/game.iso"),
+            platform: Platform::Ps2,
+            title_id: Some("SLUS-20413".to_string()),
+            title: None,
+            sleeve: None,
+        },
+    ]);
 
-    let layout = load_wrap_layout(None, &scanned.shelf());
+    let layout = load_cover_layout(None, &scanned.shelf());
 
     assert_eq!(layout.len(), CONSOLES.len());
-    for console in &layout {
-        assert!(
-            console.iter().all(|uv| *uv == WrapUv::FALLBACK),
-            "a scanned game has no panel boundaries, so it falls back"
-        );
-    }
+    // GameTDB serves a flattened case, so a GameCube game wraps even before its cover
+    // lands; libretro-thumbnails serves the front alone, so a PlayStation 2 game does not.
+    assert_eq!(layout[0][0], Cover::FALLBACK);
+    assert_eq!(layout[1][0], Cover::Front);
+}
+
+#[test]
+fn a_cover_on_disk_says_its_own_shape() {
+    let scanned = ScannedLibrary(vec![
+        ScannedGame {
+            path: PathBuf::from("/roms/starfox.iso"),
+            platform: Platform::GameCube,
+            title_id: Some("GALE01".to_string()),
+            title: None,
+            sleeve: Some("user://covers/gametdb/gc/US/GALE01.png".to_string()),
+        },
+        ScannedGame {
+            path: PathBuf::from("/roms/game.iso"),
+            platform: Platform::Ps2,
+            title_id: Some("SLUS-20413".to_string()),
+            title: None,
+            sleeve: Some("user://covers/libretro/ps2/ico.png".to_string()),
+        },
+    ]);
+
+    let layout = load_cover_layout(None, &scanned.shelf());
+
+    assert_eq!(layout[0][0], Cover::FALLBACK);
+    assert_eq!(layout[1][0], Cover::Front);
+}
+
+#[test]
+fn a_libretro_cover_is_the_front_of_the_box_alone() {
+    // Its own folder is what says so; everything else wraps.
+    assert!(is_front_cover("user://covers/libretro/ps2/ico.png"));
+    assert!(!is_front_cover("user://covers/gametdb/gc/US/GALE01.png"));
+    assert!(!is_front_cover(
+        "textures/gamecube/star-fox-adventures/wrap.jpg"
+    ));
+    assert!(!is_front_cover("user://covers/libretrowhatever/ico.png"));
 }
 
 #[test]
@@ -996,7 +1065,96 @@ fn a_gamecube_game_is_titled_from_offset_0x20() {
 }
 
 #[test]
-fn a_ps2_image_keeps_its_title_id_under_the_box() {
+fn a_scan_takes_a_cover_cached_under_the_games_name() {
+    let root = scratch_dir("scan-libretro-cover");
+    let titles_file = root.join("assets").join(PS2_TITLES_FILE);
+    std::fs::create_dir_all(titles_file.parent().expect("the title db folder"))
+        .expect("make the folder");
+    std::fs::write(&titles_file, "GameID;Name\nSLUS-20413;Ico\n").expect("write the title db");
+    scratch_ps2_image(
+        &root,
+        "game.iso",
+        "BOOT2 = cdrom0:\\SLUS_204.13;1\r\nVER = 1.00\r\n",
+    );
+
+    // A PlayStation 2 cover is filed under the game's name, not its serial: the scan
+    // has to look there too, or the case comes up blank with the artwork already
+    // downloaded beside it.
+    let asset = libretro::cover_asset(Platform::Ps2, "Ico", false).expect("an asset path");
+    let sleeve = root.join(asset.trim_start_matches("user://"));
+    std::fs::create_dir_all(sleeve.parent().expect("a folder")).expect("create the cover folder");
+    std::fs::write(&sleeve, PNG_HEAD).expect("write the cover");
+
+    let found = scan_one_owned(Some(&root), Some(&root), &root, Platform::Ps2, true);
+
+    assert_eq!(found.0.len(), 1, "one image should have been found");
+    assert_eq!(found.0[0].title.as_deref(), Some("Ico"));
+    assert_eq!(found.0[0].sleeve.as_deref(), Some(asset.as_str()));
+    assert_eq!(
+        found.shelf().games(1)[0].sleeve.as_deref(),
+        Some(asset.as_str()),
+        "and it reaches the case the row is built from"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_ps2_titles_csv_is_read_by_serial() {
+    let root = scratch_dir("title-db");
+    let file = root.join("assets").join(PS2_TITLES_FILE);
+    std::fs::create_dir_all(file.parent().expect("the title db folder")).expect("make the folder");
+    std::fs::write(
+        &file,
+        "GameID;Name;Region\nSLUS-20413;Game One;US\nSLES-50000;Game Two;EN\n",
+    )
+    .expect("write the title db");
+
+    let titles = TitleDb::load(Some(&root));
+
+    assert_eq!(titles.title("SLUS-20413"), Some("Game One"));
+    assert_eq!(
+        titles.title("SLUS_204.13"),
+        Some("Game One"),
+        "the serial is normalised the same way the scan normalises it"
+    );
+    assert_eq!(titles.title("SLES-50000"), Some("Game Two"));
+    assert_eq!(titles.title("SLUS-99999"), None);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_ps2_image_is_titled_from_the_csv() {
+    let root = scratch_dir("scan-ps2-title");
+    let file = root.join("assets").join(PS2_TITLES_FILE);
+    std::fs::create_dir_all(file.parent().expect("the title db folder")).expect("make the folder");
+    std::fs::write(&file, "GameID;Name\nSLUS-20413;Game One\n").expect("write the title db");
+    let path = scratch_ps2_image(
+        &root,
+        "game.iso",
+        "BOOT2 = cdrom0:\\SLUS_204.13;1\r\nVER = 1.00\r\n",
+    );
+
+    let found = scan_one_with(Some(&root), &root, Platform::Ps2, true);
+
+    assert_eq!(found.0.len(), 1, "one image should have been found");
+    assert_eq!(found.0[0].path, path);
+    assert_eq!(found.0[0].title_id.as_deref(), Some("SLUS-20413"));
+    assert_eq!(found.0[0].title.as_deref(), Some("Game One"));
+
+    let shelf = found.shelf();
+    assert_eq!(
+        shelf.game(1, 0).expect("the PlayStation 2 game").title,
+        "Game One",
+        "the name is what is drawn under the box"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_ps2_image_without_the_title_database_keeps_its_title_id_under_the_box() {
     let root = scratch_dir("scan-name-ps2");
     let path = root.join("game.iso");
     std::fs::write(&path, vec![0u8; 4096]).expect("write a PlayStation 2 image");
@@ -1211,6 +1369,31 @@ fn a_sleeve_is_loaded_from_the_games_own_folder() {
         sleeve_uv_path(Path::new("/tmp/root"), &CONSOLES[0], GAMES[3].slug)
             .ends_with("assets/textures/gamecube/donkey-konga-2/wrap.uv")
     );
+}
+
+#[test]
+fn a_demo_sidecar_still_wraps_a_playstation_2_game() {
+    let root = scratch_dir("cover-layout-sidecar");
+    let cubic = WrapUv {
+        spine_start: 0.474383,
+        front_start: 0.525617,
+    };
+    for spec in &CONSOLES {
+        for game in spec.games.iter().take(1) {
+            let path = sleeve_uv_path(&root, spec, game.slug);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("create the folder");
+            std::fs::write(&path, "0.474383 0.525617\n").expect("write the sidecar");
+        }
+    }
+
+    let layout = load_cover_layout(Some(&root), &Shelf::demo());
+
+    assert_eq!(layout[0][0], Cover::Wrap(cubic));
+    // The demo sleeves are wrap scans even on the console whose scraped art is the
+    // front alone: the sidecar is what says so.
+    assert_eq!(layout[1][0], Cover::Wrap(cubic));
+
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -1581,7 +1764,7 @@ fn every_face_of_a_case_is_wound_outward() {
     }
 
     let mut meshes = Assets::<Mesh>::default();
-    let case = CaseMeshes::build(&mut meshes, &[WrapUv::FALLBACK]);
+    let case = CaseMeshes::build(&mut meshes, &[Cover::FALLBACK]);
 
     for (name, handles) in [
         ("shell", vec![case.shell.clone()]),
@@ -4105,4 +4288,275 @@ fn a_stick_axis_is_read_as_a_fraction_of_full_travel() {
     // reached from here on.
     assert_eq!(normalise_axis(f32::NAN), 0.0);
     assert_eq!(normalise_axis(f32::INFINITY), 0.0);
+}
+
+/// The names a libretro-thumbnails box art folder holds, as the tree API gives them.
+/// The names libretro-thumbnails' two PS2 folders hold, as the tree API gives them: the
+/// 1024-wide set is the partial one, so most titles are only in the 512-wide set.
+fn libretro_names() -> Vec<String> {
+    [
+        "Named_Boxarts_1024/Ratchet _ Clank (USA) (En,Fr,De,Es,It).png",
+        "Named_Boxarts_1024/Shadow of the Colossus (Europe, Australia).png",
+        "Named_Boxarts/Final Fantasy X (USA, Canada).png",
+        "Named_Boxarts/Ico (Europe).png",
+        "Named_Boxarts/Ico (Japan).png",
+        "Named_Boxarts/Ico (USA).png",
+        "Named_Boxarts/Ratchet - Deadlocked (USA) (En,Fr,Es).png",
+        "Named_Boxarts/Ratchet _ Clank (Europe) (En,Fr,De,Es,It) (v1.00).png",
+        "Named_Boxarts/Ratchet _ Clank (Japan).png",
+        "Named_Boxarts/Ratchet _ Clank (USA) (Beta).png",
+        "Named_Boxarts/Ratchet _ Clank (USA) (En,Fr,De,Es,It).png",
+        "Named_Boxarts/Shadow of the Colossus (USA, Canada).png",
+    ]
+    .iter()
+    .map(|name| name.to_string())
+    .collect()
+}
+
+#[test]
+fn libretro_thumbnails_is_the_playstation_2s_source() {
+    // GameCube keeps to GameTDB, whose art is keyed by title id rather than by name.
+    assert_eq!(repo_for(Platform::Ps2), Some("Sony_-_PlayStation_2"));
+    assert_eq!(repo_for(Platform::GameCube), None);
+    assert_eq!(REGIONS, ["(USA", "(Europe", "(Japan"]);
+}
+
+#[test]
+fn a_libretro_cover_url_names_the_file_the_index_gave() {
+    assert_eq!(
+        cover_url(
+            "Sony_-_PlayStation_2",
+            "Named_Boxarts_1024/Ratchet _ Clank (USA) (En,Fr,De,Es,It).png"
+        ),
+        "https://raw.githubusercontent.com/libretro-thumbnails/Sony_-_PlayStation_2/master/\
+         Named_Boxarts_1024/Ratchet%20_%20Clank%20%28USA%29%20%28En%2CFr%2CDe%2CEs%2CIt%29.png"
+    );
+    // A name with an apostrophe or an exclamation mark in it is escaped rather than
+    // dropped into the path, and the folder keeps its separator.
+    assert_eq!(
+        cover_url(
+            "Sony_-_PlayStation_2",
+            "Named_Boxarts/Bob's Game! (USA).png"
+        ),
+        "https://raw.githubusercontent.com/libretro-thumbnails/Sony_-_PlayStation_2/master/\
+         Named_Boxarts/Bob%27s%20Game%21%20%28USA%29.png"
+    );
+}
+
+#[test]
+fn a_libretro_title_is_matched_however_the_two_sides_punctuate_it() {
+    // An ampersand is written `_` in the file names.
+    assert_eq!(key("Ratchet & Clank"), key("Ratchet _ Clank"));
+    assert_eq!(key("Ratchet & Clank"), "ratchetclank");
+
+    let names = libretro_names();
+    assert_eq!(
+        pick(&names, "Ratchet & Clank"),
+        Some("Named_Boxarts_1024/Ratchet _ Clank (USA) (En,Fr,De,Es,It).png"),
+        "the American release, never the beta or the Japanese one, and the sharp set where it has the title"
+    );
+    assert_eq!(
+        pick(&names, "Final Fantasy X"),
+        Some("Named_Boxarts/Final Fantasy X (USA, Canada).png")
+    );
+    assert_eq!(pick(&names, "Ico"), Some("Named_Boxarts/Ico (USA).png"));
+    assert_eq!(
+        pick(&names, "Shadow of the Colossus"),
+        Some("Named_Boxarts/Shadow of the Colossus (USA, Canada).png"),
+        "the right region wins over the sharper set, which only has the European release"
+    );
+
+    // A title the index does not have, or one with nothing in it, names nothing.
+    assert_eq!(pick(&names, "Ratchet & Clank: Going Commando"), None);
+    assert_eq!(pick(&names, "***"), None);
+    assert_eq!(pick(&[], "Ico"), None);
+}
+
+#[test]
+fn the_first_region_wins_and_a_non_release_is_never_taken() {
+    let names: Vec<String> = [
+        "Named_Boxarts/Ico (Beta).png",
+        "Named_Boxarts/Ico (Europe) (En,Fr,De,Es,It).png",
+        "Named_Boxarts/Ico (Japan).png",
+    ]
+    .iter()
+    .map(|name| name.to_string())
+    .collect();
+
+    // No American release, so the English one is the first region left.
+    assert_eq!(
+        pick(&names, "Ico"),
+        Some("Named_Boxarts/Ico (Europe) (En,Fr,De,Es,It).png")
+    );
+
+    let names: Vec<String> = [
+        "Named_Boxarts/Ico (Beta).png",
+        "Named_Boxarts/Ico (Demo).png",
+        "Named_Boxarts/Ico (Japan).png",
+    ]
+    .iter()
+    .map(|name| name.to_string())
+    .collect();
+    assert_eq!(pick(&names, "Ico"), Some("Named_Boxarts/Ico (Japan).png"));
+
+    // A beta alone is not a release at all.
+    let names: Vec<String> = ["Named_Boxarts/Ico (Beta).png"]
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+    assert_eq!(pick(&names, "Ico"), None);
+}
+
+#[test]
+fn a_libretro_cover_sits_in_a_folder_of_its_own() {
+    assert_eq!(
+        libretro::cover_asset(Platform::Ps2, "Ratchet & Clank", false).as_deref(),
+        Some("user://covers/libretro/ps2/ratchetclank.png")
+    );
+    // The sharp set is kept beside it under its own name, so a sharp cover arriving later
+    // is a different asset rather than the wide image the row already decoded.
+    assert_eq!(
+        libretro::cover_asset(Platform::Ps2, "Ratchet & Clank", true).as_deref(),
+        Some("user://covers/libretro/ps2/ratchetclank-1024.png")
+    );
+    // A name with nothing in it has nothing to be keyed by.
+    assert_eq!(libretro::cover_asset(Platform::Ps2, "  ", false), None);
+
+    let root = scratch_dir("libretro-cache");
+    assert_eq!(libretro::cached(&root, Platform::Ps2, "Ico"), None);
+
+    let asset = libretro::cover_asset(Platform::Ps2, "Ico", false).expect("an asset path");
+    let file = root.join(asset.trim_start_matches("user://"));
+    std::fs::create_dir_all(file.parent().expect("a folder")).expect("create the cover folder");
+    std::fs::write(&file, PNG_HEAD).expect("write the cover");
+
+    assert_eq!(
+        libretro::cached(&root, Platform::Ps2, "Ico").as_deref(),
+        Some(asset.as_str())
+    );
+
+    // The index is what says whether a sharper cover exists; with only the wide one in it,
+    // the cover on disk is read from there and no request is made.
+    write_libretro_index(&root, &["Named_Boxarts/Ico (USA).png"]);
+    assert!(!libretro::wants_fetch(&root, Platform::Ps2, "Ico"));
+    assert_eq!(
+        libretro::fetch(&root, Platform::Ps2, Some("Ico")),
+        libretro::ThumbnailsFetched::OnDisk(asset)
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn wide_art_gives_way_to_a_sharp_cover() {
+    let root = scratch_dir("libretro-sharp");
+    let wide =
+        libretro::cover_asset(Platform::Ps2, "Ratchet & Clank", false).expect("an asset path");
+    let sharp =
+        libretro::cover_asset(Platform::Ps2, "Ratchet & Clank", true).expect("an asset path");
+
+    // A wide cover alone, with an index that has nothing sharper for the title.
+    write_libretro_index(
+        &root,
+        &["Named_Boxarts/Ratchet _ Clank (USA) (En,Fr,De,Es,It).png"],
+    );
+    let file = root.join(wide.trim_start_matches("user://"));
+    std::fs::create_dir_all(file.parent().expect("a folder")).expect("create the folder");
+    std::fs::write(&file, PNG_HEAD).expect("write the cover");
+    assert!(!libretro::wants_fetch(
+        &root,
+        Platform::Ps2,
+        "Ratchet & Clank"
+    ));
+
+    // The sharp set has the title, so the wide cover is fetched again.
+    write_libretro_index(
+        &root,
+        &["Named_Boxarts_1024/Ratchet _ Clank (USA) (En,Fr,De,Es,It).png"],
+    );
+    assert!(libretro::wants_fetch(
+        &root,
+        Platform::Ps2,
+        "Ratchet & Clank"
+    ));
+
+    // And once the sharp cover is on disk it is the sleeve, and nothing is asked again.
+    let sharp_file = root.join(sharp.trim_start_matches("user://"));
+    std::fs::create_dir_all(sharp_file.parent().expect("a folder")).expect("create the folder");
+    std::fs::write(&sharp_file, PNG_HEAD).expect("write the sharp cover");
+    assert!(!libretro::wants_fetch(
+        &root,
+        Platform::Ps2,
+        "Ratchet & Clank"
+    ));
+    assert_eq!(
+        libretro::cached(&root, Platform::Ps2, "Ratchet & Clank").as_deref(),
+        Some(sharp.as_str())
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The index the site's tree would have written, as `covers/libretro/index` keeps it.
+fn write_libretro_index(root: &Path, files: &[&str]) {
+    let index = format!(
+        r#"{{"version":2,"fetched":{},"files":{}}}"#,
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or_default(),
+        serde_json::to_string(files).expect("serialise the names")
+    );
+    let path = root
+        .join("covers/libretro/index")
+        .join("Sony_-_PlayStation_2.json");
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("create the index folder");
+    std::fs::write(path, index).expect("write the index");
+    libretro::forget_indexes();
+}
+
+#[test]
+fn a_game_without_a_name_asks_libretro_for_nothing() {
+    let root = scratch_dir("libretro-no-name");
+    // The site files covers under the game's name, so a PlayStation 2 disc whose name was
+    // never read is not searched for by its serial, which the site does not use.
+    assert_eq!(
+        libretro::fetch(&root, Platform::Ps2, None),
+        libretro::ThumbnailsFetched::Missing
+    );
+    assert_eq!(
+        libretro::fetch(&root, Platform::Ps2, Some("   ")),
+        libretro::ThumbnailsFetched::Missing
+    );
+    // And GameCube has no repository here: it keeps to GameTDB.
+    assert_eq!(
+        libretro::fetch(&root, Platform::GameCube, Some("Ico")),
+        libretro::ThumbnailsFetched::Missing
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_libretro_index_is_kept_for_a_month_and_then_read_again() {
+    let index = Index {
+        version: 2,
+        fetched: 1_000_000,
+        files: libretro_names(),
+    };
+
+    let day = 24 * 60 * 60;
+    assert!(index.fresh(1_000_000));
+    assert!(index.fresh(1_000_000 + 29 * day));
+    // A month old, so the next start reads the tree rather than the file.
+    assert!(!index.fresh(1_000_000 + 30 * day + 1));
+    // A clock that has gone backwards is not a reason to throw the index away.
+    assert!(index.fresh(999_000));
+    // An index written before the folders were named is read again, however new it is.
+    assert!(!Index {
+        version: 1,
+        fetched: 1_000_000,
+        files: libretro_names(),
+    }
+    .fresh(1_000_000));
 }

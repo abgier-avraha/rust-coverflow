@@ -6,11 +6,12 @@
 | --- | --- |
 | `main.rs` | The app: module wiring and plugins. Everything else is split out of it |
 | `library.rs` | The consoles, the shelf, the demo list, and loading the sleeves |
-| `gamecube.rs` | The case, generated procedurally, and every dimension it uses |
+| `gamecube.rs` | The case, generated procedurally, and every dimension it uses — the shell, the printed sleeve's panels and the two shapes a cover can have: the whole case flattened, or its front alone |
 | `row.rs` | The fan of cases: where each one stands, which is selected, how it eases |
 | `scene.rs` | The camera, the lights and the floor, and the interface over them |
-| `scanner.rs` | The game scanner: the folders walked in the background, the extensions accepted, and each image's title id and name |
+| `scanner.rs` | The game scanner: the folders walked in the background, the extensions accepted, and each image's title id and name — the PS2 names read from `assets/title-db/ps2-titles.csv` |
 | `covers.rs` | GameTDB covers: the game's page and art URLs, the `US` then `EN` lookup, the cache under the user data directory, and the batches that fill it |
+| `libretro.rs` | libretro-thumbnails covers: the repository per console, the index of every file it has, the region and release a title resolves to, and the cache under the user data directory |
 | `storage.rs` | The user's data directory and the atomic write everything outside `assets/` goes through |
 | `backdrop.rs` | The wave the row sits in front of |
 | `outline.rs` | The stroke round the selected case, drawn as stacked shells |
